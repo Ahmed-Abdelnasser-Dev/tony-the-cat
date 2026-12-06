@@ -148,6 +148,37 @@ impl DraftStore {
         }
         Ok(())
     }
+    /// Startup sweep: removes drafts of workspaces that no longer exist (e.g. an editor flush
+    /// that raced `remove_workspace`) and leftover `*.json.tmp` files.
+    pub fn retain_workspaces(&self, known_workspace_ids: &[String]) -> io::Result<()> {
+        let prefixes: Vec<String> =
+            known_workspace_ids.iter().map(|id| format!("{}__", sanitize(id))).collect();
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.ends_with(".json.tmp") {
+                let _ = std::fs::remove_file(entry.path());
+                continue;
+            }
+            if !name.ends_with(".json") {
+                continue;
+            }
+            let known = prefixes.iter().any(|p| {
+                name.strip_prefix(p.as_str())
+                    .and_then(|r| r.strip_suffix(".json"))
+                    .is_some_and(|h| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()))
+            });
+            if !known {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -251,6 +282,28 @@ mod tests {
         assert!(s.load("a", fp).unwrap().is_none());
         assert!(s.load("a__b", fp).unwrap().is_some());
         assert!(s.load("c", fp).unwrap().is_some());
+    }
+
+    #[test]
+    fn retain_workspaces_removes_unknown_and_tmp_only() {
+        let (_t, s, f) = setup();
+        let fp = f.to_str().unwrap();
+        s.save("a", fp, "keep").unwrap();
+        s.save("a__b", fp, "orphan").unwrap();
+        s.save("gone", fp, "orphan").unwrap();
+        std::fs::write(s.dir.join("a__0000000000000000.json.tmp"), "x").unwrap();
+        s.retain_workspaces(&["a".to_string()]).unwrap();
+        assert!(s.load("a", fp).unwrap().is_some());
+        assert!(s.load("a__b", fp).unwrap().is_none());
+        assert!(s.load("gone", fp).unwrap().is_none());
+        assert!(!s.dir.join("a__0000000000000000.json.tmp").exists());
+    }
+
+    #[test]
+    fn retain_workspaces_missing_dir_is_ok() {
+        let t = tempfile::tempdir().unwrap();
+        let s = DraftStore::new(t.path().join("nope"));
+        s.retain_workspaces(&[]).unwrap();
     }
 
     #[test]

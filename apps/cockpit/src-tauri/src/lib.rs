@@ -535,6 +535,9 @@ pub fn run() {
     migrate_legacy_config(&config_path);
     let store = WorkspaceConfigStore::new(config_path);
     let manager = CockpitManager::load(store).expect("loading workspaces.toml");
+    let draft_store = drafts::DraftStore::new(default_drafts_dir(None));
+    let known_ids: Vec<String> = manager.workspaces().iter().map(|w| w.id.clone()).collect();
+    let _ = draft_store.retain_workspaces(&known_ids);
     let browser_store = BrowserStore::load(default_browser_state_path(None));
     let (pty_tx, pty_rx) = mpsc::unbounded_channel();
     let pty = PtyRegistry::with_history_dir(pty_tx, default_terminal_history_dir(None));
@@ -555,7 +558,7 @@ pub fn run() {
         })
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
-        .manage(drafts::DraftStore::new(default_drafts_dir(None)))
+        .manage(draft_store)
         .setup(move |app| {
             spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
             Ok(())
