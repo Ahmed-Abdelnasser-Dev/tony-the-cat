@@ -269,7 +269,12 @@ export interface TonyUsage {
   sampled_ms_ago: number | null;
 }
 
-export type IdleBlockerReason = "agent_working" | "process_running";
+export type IdleBlockerReason =
+  | "agent_working"
+  | "process_running"
+  | "agent_not_resumable"
+  | "audio_playing"
+  | "keep_awake";
 
 export interface IdleBlocker {
   pane_id: string;

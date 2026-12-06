@@ -47,7 +47,7 @@ pub struct TonyUsage {
 pub struct IdleBlocker {
     pub pane_id: String,
     pub title: String,
-    /// "agent_working" | "process_running"
+    /// "agent_working" | "process_running" | "agent_not_resumable" | "audio_playing" | "keep_awake"
     pub reason: String,
 }
 
@@ -177,8 +177,22 @@ pub fn build_usage(
     }
 }
 
-/// What stops "Make idle" without force: busy agents and shells running a child program.
-/// `resources` are one Workspace's snapshots; `has_child` is only asked for awake shells.
+/// The single blocker of a Keep awake Workspace (no Pane; the title is the Workspace name).
+#[must_use]
+pub fn keep_awake_blocker(workspace_name: &str) -> IdleBlocker {
+    IdleBlocker {
+        pane_id: String::new(),
+        title: workspace_name.to_owned(),
+        reason: "keep_awake".into(),
+    }
+}
+
+/// What stops "Make idle" without force: busy agents, agents that cannot resume
+/// (pinned: Codex, Gemini, Claude without a session id), shells running a child program
+/// and tabs playing audio. `resources` are one Workspace's snapshots; `has_child` is only
+/// asked for awake shells. A Keep awake Workspace is handled before this (it pins every
+/// resource, which would otherwise read as "not resumable").
+/// Editors are not managed resources, so they never appear here.
 pub fn idle_blockers(
     resources: &[ResourceSnapshot],
     title_of: impl Fn(&str) -> String,
@@ -186,11 +200,17 @@ pub fn idle_blockers(
 ) -> Vec<IdleBlocker> {
     resources
         .iter()
-        .filter(|r| r.id.sub_id.is_none() && r.state != LifecycleState::Asleep)
+        .filter(|r| r.state != LifecycleState::Asleep)
         .filter_map(|r| {
             let reason = match r.kind {
-                ResourceKind::Agent if r.signals.busy => "agent_working",
-                ResourceKind::Shell if has_child(&r.id.pane_id) => "process_running",
+                ResourceKind::Agent if r.id.sub_id.is_none() && r.signals.busy => "agent_working",
+                ResourceKind::Agent if r.id.sub_id.is_none() && r.signals.pinned => {
+                    "agent_not_resumable"
+                }
+                ResourceKind::Shell if r.id.sub_id.is_none() && has_child(&r.id.pane_id) => {
+                    "process_running"
+                }
+                ResourceKind::BrowserTab if r.signals.audio => "audio_playing",
                 _ => return None,
             };
             Some(IdleBlocker {
@@ -385,6 +405,34 @@ mod tests {
         let b = idle_blockers(&s, titles, |p| p == "s");
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].reason, "process_running");
+    }
+
+    #[test]
+    fn non_resumable_agent_blocks_idle_without_force() {
+        let mut a = snap("w", "a", None, ResourceKind::Agent, LifecycleState::Awake, false);
+        a.signals.pinned = true;
+        let b = idle_blockers(&[a], titles, |_| false);
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].reason, "agent_not_resumable");
+    }
+
+    #[test]
+    fn audio_tab_blocks_idle_with_pane_title() {
+        let mut t = snap("w", "web", Some("1"), ResourceKind::BrowserTab, LifecycleState::Awake, false);
+        t.signals.audio = true;
+        let mut quiet = snap("w", "web", Some("2"), ResourceKind::BrowserTab, LifecycleState::Awake, false);
+        quiet.signals.audio = false;
+        let b = idle_blockers(&[t.clone(), quiet], titles, |_| false);
+        assert_eq!(b.len(), 1);
+        assert_eq!((b[0].reason.as_str(), b[0].title.as_str()), ("audio_playing", "title-web"));
+        t.state = LifecycleState::Asleep;
+        assert!(idle_blockers(&[t], titles, |_| false).is_empty());
+    }
+
+    #[test]
+    fn keep_awake_workspace_yields_single_blocker() {
+        let b = keep_awake_blocker("Proj");
+        assert_eq!((b.pane_id.as_str(), b.title.as_str(), b.reason.as_str()), ("", "Proj", "keep_awake"));
     }
 
     #[test]

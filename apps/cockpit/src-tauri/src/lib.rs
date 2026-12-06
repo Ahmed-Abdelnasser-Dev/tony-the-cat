@@ -513,6 +513,18 @@ struct MemoryStatePayload {
     asleep_workspace_ids: Vec<String>,
 }
 
+/// Announces the current asleep-Workspace set right away (commands that change it).
+fn emit_memory_state(app: &AppHandle) {
+    if let Some(asleep) = current_asleep_workspaces(app) {
+        let _ = app.emit(
+            "memory-state",
+            MemoryStatePayload {
+                asleep_workspace_ids: asleep,
+            },
+        );
+    }
+}
+
 #[tauri::command]
 async fn get_tony_usage(
     app: AppHandle,
@@ -550,7 +562,7 @@ async fn make_workspace_idle(
         return Err("app state unavailable".into());
     };
     // Cockpit lock only for short reads; never held across an await or execute().
-    let titles = {
+    let (titles, ws_name) = {
         let m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
             return Err(format!("workspace not found: {workspace_id}"));
@@ -558,25 +570,44 @@ async fn make_workspace_idle(
         if m.active_workspace_id() == Some(ws.id.as_str()) {
             return Err("workspace is active".into());
         }
-        ws.panes
-            .iter()
-            .map(|p| (p.id.clone(), p.title.clone()))
-            .collect::<std::collections::HashMap<_, _>>()
+        (
+            ws.panes
+                .iter()
+                .map(|p| (p.id.clone(), p.title.clone()))
+                .collect::<std::collections::HashMap<_, _>>(),
+            ws.name.clone(),
+        )
     };
     let in_workspace = |snaps: Vec<memory::ResourceSnapshot>| -> Vec<memory::ResourceSnapshot> {
         snaps.into_iter().filter(|s| s.id.workspace_id == workspace_id).collect()
     };
+    // Everything below runs under the native lock, so the blockers and the sleeping see the
+    // same state; a switch to this Workspace is detected and aborts.
+    let _guard = browser::lock_native().await;
+    let active = {
+        let m = state.manager.lock().map_err(|e| e.to_string())?;
+        m.active_workspace_id().map(str::to_owned)
+    };
+    if active.as_deref() == Some(workspace_id.as_str()) {
+        return Err("workspace is active".into());
+    }
+    if !force && mem.keep_awake_workspaces().contains(&workspace_id) {
+        return Ok(memory::usage::MakeIdleResult {
+            slept: false,
+            blockers: vec![memory::usage::keep_awake_blocker(&ws_name)],
+        });
+    }
+    let snaps = in_workspace(mem.snapshot(active.as_deref(), std::time::Instant::now()));
     if !force {
-        let active = state.manager.lock().ok().and_then(|m| m.active_workspace_id().map(str::to_owned));
-        let snaps = in_workspace(mem.snapshot(active.as_deref(), std::time::Instant::now()));
         // The child probe scans processes: off the runtime, only this Workspace's shells.
         let probe_app = app.clone();
+        let probe_snaps = snaps.clone();
         let blockers = tauri::async_runtime::spawn_blocking(move || {
             let Some(state) = probe_app.try_state::<AppState>() else {
                 return Vec::new();
             };
             memory::usage::idle_blockers(
-                &snaps,
+                &probe_snaps,
                 |id| titles.get(id).cloned().unwrap_or_default(),
                 |id| state.pty.has_active_child(id),
             )
@@ -587,26 +618,18 @@ async fn make_workspace_idle(
             return Ok(memory::usage::MakeIdleResult { slept: false, blockers });
         }
     }
-    let _guard = browser::lock_native().await;
-    // Fresh state under the native lock; the Workspace may have been switched to meanwhile.
-    let (active, still_inactive) = {
-        let m = state.manager.lock().map_err(|e| e.to_string())?;
-        let active = m.active_workspace_id().map(str::to_owned);
-        let inactive = active.as_deref() != Some(workspace_id.as_str());
-        (active, inactive)
-    };
-    if !still_inactive {
-        return Err("workspace is active".into());
-    }
-    let snaps = in_workspace(mem.snapshot(active.as_deref(), std::time::Instant::now()));
+    // `force` is passed on: without it sleep_pty re-checks the shell child under the cockpit lock.
     for snap in snaps.iter().filter(|s| s.state != memory::LifecycleState::Asleep) {
-        memory::manager::execute_with(&app, snap, &memory::Action::Sleep(snap.id.clone()), true);
+        memory::manager::execute_with(&app, snap, &memory::Action::Sleep(snap.id.clone()), force);
     }
+    drop(_guard);
+    emit_memory_state(&app);
     Ok(memory::usage::MakeIdleResult { slept: true, blockers: Vec::new() })
 }
 
 #[tauri::command]
 fn set_workspace_keep_awake(
+    app: AppHandle,
     workspace_id: String,
     keep_awake: bool,
     state: State<'_, AppState>,
@@ -617,13 +640,16 @@ fn set_workspace_keep_awake(
         .map_err(|e| e.to_string())?;
     mem.set_keep_awake(&workspace_id, keep_awake);
     let resolver = system_tool_resolver();
-    Ok(mgr.snapshot(&resolver))
+    let snapshot = mgr.snapshot(&resolver);
+    drop(mgr);
+    emit_memory_state(&app);
+    Ok(snapshot)
 }
 
 /// One memory pass: snapshot, decide, execute. Runs under the browser show lock
 /// so a tab the user shows meanwhile is never put to sleep (state is read fresh).
 /// `last_asleep` is the asleep-Workspace set last announced via `memory-state`.
-async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Vec<String>) {
+async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<String>>) {
     let (Some(state), Some(mem)) = (
         app.try_state::<AppState>(),
         app.try_state::<memory::MemoryManager>(),
@@ -656,7 +682,7 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Vec<String>) 
     }
     drop(_guard);
     if let Some(asleep) = current_asleep_workspaces(app)
-        && asleep != *last_asleep
+        && last_asleep.as_ref() != Some(&asleep)
     {
         let _ = app.emit(
             "memory-state",
@@ -664,7 +690,7 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Vec<String>) 
                 asleep_workspace_ids: asleep.clone(),
             },
         );
-        *last_asleep = asleep;
+        *last_asleep = Some(asleep);
     }
 }
 
@@ -715,7 +741,7 @@ fn spawn_background_loops(
         let mut ticker = tokio::time::interval(MEMORY_TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut tick: u64 = 0;
-        let mut last_asleep: Vec<String> = Vec::new();
+        let mut last_asleep: Option<Vec<String>> = None;
         loop {
             ticker.tick().await;
             memory_tick(&mem_app, tick, &mut last_asleep).await;

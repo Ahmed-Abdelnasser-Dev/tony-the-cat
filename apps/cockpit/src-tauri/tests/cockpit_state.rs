@@ -253,15 +253,20 @@ mod keep_awake_tests {
         mgr.set_keep_awake(&id, true).unwrap();
         let reloaded = CockpitManager::load(store.clone()).unwrap();
         assert!(reloaded.workspaces()[0].keep_awake);
-        // A legacy TOML without the field loads as false.
-        let legacy = std::fs::read_to_string(&cfg)
-            .unwrap()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("keep_awake"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(&cfg, legacy).unwrap();
+        // A legacy TOML without the key loads as false.
+        std::fs::write(
+            &cfg,
+            "active_workspace_id = \"ws-1\"
+
+[[workspaces]]
+id = \"ws-1\"
+name = \"Legacy\"
+root_dir = \".\"
+",
+        )
+        .unwrap();
         let legacy_loaded = CockpitManager::load(store).unwrap();
+        assert_eq!(legacy_loaded.workspaces().len(), 1);
         assert!(!legacy_loaded.workspaces()[0].keep_awake);
         assert!(mgr.set_keep_awake("nope", true).is_err());
     }
