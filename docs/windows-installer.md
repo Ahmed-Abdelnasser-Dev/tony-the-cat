@@ -39,6 +39,8 @@ Where to get them:
 
 - New terminal **Panes** open PowerShell 7 (`pwsh`) if it is installed, then Windows PowerShell, then `cmd`.
 - **Workspaces** are saved in `%APPDATA%\tony-the-cat\workspaces.toml`.
+- Terminal history and unsaved editor drafts are kept in `%APPDATA%\tony-the-cat\terminal-history` and `%APPDATA%\tony-the-cat\drafts`. They survive a restart and a **Pane** going to sleep.
+- To save memory, Tony freezes browser tabs you are not looking at and later unloads them. It also puts idle agents and shells in background **Workspaces** to sleep. Everything wakes when you open it again, and Claude reopens the same chat. To see what each **Workspace** uses, make one idle, or keep one awake, click **Usage** in the sidebar or press `Ctrl+Alt+R`.
 - Agent **Panes** look for CLIs such as `claude` on your `PATH`, and also in npm's global folder (`%APPDATA%\npm`). If a CLI is missing, the Pane opens your shell and shows a notice instead.
 - Optional tools such as `nvim`, `micro`, `docker` and `nvidia-smi` are found when they are on your `PATH`.
 
@@ -51,7 +53,7 @@ Where to get them:
 
 - **Installer:** go to **Settings > Apps > Installed apps**, find **Tony The Cat**, and choose **Uninstall**.
 - **Portable:** delete the folder.
-- In both cases the uninstall leaves your saved **Workspaces**. To remove them as well, delete `%APPDATA%\tony-the-cat`.
+- In both cases the uninstall leaves your saved **Workspaces**, terminal history and drafts. To remove them as well, delete `%APPDATA%\tony-the-cat`.
 
 ## Troubleshooting
 
