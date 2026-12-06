@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1.0"
 base64 = "0.22"
 dirs = "7.0"
+uuid = { version = "1", features = ["v4"] }
 tony-core = { path = "../../../crates/tony-core" }
 tony-daemon = { path = "../../../crates/tony-daemon" }
 tony-pty = { path = "../../../crates/tony-pty" }

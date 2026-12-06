@@ -122,6 +122,9 @@ pub struct Pane {
     pub role: PaneRole,
     pub kitty_window_id: Option<u64>,
     pub cwd: Option<PathBuf>,
+    /// Claude conversation id this Pane always resumes (agent Panes only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session_id: Option<String>,
 }
 
 /// Screen edge for a Kitty `os-window-dock`.

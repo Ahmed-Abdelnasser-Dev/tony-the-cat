@@ -124,6 +124,9 @@ pub struct DesktopPane {
     pub cwd: Option<PathBuf>,
     pub running: bool,
     pub needs_attention: bool,
+    /// Claude conversation id this Pane always resumes; `None` for every other Pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +194,7 @@ impl CockpitManager {
                         cwd: p.cwd,
                         running: false,
                         needs_attention: false,
+                        agent_session_id: p.agent_session_id,
                     })
                     .collect();
                 let focused_pane_id = panes.first().map(|p| p.id.clone());
@@ -239,6 +243,7 @@ impl CockpitManager {
                     cwd: Some(fallback_dir),
                     running: false,
                     needs_attention: false,
+                    agent_session_id: None,
                 }],
             });
         }
@@ -290,6 +295,7 @@ impl CockpitManager {
                         role: p.kind.to_core_role(),
                         kitty_window_id: None,
                         cwd: p.cwd.clone(),
+                        agent_session_id: p.agent_session_id.clone(),
                     })
                     .collect(),
             })
@@ -348,6 +354,7 @@ impl CockpitManager {
                 cwd: Some(expanded),
                 running: false,
                 needs_attention: false,
+                agent_session_id: None,
             }],
         };
         self.workspaces.push(ws.clone());
@@ -531,6 +538,7 @@ impl CockpitManager {
             cwd: Some(ws.root_dir.clone()),
             running: false,
             needs_attention: false,
+            agent_session_id: None,
         };
         ws.panes.push(pane.clone());
         ws.focused_pane_id = Some(pane_id);
@@ -637,6 +645,41 @@ impl CockpitManager {
         None
     }
 
+    /// Returns the Claude session id for a Claude agent **Pane**, assigning (and persisting) a
+    /// fresh UUID v4 the first time. `None` for every other Pane, including Gemini and Codex.
+    pub fn ensure_agent_session_id(&mut self, pane_id: &str) -> Option<String> {
+        let pane = self
+            .workspaces
+            .iter_mut()
+            .flat_map(|ws| ws.panes.iter_mut())
+            .find(|p| p.id == pane_id)?;
+        if !matches!(
+            pane.kind,
+            PaneKind::Agent {
+                agent: AgentKind::Claude
+            }
+        ) {
+            return None;
+        }
+        if let Some(id) = &pane.agent_session_id {
+            return Some(id.clone());
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        pane.agent_session_id = Some(id.clone());
+        if let Err(err) = self.persist() {
+            eprintln!("failed to persist agent session id for {pane_id}: {err}");
+        }
+        Some(id)
+    }
+
+    /// True when launching this **Pane** resumes an existing Claude transcript.
+    #[must_use]
+    pub fn is_resuming_agent(&self, pane_id: &str) -> bool {
+        self.find_pane(pane_id)
+            .and_then(|(_, p)| claude_session_of(p))
+            .is_some_and(|id| claude_transcript_exists(id))
+    }
+
     #[must_use]
     pub fn build_spawn_config(
         &self,
@@ -684,11 +727,15 @@ impl CockpitManager {
                     .iter()
                     .find(|s| s.is_default)
                     .or_else(|| shells.first());
+                let extra_args = claude_session_of(pane)
+                    .map(|id| claude_session_args(id, claude_transcript_exists(id)))
+                    .unwrap_or_default();
                 let (program, args) = agent_spawn_command(
                     bin.as_deref(),
                     default_shell,
                     agent.display_name(),
                     SpawnPlatform::current(),
+                    &extra_args,
                 );
                 Some(PtySpawnConfig {
                     pane_id: pane.id.clone(),
@@ -703,6 +750,43 @@ impl CockpitManager {
             _ => None,
         }
     }
+}
+
+/// The session id of a Claude agent **Pane**, if it has one.
+fn claude_session_of(pane: &DesktopPane) -> Option<&str> {
+    match pane.kind {
+        PaneKind::Agent {
+            agent: AgentKind::Claude,
+        } => pane.agent_session_id.as_deref(),
+        _ => None,
+    }
+}
+
+/// CLI arguments that pin a Claude launch to `session_id`: resume when Claude already wrote a
+/// transcript for it, otherwise start a new conversation under that id.
+#[must_use]
+pub fn claude_session_args(session_id: &str, transcript_exists: bool) -> Vec<String> {
+    let flag = if transcript_exists { "--resume" } else { "--session-id" };
+    vec![flag.to_string(), session_id.to_string()]
+}
+
+/// Whether Claude has a transcript `<config>/projects/*/<session_id>.jsonl`, where `<config>` is
+/// `CLAUDE_CONFIG_DIR` (when set and non-empty) or `~/.claude`.
+#[must_use]
+pub fn claude_transcript_exists(session_id: &str) -> bool {
+    let base = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => match dirs::home_dir() {
+            Some(home) => home.join(".claude"),
+            None => return false,
+        },
+    };
+    let file = format!("{session_id}.jsonl");
+    fs::read_dir(base.join("projects")).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|project| project.path().join(&file).is_file())
+    })
 }
 
 /// Target platform for [`agent_spawn_command`]; a plain enum so every branch is testable anywhere.
@@ -730,16 +814,18 @@ impl SpawnPlatform {
 ///
 /// With a resolved binary it is launched directly, except Windows batch shims (`.cmd`, `.bat`)
 /// which must run through `cmd.exe`. Without one, a "not found" notice is shown and the user is
-/// left in the default shell.
+/// left in the default shell. `extra_args` follow the binary (after the path for a `.cmd` shim)
+/// and are ignored by the not-found notices.
 #[must_use]
 pub fn agent_spawn_command(
     bin: Option<&Path>,
     default_shell: Option<&ShellOption>,
     display_name: &str,
     platform: SpawnPlatform,
+    extra_args: &[String],
 ) -> (String, Vec<String>) {
     match (platform, bin) {
-        (SpawnPlatform::Unix, Some(bin)) => (bin.display().to_string(), vec![]),
+        (SpawnPlatform::Unix, Some(bin)) => (bin.display().to_string(), extra_args.to_vec()),
         (SpawnPlatform::Unix, None) => {
             let shell_prog = default_shell.map_or_else(|| "/bin/sh".to_string(), |s| s.program.clone());
             let msg = format!(
@@ -760,9 +846,11 @@ pub fn agent_spawn_command(
                         &format!("{display_name} CLI is installed in a folder whose name cmd.exe cannot run safely."),
                     );
                 }
-                ("cmd.exe".into(), vec!["/C".into(), path])
+                let mut args = vec!["/C".to_string(), path];
+                args.extend_from_slice(extra_args);
+                ("cmd.exe".into(), args)
             } else {
-                (path, vec![])
+                (path, extra_args.to_vec())
             }
         }
         (SpawnPlatform::Windows, None) => {
@@ -956,6 +1044,7 @@ mod agent_spawn_tests {
             Some(&shell("zsh", "/usr/bin/zsh")),
             "Claude",
             SpawnPlatform::Unix,
+            &[],
         );
         assert_eq!(p, "/usr/bin/claude");
         assert!(a.is_empty());
@@ -963,7 +1052,7 @@ mod agent_spawn_tests {
 
     #[test]
     fn unix_missing_prints_notice_then_execs_default_shell() {
-        let (p, a) = agent_spawn_command(None, Some(&shell("zsh", "/usr/bin/zsh")), "Claude", SpawnPlatform::Unix);
+        let (p, a) = agent_spawn_command(None, Some(&shell("zsh", "/usr/bin/zsh")), "Claude", SpawnPlatform::Unix, &[]);
         assert_eq!(p, "/bin/sh");
         assert_eq!(
             a,
@@ -976,14 +1065,14 @@ mod agent_spawn_tests {
 
     #[test]
     fn unix_missing_without_shells_uses_bin_sh() {
-        let (_, a) = agent_spawn_command(None, None, "Codex", SpawnPlatform::Unix);
+        let (_, a) = agent_spawn_command(None, None, "Codex", SpawnPlatform::Unix, &[]);
         assert!(a[1].ends_with("; exec /bin/sh"), "{a:?}");
     }
 
     #[test]
     fn windows_cmd_shim_runs_through_cmd_exe() {
         let path = r"C:\Users\Jane Doe\AppData\Roaming\npm\claude.cmd";
-        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!(p, "cmd.exe");
         assert_eq!(a, vec!["/C".to_string(), path.to_string()]);
     }
@@ -991,7 +1080,7 @@ mod agent_spawn_tests {
     #[test]
     fn windows_uppercase_cmd_shim_runs_through_cmd_exe() {
         let path = r"C:\npm\CLAUDE.CMD";
-        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!(p, "cmd.exe");
         assert_eq!(a, vec!["/C".to_string(), path.to_string()]);
     }
@@ -999,7 +1088,7 @@ mod agent_spawn_tests {
     #[test]
     fn windows_bat_shim_runs_through_cmd_exe() {
         let path = r"C:\tools\codex.bat";
-        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Codex", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Codex", SpawnPlatform::Windows, &[]);
         assert_eq!(p, "cmd.exe");
         assert_eq!(a, vec!["/C".to_string(), path.to_string()]);
     }
@@ -1007,14 +1096,14 @@ mod agent_spawn_tests {
     #[test]
     fn windows_exe_runs_directly() {
         let path = r"C:\tools\claude.exe";
-        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!(p, path);
         assert!(a.is_empty());
     }
 
     #[test]
     fn windows_missing_with_pwsh_default() {
-        let (p, a) = agent_spawn_command(None, Some(&shell("pwsh", "pwsh.exe")), "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(None, Some(&shell("pwsh", "pwsh.exe")), "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!(p, "pwsh.exe");
         assert_eq!(
             a,
@@ -1034,6 +1123,7 @@ mod agent_spawn_tests {
             Some(&shell("powershell", "powershell.exe")),
             "Codex",
             SpawnPlatform::Windows,
+            &[],
         );
         assert_eq!(p, "powershell.exe");
         assert_eq!(a[0], "-NoLogo");
@@ -1043,9 +1133,9 @@ mod agent_spawn_tests {
     #[test]
     fn windows_missing_with_cmd_default_or_no_shells() {
         let expected = vec!["/K".to_string(), "echo Claude CLI not found on PATH.".to_string()];
-        let (p, a) = agent_spawn_command(None, Some(&shell("cmd", "cmd.exe")), "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(None, Some(&shell("cmd", "cmd.exe")), "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!((p.as_str(), &a), ("cmd.exe", &expected));
-        let (p, a) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!((p.as_str(), &a), ("cmd.exe", &expected));
     }
 
@@ -1058,11 +1148,12 @@ mod agent_spawn_tests {
                 Some(&shell("pwsh", "pwsh.exe")),
                 "Claude",
                 SpawnPlatform::Windows,
-            );
+            &[],
+        );
             assert_eq!(p, "pwsh.exe", "char {ch}");
             assert!(!a.iter().any(|x| x == "/C"), "char {ch}: {a:?}");
             assert!(a[3].contains("cmd.exe cannot run that path safely"), "char {ch}: {a:?}");
-            let (p, a) = agent_spawn_command(Some(Path::new(&path)), None, "Claude", SpawnPlatform::Windows);
+            let (p, a) = agent_spawn_command(Some(Path::new(&path)), None, "Claude", SpawnPlatform::Windows, &[]);
             assert_eq!(p, "cmd.exe", "char {ch}");
             assert_eq!(a[0], "/K", "char {ch}: {a:?}");
             assert_eq!(
@@ -1081,6 +1172,7 @@ mod agent_spawn_tests {
             Some(&shell("pwsh", "pwsh.exe")),
             "Codex",
             SpawnPlatform::Windows,
+            &[],
         );
         assert_eq!(p, "pwsh.exe");
         assert_eq!(
@@ -1096,6 +1188,7 @@ mod agent_spawn_tests {
             Some(&shell("pwsh", "pwsh.exe")),
             "Claude",
             SpawnPlatform::Windows,
+            &[],
         );
         assert!(a[3].contains(r"C:\O''Neil&co\claude.cmd"), "{a:?}");
         assert!(a[3].starts_with("Write-Host '"), "{a:?}");
@@ -1104,8 +1197,178 @@ mod agent_spawn_tests {
     #[test]
     fn windows_cmd_shim_with_only_spaces_still_uses_cmd_exe() {
         let path = r"C:\Program Files\my tools\claude.cmd";
-        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows);
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!(p, "cmd.exe");
         assert_eq!(a, vec!["/C".to_string(), path.to_string()]);
+    }
+
+    #[test]
+    fn windows_cmd_shim_appends_args_after_path() {
+        let path = r"C:\npm\claude.cmd";
+        let extra = vec!["--resume".to_string(), "u-1".to_string()];
+        let (p, a) = agent_spawn_command(Some(Path::new(path)), None, "Claude", SpawnPlatform::Windows, &extra);
+        assert_eq!(p, "cmd.exe");
+        assert_eq!(a, vec!["/C".to_string(), path.to_string(), "--resume".to_string(), "u-1".to_string()]);
+    }
+
+    #[test]
+    fn windows_exe_and_unix_get_extra_args() {
+        let extra = vec!["--session-id".to_string(), "u-2".to_string()];
+        let (p, a) = agent_spawn_command(
+            Some(Path::new(r"C:\tools\claude.exe")),
+            None,
+            "Claude",
+            SpawnPlatform::Windows,
+            &extra,
+        );
+        assert_eq!(p, r"C:\tools\claude.exe");
+        assert_eq!(a, extra);
+        let (p, a) = agent_spawn_command(
+            Some(Path::new("/usr/bin/claude")),
+            None,
+            "Claude",
+            SpawnPlatform::Unix,
+            &extra,
+        );
+        assert_eq!(p, "/usr/bin/claude");
+        assert_eq!(a, extra);
+    }
+
+    #[test]
+    fn not_found_notice_ignores_extra_args() {
+        let extra = vec!["--resume".to_string(), "u-3".to_string()];
+        let (_, with) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Unix, &extra);
+        let (_, without) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Unix, &[]);
+        assert_eq!(with, without);
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tempfile::tempdir;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn with_config_dir<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let prev = std::env::var_os("CLAUDE_CONFIG_DIR");
+        // SAFETY: serialized by ENV_LOCK; no other test in this module touches the variable.
+        unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", dir) };
+        let out = f();
+        match prev {
+            Some(v) => unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", v) },
+            None => unsafe { std::env::remove_var("CLAUDE_CONFIG_DIR") },
+        }
+        out
+    }
+
+    #[test]
+    fn claude_args_use_session_id_without_transcript() {
+        assert_eq!(claude_session_args("abc", false), vec!["--session-id", "abc"]);
+    }
+
+    #[test]
+    fn claude_args_resume_with_transcript() {
+        assert_eq!(claude_session_args("abc", true), vec!["--resume", "abc"]);
+    }
+
+    #[test]
+    fn transcript_lookup_scans_project_dirs() {
+        let dir = tempdir().unwrap();
+        let proj = dir.path().join("projects").join("x");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("sess-1.jsonl"), "{}").unwrap();
+        with_config_dir(dir.path(), || {
+            assert!(claude_transcript_exists("sess-1"));
+            assert!(!claude_transcript_exists("sess-2"));
+        });
+    }
+
+    fn manager_with_panes(dir: &Path) -> (CockpitManager, WorkspaceConfigStore, String) {
+        let store = WorkspaceConfigStore::new(dir.join("workspaces.toml"));
+        let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        let work = dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let ws = mgr.create_workspace(&work, None).unwrap();
+        (mgr, store, ws.id)
+    }
+
+    #[test]
+    fn ensure_agent_session_id_assigns_once_and_persists() {
+        let dir = tempdir().unwrap();
+        let (mut mgr, store, ws_id) = manager_with_panes(dir.path());
+        let (pane, _) = mgr
+            .open_or_focus_pane(&ws_id, PaneKind::Agent { agent: AgentKind::Claude }, false, None)
+            .unwrap();
+        let id = mgr.ensure_agent_session_id(&pane.id).expect("claude gets an id");
+        assert_eq!(mgr.ensure_agent_session_id(&pane.id), Some(id.clone()));
+        let reloaded = CockpitManager::load(store).unwrap();
+        let (_, p) = reloaded.find_pane(&pane.id).unwrap();
+        assert_eq!(p.agent_session_id.as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn non_claude_panes_get_no_session_id() {
+        let dir = tempdir().unwrap();
+        let (mut mgr, _store, ws_id) = manager_with_panes(dir.path());
+        let (g, _) = mgr
+            .open_or_focus_pane(&ws_id, PaneKind::Agent { agent: AgentKind::Gemini }, false, None)
+            .unwrap();
+        let (c, _) = mgr
+            .open_or_focus_pane(&ws_id, PaneKind::Agent { agent: AgentKind::Codex }, false, None)
+            .unwrap();
+        let shell_id = mgr.workspaces()[0].panes[0].id.clone();
+        assert_eq!(mgr.ensure_agent_session_id(&g.id), None);
+        assert_eq!(mgr.ensure_agent_session_id(&c.id), None);
+        assert_eq!(mgr.ensure_agent_session_id(&shell_id), None);
+    }
+
+    #[test]
+    fn legacy_config_without_session_id_loads() {
+        let dir = tempdir().unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        let cfg = dir.path().join("workspaces.toml");
+        let toml = format!(
+            "active_workspace_id = \"ws-1\"
+
+[[workspaces]]
+id = \"ws-1\"
+name = \"w\"
+root_dir = {:?}
+layout = \"split70_30\"
+
+[[workspaces.panes]]
+id = \"pane-1\"
+title = \"Claude\"
+role = \"claude\"
+",
+            work.display().to_string()
+        );
+        fs::write(&cfg, toml).unwrap();
+        let mgr = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        let (_, p) = mgr.find_pane("pane-1").expect("pane loads");
+        assert_eq!(p.agent_session_id, None);
+    }
+
+    #[test]
+    fn resuming_requires_id_and_transcript() {
+        let dir = tempdir().unwrap();
+        let cfgdir = tempdir().unwrap();
+        let (mut mgr, _store, ws_id) = manager_with_panes(dir.path());
+        let (pane, _) = mgr
+            .open_or_focus_pane(&ws_id, PaneKind::Agent { agent: AgentKind::Claude }, false, None)
+            .unwrap();
+        with_config_dir(cfgdir.path(), || {
+            assert!(!mgr.is_resuming_agent(&pane.id));
+            let id = mgr.ensure_agent_session_id(&pane.id).unwrap();
+            assert!(!mgr.is_resuming_agent(&pane.id), "id but no transcript");
+            let proj = cfgdir.path().join("projects").join("p");
+            fs::create_dir_all(&proj).unwrap();
+            fs::write(proj.join(format!("{id}.jsonl")), "{}").unwrap();
+            assert!(mgr.is_resuming_agent(&pane.id));
+        });
     }
 }

@@ -4466,6 +4466,7 @@ dependencies = [
  "tony-daemon",
  "tony-pty",
  "url",
+ "uuid",
  "webkit2gtk",
  "webview2-com",
  "windows-core",

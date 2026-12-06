@@ -21,7 +21,7 @@ async fn spawns_cmd_shim_from_path_with_spaces_through_cmd_exe() {
     let shim = shim_dir.join("fake-agent.cmd");
     std::fs::write(&shim, "@echo agent-ok\r\n").unwrap();
 
-    let (program, args) = agent_spawn_command(Some(&shim), None, "Fake", SpawnPlatform::Windows);
+    let (program, args) = agent_spawn_command(Some(&shim), None, "Fake", SpawnPlatform::Windows, &[]);
     assert_eq!(program, "cmd.exe");
 
     let (tx, mut rx) = mpsc::unbounded_channel();

@@ -29,6 +29,7 @@ export interface DesktopPane {
   cwd: string | null;
   running: boolean;
   needs_attention: boolean;
+  agent_session_id?: string | null;
 }
 
 export interface DesktopWorkspace {

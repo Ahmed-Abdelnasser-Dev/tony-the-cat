@@ -106,10 +106,15 @@ fn ensure_pty_started(
         });
     }
 
-    let spawn_cfg = {
-        let mgr = state.manager.lock().map_err(|e| e.to_string())?;
+    let (spawn_cfg, resuming) = {
+        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        // Claude Panes always launch pinned to their own conversation (assigned on first spawn).
+        let _ = mgr.ensure_agent_session_id(&pane_id);
         let resolver = system_tool_resolver();
-        mgr.build_spawn_config(&pane_id, cols, rows, &resolver)
+        (
+            mgr.build_spawn_config(&pane_id, cols, rows, &resolver),
+            mgr.is_resuming_agent(&pane_id),
+        )
     };
 
     let Some(cfg) = spawn_cfg else {
@@ -121,7 +126,12 @@ fn ensure_pty_started(
     };
 
     // Read the saved history before spawn: the new session starts appending to the same file.
-    let restored = state.pty.saved_history(&pane_id);
+    // A resumed Claude session redraws its own conversation, so replaying history would duplicate it.
+    let restored = if resuming {
+        Vec::new()
+    } else {
+        state.pty.saved_history(&pane_id)
+    };
     state.pty.spawn(cfg).map_err(|e| e.to_string())?;
     if let Ok(mut mgr) = state.manager.lock() {
         mgr.set_pane_running(&pane_id, true);

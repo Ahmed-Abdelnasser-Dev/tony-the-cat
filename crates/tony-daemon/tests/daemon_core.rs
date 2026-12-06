@@ -36,6 +36,7 @@ fn restores_saved_workspaces_in_their_root_dirs_and_filters_chrome_docks() {
                         title: "Shell".into(),
                         role: PaneRole::Shell,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(dir_alpha.clone()),
                     }],
                 },
@@ -52,6 +53,7 @@ fn restores_saved_workspaces_in_their_root_dirs_and_filters_chrome_docks() {
                             title: "Shell".into(),
                             role: PaneRole::Shell,
                             kitty_window_id: None,
+                            agent_session_id: None,
                             cwd: Some(dir_beta.clone()),
                         },
                         Pane {
@@ -59,6 +61,7 @@ fn restores_saved_workspaces_in_their_root_dirs_and_filters_chrome_docks() {
                             title: "Editor".into(),
                             role: PaneRole::Editor,
                             kitty_window_id: None,
+                            agent_session_id: None,
                             cwd: Some(dir_beta.clone()),
                         },
                     ],
@@ -905,6 +908,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Shell".into(),
                         role: PaneRole::Shell,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -912,6 +916,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Claude".into(),
                         role: PaneRole::Claude,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -919,6 +924,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Gemini".into(),
                         role: PaneRole::Gemini,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -926,6 +932,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Codex".into(),
                         role: PaneRole::Codex,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -933,6 +940,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Browser".into(),
                         role: PaneRole::Browser,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -940,6 +948,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Editor".into(),
                         role: PaneRole::Editor,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                     Pane {
@@ -947,6 +956,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                         title: "Resources".into(),
                         role: PaneRole::Resources,
                         kitty_window_id: None,
+                        agent_session_id: None,
                         cwd: Some(proj_dir.clone()),
                     },
                 ],

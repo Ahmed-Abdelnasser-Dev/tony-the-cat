@@ -388,6 +388,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                     title: "Shell".into(),
                     role: PaneRole::Shell,
                     kitty_window_id: None,
+                    agent_session_id: None,
                     cwd: Some(root_dir.clone()),
                 }]
             } else {
@@ -399,6 +400,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                         title: p.title,
                         role: PaneRole::Shell,
                         kitty_window_id: Some(p.id),
+                        agent_session_id: None,
                         cwd: p.cwd.or_else(|| Some(root_dir.clone())),
                     })
                     .collect()
@@ -442,6 +444,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                     title: "Shell".into(),
                     role: PaneRole::Shell,
                     kitty_window_id: Some(win_id),
+                    agent_session_id: None,
                     cwd: Some(root_dir),
                 }],
             }
@@ -514,6 +517,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                 title: "Shell".into(),
                 role: PaneRole::Shell,
                 kitty_window_id: None,
+                agent_session_id: None,
                 cwd: Some(ws.root_dir.clone()),
             });
         }
@@ -619,6 +623,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                 title: "Shell".into(),
                 role: PaneRole::Shell,
                 kitty_window_id: None,
+                agent_session_id: None,
                 cwd: Some(expanded),
             }],
         };
@@ -821,6 +826,7 @@ impl<K: KittyPort> DaemonEngine<K> {
             title,
             role,
             kitty_window_id: Some(wid),
+            agent_session_id: None,
             cwd: Some(cwd),
         });
         self.active_workspace_id = Some(workspace_id);
@@ -1131,6 +1137,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                         },
                         role: PaneRole::Shell,
                         kitty_window_id: Some(snap.id),
+                        agent_session_id: None,
                         cwd: snap.cwd.clone(),
                     });
                 }
