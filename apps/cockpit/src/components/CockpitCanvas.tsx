@@ -1048,7 +1048,11 @@ function PaneContainer({
           <FileExplorerView rootDir={pane.cwd ?? rootDir} onOpenFile={onOpenFile} />
         )}
         {pane.kind.type === "editor" && (
-          <TextEditorView filePath={pane.kind.file_path} onDirtyChange={onDirtyChange} />
+          <TextEditorView
+            workspaceId={workspaceId}
+            filePath={pane.kind.file_path}
+            onDirtyChange={onDirtyChange}
+          />
         )}
         {pane.kind.type === "system" && (
           <SystemView telemetry={telemetry} onTelemetryUpdate={onTelemetryUpdate} />

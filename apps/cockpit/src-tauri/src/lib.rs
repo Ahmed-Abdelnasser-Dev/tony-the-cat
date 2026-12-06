@@ -2,6 +2,7 @@ pub mod cockpit;
 pub mod external_url;
 pub mod browser;
 pub mod browser_store;
+pub mod drafts;
 pub mod memory;
 
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use browser_store::{BrowserStore, default_browser_state_path, default_terminal_history_dir};
+use browser_store::{BrowserStore, default_browser_state_path, default_drafts_dir, default_terminal_history_dir};
 use external_url::validate_external_url;
 use cockpit::{
     BootstrapSnapshot, CockpitManager, DirEntryItem, PaneKind, list_directory, system_tool_resolver,
@@ -207,11 +208,13 @@ fn remove_workspace(
     workspace_id: String,
     state: State<'_, AppState>,
     browser_store: State<'_, Mutex<BrowserStore>>,
+    drafts: State<'_, drafts::DraftStore>,
 ) -> Result<BootstrapSnapshot, String> {
     let pane_ids = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         mgr.remove_workspace(&workspace_id).map_err(|e| e.to_string())?
     };
+    let _ = drafts.clear_workspace(&workspace_id);
     for pid in &pane_ids {
         state.pty.close(pid);
         state.pty.forget_history(pid);
@@ -552,6 +555,7 @@ pub fn run() {
         })
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
+        .manage(drafts::DraftStore::new(default_drafts_dir(None)))
         .setup(move |app| {
             spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
             Ok(())
@@ -602,6 +606,9 @@ pub fn run() {
             list_dir_entries,
             read_text_file,
             write_text_file,
+            drafts::draft_save,
+            drafts::draft_load,
+            drafts::draft_clear,
             launch_integration,
         ])
         .run(tauri::generate_context!())

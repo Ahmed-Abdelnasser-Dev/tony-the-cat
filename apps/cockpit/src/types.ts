@@ -225,6 +225,11 @@ export type BrowserTabSleptPayload = {
   tab_id: string;
 };
 
+export interface DraftLoad {
+  content: string;
+  file_changed: boolean;
+}
+
 export const api = {
   getBootstrapState: () => invoke<BootstrapSnapshot>("get_bootstrap_state"),
   ensurePtyStarted: (paneId: string, cols: number, rows: number) =>
@@ -362,6 +367,12 @@ export const api = {
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   writeTextFile: (path: string, content: string) =>
     invoke<void>("write_text_file", { path, content }),
+  draftSave: (workspaceId: string, filePath: string, content: string) =>
+    invoke<void>("draft_save", { workspaceId, filePath, content }),
+  draftLoad: (workspaceId: string, filePath: string) =>
+    invoke<DraftLoad | null>("draft_load", { workspaceId, filePath }),
+  draftClear: (workspaceId: string, filePath: string) =>
+    invoke<void>("draft_clear", { workspaceId, filePath }),
   launchIntegration: (toolId: string, cwd: string | null) =>
     invoke<void>("launch_integration", { toolId, cwd }),
 };

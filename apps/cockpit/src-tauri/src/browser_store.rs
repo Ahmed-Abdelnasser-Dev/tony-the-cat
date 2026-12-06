@@ -92,6 +92,12 @@ pub fn default_terminal_history_dir(xdg_config_override: Option<&Path>) -> PathB
     app_data_dir(xdg_config_override).join("terminal-history")
 }
 
+/// Directory holding unsaved editor drafts (`<app data dir>/drafts`).
+#[must_use]
+pub fn default_drafts_dir(xdg_config_override: Option<&Path>) -> PathBuf {
+    app_data_dir(xdg_config_override).join("drafts")
+}
+
 const MAX_HTTP_FAVICON_BYTES: usize = 2048;
 
 fn is_http_url(raw: &str) -> bool {

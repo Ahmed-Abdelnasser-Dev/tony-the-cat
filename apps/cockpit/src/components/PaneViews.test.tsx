@@ -18,6 +18,9 @@ vi.mock("../types", async (importOriginal) => {
       listDirEntries: vi.fn(),
       readTextFile: vi.fn(),
       writeTextFile: vi.fn(),
+      draftSave: vi.fn().mockResolvedValue(undefined),
+      draftLoad: vi.fn().mockResolvedValue(null),
+      draftClear: vi.fn().mockResolvedValue(undefined),
       startContainer: vi.fn(),
       stopContainer: vi.fn(),
       browserGetState: vi.fn().mockResolvedValue({ panes: {}, history_by_workspace: {} }),
@@ -82,13 +85,68 @@ describe("PaneViews", () => {
     expect(screen.getByRole("button", { name: "Parent folder" })).toBeDisabled();
   });
 
+  describe("TextEditorView drafts", () => {
+    beforeEach(() => {
+      vi.mocked(api.draftSave).mockClear();
+      vi.mocked(api.draftClear).mockClear();
+      vi.mocked(api.draftLoad).mockReset().mockResolvedValue(null);
+    });
+
+    it("restores draft as unsaved", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: false });
+      render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      expect(await screen.findByDisplayValue("b")).toBeInTheDocument();
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
+      expect(api.draftLoad).toHaveBeenCalledWith("ws1", "/tmp/n.md");
+    });
+
+    it("shows file-changed warning", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: true });
+      render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      expect(await screen.findByText(/file changed on disk/)).toBeInTheDocument();
+    });
+
+    it("clears a draft equal to the file", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "a", file_changed: false });
+      render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      await screen.findByDisplayValue("a");
+      await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
+      expect(screen.queryByText("Unsaved")).toBeNull();
+    });
+
+    it("flushes draft on unmount while dirty", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      const { unmount } = render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await user.type(editor, "xyz");
+      unmount();
+      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "axyz");
+    });
+
+    it("save clears draft", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce(undefined);
+      render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await user.type(editor, "b");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
+    });
+  });
+
   it("TextEditorView exposes aria-label, tracks dirty edits, and resets dirty on Save", async () => {
     const user = userEvent.setup();
     const onDirtyChange = vi.fn();
     vi.mocked(api.readTextFile).mockResolvedValueOnce("initial");
     vi.mocked(api.writeTextFile).mockResolvedValueOnce(undefined);
 
-    render(<TextEditorView filePath="/tmp/note.md" onDirtyChange={onDirtyChange} />);
+    render(<TextEditorView workspaceId="ws1" filePath="/tmp/note.md" onDirtyChange={onDirtyChange} />);
     const editor = await screen.findByRole("textbox", { name: "File editor" });
     expect(editor).toHaveValue("initial");
 

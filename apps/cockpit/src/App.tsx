@@ -38,6 +38,7 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { CockpitCanvas } from "./components/CockpitCanvas";
+import { markDraftDiscarded } from "./components/PaneViews";
 import { StatusBar } from "./components/StatusBar";
 import { WindowBar } from "./components/WindowBar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
@@ -864,10 +865,24 @@ export function App() {
         onCancel={() => setCloseCandidate(null)}
         onConfirm={() => {
           if (activeWs && closeCandidate) {
+            const { pane } = closeCandidate;
+            const discardPath =
+              closeCandidate.reason === "unsaved" && pane.kind.type === "editor"
+                ? pane.kind.file_path
+                : null;
+            // Discarding unsaved text must also drop its draft (and stop the unmount flush).
+            if (discardPath) markDraftDiscarded(activeWs.id, discardPath, true);
+            const wsId = activeWs.id;
             void api
-              .closePane(activeWs.id, closeCandidate.pane.id)
-              .then(applyServerSnapshot)
-              .catch((e) => setErrorBanner(String(e)));
+              .closePane(wsId, pane.id)
+              .then((snap) => {
+                if (discardPath) void api.draftClear(wsId, discardPath).catch(() => {});
+                applyServerSnapshot(snap);
+              })
+              .catch((e) => {
+                if (discardPath) markDraftDiscarded(wsId, discardPath, false);
+                setErrorBanner(String(e));
+              });
           }
           setCloseCandidate(null);
         }}
