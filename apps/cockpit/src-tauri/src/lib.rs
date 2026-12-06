@@ -421,12 +421,12 @@ async fn memory_tick(app: &AppHandle) {
     ) else {
         return;
     };
+    let _guard = browser::lock_native().await;
     let active = state
         .manager
         .lock()
         .ok()
         .and_then(|m| m.active_workspace_id().map(str::to_owned));
-    let _guard = browser::lock_native().await;
     let snapshots = mem.snapshot(active.as_deref());
     let actions = memory::decide(&memory::Policy::default(), &snapshots, std::time::Instant::now());
     for action in &actions {

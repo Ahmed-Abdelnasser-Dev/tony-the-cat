@@ -223,7 +223,10 @@ fn workspace_of_pane<R: Runtime>(app: &AppHandle<R>, pane_id: &str) -> Option<St
 /// tells the UI so the next show recreates it from the saved URL.
 pub fn sleep_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
     if let Some(webview) = webview_for(app, pane_id, tab_id) {
-        let _ = webview.close();
+        if webview.close().is_err() {
+            // Still alive: leave state unchanged and tell nobody it slept.
+            return;
+        }
     }
     if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(app, pane_id)) {
         mm.note_state(&tab_resource_id(&ws, pane_id, tab_id), LifecycleState::Asleep);
