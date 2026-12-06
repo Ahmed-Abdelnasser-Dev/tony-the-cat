@@ -162,6 +162,22 @@ describe("TerminalPane startup and remount behavior", () => {
     expect(iNew).toBeGreaterThan(iDivider);
   });
 
+  it("keeps writing live output after ensurePtyStarted rejects", async () => {
+    vi.mocked(api.ensurePtyStarted).mockRejectedValueOnce(new Error("spawn failed"));
+
+    render(<TerminalPane paneId="pane-fail" focused={true} theme="dark" />);
+
+    await waitFor(() => expect(api.ensurePtyStarted).toHaveBeenCalled());
+    await waitFor(() => expect(listeners.get("pty-exit")?.size ?? 0).toBe(1));
+    await Promise.resolve();
+    emitEvent("pty-output", { pane_id: "pane-fail", data_b64: btoa("after-failure") });
+
+    await waitFor(() => {
+      const active = terminalInstances.find((t) => !t.disposed);
+      expect(active?.writes.join("")).toContain("after-failure");
+    });
+  });
+
   it("replays backlog output when remounting an already-running PTY pane", async () => {
     vi.mocked(api.ensurePtyStarted).mockResolvedValueOnce({
       started: false,

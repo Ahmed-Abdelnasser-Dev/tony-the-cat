@@ -124,8 +124,6 @@ fn is_fallback_default(_id: &str, found: &[ShellOption]) -> bool {
 const MAX_BACKLOG_BYTES: usize = 2 * 1024 * 1024;
 const HISTORY_COMPACT_AT: u64 = 8 * 1024 * 1024;
 const HISTORY_KEEP: u64 = 4 * 1024 * 1024;
-const HISTORY_FLUSH_BYTES: usize = 64 * 1024;
-const HISTORY_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// File name (without directory) of the on-disk history for `pane_id`: characters outside
 /// `[A-Za-z0-9_-]` become `_`, plus a `.log` suffix.
@@ -195,8 +193,13 @@ fn compact_history(path: &Path, compact_at: u64, keep: u64) -> std::io::Result<u
     let mut tmp_name = path.as_os_str().to_os_string();
     tmp_name.push(".tmp");
     let tmp = PathBuf::from(tmp_name);
-    open_private(&tmp, true)?.write_all(tail)?;
-    std::fs::rename(&tmp, path)?;
+    let result = open_private(&tmp, true)
+        .and_then(|mut f| f.write_all(tail))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(tail.len() as u64)
 }
 
@@ -205,8 +208,6 @@ struct HistoryWriter {
     path: PathBuf,
     writer: Option<BufWriter<File>>,
     size: u64,
-    unflushed: usize,
-    last_flush: std::time::Instant,
 }
 
 impl HistoryWriter {
@@ -225,8 +226,6 @@ impl HistoryWriter {
             path,
             writer: Some(BufWriter::new(file)),
             size,
-            unflushed: 0,
-            last_flush: std::time::Instant::now(),
         })
     }
 
@@ -236,12 +235,10 @@ impl HistoryWriter {
         };
         w.write_all(chunk)?;
         self.size += chunk.len() as u64;
-        self.unflushed += chunk.len();
-        if self.unflushed >= HISTORY_FLUSH_BYTES || self.last_flush.elapsed() >= HISTORY_FLUSH_EVERY {
-            self.flush()?;
-        }
+        // Chunks are small (<= 4 KiB), so flushing each one keeps idle sessions durable
+        // even if the process exits without running the reader's EOF flush.
+        self.flush()?;
         if self.size > HISTORY_COMPACT_AT {
-            self.flush()?;
             // Release the handle so the rewrite can replace the file on Windows.
             self.writer = None;
             self.size = compact_history(&self.path, HISTORY_COMPACT_AT, HISTORY_KEEP)?;
@@ -255,8 +252,6 @@ impl HistoryWriter {
         if let Some(w) = self.writer.as_mut() {
             w.flush()?;
         }
-        self.unflushed = 0;
-        self.last_flush = std::time::Instant::now();
         Ok(())
     }
 }
@@ -332,6 +327,9 @@ impl PtyRegistry {
     /// Deletes the saved history file for `pane_id`.
     pub fn forget_history(&self, pane_id: &str) {
         if let Some(path) = self.history_path(pane_id) {
+            let mut tmp = path.as_os_str().to_os_string();
+            tmp.push(".tmp");
+            let _ = std::fs::remove_file(PathBuf::from(tmp));
             let _ = std::fs::remove_file(path);
         }
     }
@@ -503,7 +501,9 @@ impl PtyRegistry {
     #[must_use]
     pub fn backlog(&self, pane_id: &str) -> Vec<u8> {
         let map = self.backlogs.lock().expect("pty backlogs lock");
-        map.get(pane_id).cloned().unwrap_or_default()
+        map.get(pane_id)
+            .map(|b| b[b.len().saturating_sub(MAX_BACKLOG_BYTES)..].to_vec())
+            .unwrap_or_default()
     }
 
     /// Terminates and removes the PTY session for `pane_id`.
@@ -647,11 +647,12 @@ fn append_capped_backlog(buf: &mut Vec<u8>, chunk: &[u8], limit: usize) {
         buf.extend_from_slice(&chunk[chunk.len() - limit..]);
         return;
     }
-    let total = buf.len() + chunk.len();
-    if total > limit {
-        buf.drain(..total - limit);
-    }
     buf.extend_from_slice(chunk);
+    // Amortised trimming: let the buffer reach 2x the cap before draining back to it, so a
+    // full buffer does not memmove ~`limit` bytes per chunk. Readers take the last `limit` bytes.
+    if buf.len() > limit * 2 {
+        buf.drain(..buf.len() - limit);
+    }
 }
 
 #[cfg(test)]
@@ -797,9 +798,72 @@ mod tests {
     #[test]
     fn backlog_cap_is_2_mib() {
         assert_eq!(MAX_BACKLOG_BYTES, 2 * 1024 * 1024);
-        let mut buf = vec![b'a'; MAX_BACKLOG_BYTES];
+        let mut buf = Vec::new();
+        for _ in 0..(3 * MAX_BACKLOG_BYTES / 4096) {
+            append_capped_backlog(&mut buf, &[b'a'; 4096], MAX_BACKLOG_BYTES);
+            assert!(buf.len() <= MAX_BACKLOG_BYTES * 2);
+        }
         append_capped_backlog(&mut buf, b"tail", MAX_BACKLOG_BYTES);
-        assert_eq!(buf.len(), MAX_BACKLOG_BYTES);
+        assert!(buf.len() >= MAX_BACKLOG_BYTES);
         assert!(buf.ends_with(b"tail"));
     }
+
+    #[test]
+    fn backlog_returns_at_most_cap_bytes() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::new(tx);
+        {
+            let mut m = reg.backlogs.lock().unwrap();
+            let mut v = vec![b'a'; MAX_BACKLOG_BYTES + 1000];
+            v.extend_from_slice(b"tail");
+            m.insert("p".into(), v);
+        }
+        let b = reg.backlog("p");
+        assert_eq!(b.len(), MAX_BACKLOG_BYTES);
+        assert!(b.ends_with(b"tail"));
+    }
+
+    #[test]
+    fn history_is_readable_while_session_is_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        reg.spawn(echo_config("live")).unwrap();
+        let mut got = false;
+        rt().block_on(async {
+            for _ in 0..200 {
+                match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+                    Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                        if data.windows(4).any(|w| w == b"[6n") {
+                            let _ = reg.write(&pane_id, b"[1;1R");
+                        }
+                        if String::from_utf8_lossy(&data).contains("hello") {
+                            got = true;
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        });
+        assert!(got);
+        // No close(), no exit wait: the chunk must already be on disk.
+        let saved = String::from_utf8_lossy(&reg.saved_history("live")).to_string();
+        assert!(saved.contains("hello"), "saved: {saved:?}");
+        reg.close("live");
+    }
+
+    #[test]
+    fn forget_history_removes_leftover_tmp() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        let file = dir.path().join(history_file_name("t"));
+        let tmp = dir.path().join(format!("{}.tmp", history_file_name("t")));
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::write(&tmp, b"y").unwrap();
+        reg.forget_history("t");
+        assert!(!file.exists() && !tmp.exists());
+    }
+
 }

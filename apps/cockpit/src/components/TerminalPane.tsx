@@ -221,6 +221,12 @@ export function TerminalPane({
         if (focusedRef.current) term.focus();
       } catch (err) {
         if (!disposed) setPtyError(String(err));
+      } finally {
+        // Never leave the startup queue armed: if startup failed, later output must still
+        // reach the terminal instead of piling up unseen.
+        const pending = startupQueue;
+        startupQueue = null;
+        if (pending && !disposed) for (const chunk of pending) term.write(chunk);
       }
     };
     void setup();
