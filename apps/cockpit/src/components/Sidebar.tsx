@@ -42,6 +42,8 @@ export interface SidebarProps {
   onOpenApps: () => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
+  /** Workspaces whose resources were slept by the memory lifecycle. */
+  asleepWorkspaceIds?: ReadonlySet<string>;
 }
 
 export function Sidebar({
@@ -59,6 +61,7 @@ export function Sidebar({
   onOpenApps,
   onOpenUsage,
   onOpenSettings,
+  asleepWorkspaceIds,
 }: SidebarProps) {
   const [filterQuery, setFilterQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -385,6 +388,24 @@ export function Sidebar({
                                     : "var(--color-text-secondary)",
                                 }}
                               >
+                                {asleepWorkspaceIds?.has(ws.id) ? (
+                                  <span
+                                    role="img"
+                                    aria-label="asleep"
+                                    className="mr-1.5"
+                                    style={{ color: "var(--color-text-muted)" }}
+                                  >
+                                    ○
+                                  </span>
+                                ) : (
+                                  <span
+                                    aria-hidden="true"
+                                    className="mr-1.5"
+                                    style={{ color: "var(--color-text-muted)" }}
+                                  >
+                                    ●
+                                  </span>
+                                )}
                                 {ws.name}
                               </div>
                               {isActive && ws.git_branch && (

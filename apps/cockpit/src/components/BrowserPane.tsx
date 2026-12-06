@@ -296,6 +296,7 @@ export function WebpageView({
   );
   const mutatedTabsRef = useRef(false);
   const createdTabsRef = useRef<Set<string>>(new Set());
+  const [asleepTabs, setAsleepTabs] = useState<ReadonlySet<string>>(new Set());
   const closedTabsRef = useRef<Set<string>>(new Set());
   const erroredTabsRef = useRef<Set<string>>(new Set());
   const lastRecordedUrlByTabRef = useRef<Map<string, string>>(
@@ -691,6 +692,7 @@ export function WebpageView({
       api.onBrowserTabSlept?.((payload) => {
         if (payload.pane_id !== paneId) return;
         createdTabsRef.current.delete(payload.tab_id);
+        setAsleepTabs((prev) => new Set(prev).add(payload.tab_id));
       })
     );
 
@@ -759,6 +761,12 @@ export function WebpageView({
             () => {
               if (disposed || closedTabsRef.current.has(tabId)) return;
               createdTabsRef.current.add(tabId);
+              setAsleepTabs((prev) => {
+                if (!prev.has(tabId)) return prev;
+                const next = new Set(prev);
+                next.delete(tabId);
+                return next;
+              });
               return api.browserShow(paneId, tabId, targetUrl, bounds);
             },
             handleVisibilityError
@@ -1252,6 +1260,8 @@ export function WebpageView({
             {tabs.map((tab) => {
               const isSelected = tab.id === activeTab.id;
               const rt = runtimes[tab.id] ?? DEFAULT_RUNTIME;
+              const isAsleep = asleepTabs.has(tab.id);
+              const tabTitle = `${tab.title || "New Tab"}${isAsleep ? " (asleep)" : ""}`;
               return (
                 <div
                   key={tab.id}
@@ -1264,6 +1274,7 @@ export function WebpageView({
                     color: isSelected
                       ? "var(--color-text-primary)"
                       : "var(--color-text-secondary)",
+                    opacity: isAsleep ? 0.55 : undefined,
                   }}
                 >
                   <button
@@ -1278,7 +1289,7 @@ export function WebpageView({
                         closeTab(tab.id);
                       }
                     }}
-                    title={tab.title || "New Tab"}
+                    title={tabTitle}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-medium outline-none"
                   >
                     <TabFavicon
@@ -1287,7 +1298,7 @@ export function WebpageView({
                       hasError={rt.error !== null}
                       isSearch={tab.url === null}
                     />
-                    <span className="truncate">{tab.title || "New Tab"}</span>
+                    <span className="truncate">{tabTitle}</span>
                   </button>
                   <button
                     type="button"

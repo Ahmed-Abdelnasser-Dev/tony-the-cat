@@ -104,6 +104,7 @@ export function App() {
   const [appsOpen, setAppsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [asleepWorkspaceIds, setAsleepWorkspaceIds] = useState<ReadonlySet<string>>(new Set());
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<string | null>(null);
   const [removeCandidate, setRemoveCandidate] = useState<{
     workspace: DesktopWorkspace;
@@ -180,7 +181,18 @@ export function App() {
     }).then((fn) => {
       unlistenTel = fn;
     });
+    let unlistenMem: (() => void) | undefined;
+    let memDisposed = false;
+    void api
+      .onMemoryState((p) => setAsleepWorkspaceIds(new Set(p.asleep_workspace_ids)))
+      .then((fn) => {
+        if (memDisposed) fn();
+        else unlistenMem = fn;
+      })
+      .catch(() => {});
     return () => {
+      memDisposed = true;
+      unlistenMem?.();
       unlistenTel?.();
       if (persistTimerRef.current !== null) {
         clearTimeout(persistTimerRef.current);
@@ -789,6 +801,7 @@ export function App() {
           onOpenApps={() => setAppsOpen(true)}
           onOpenUsage={() => setUsageOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          asleepWorkspaceIds={asleepWorkspaceIds}
         />
 
         {/* COCKPIT CANVAS */}
@@ -802,7 +815,7 @@ export function App() {
           onLayoutInteractingChange={handleLayoutInteractingChange}
           theme={theme}
           telemetry={telemetry}
-          onTelemetryUpdate={setTelemetry}
+          onOpenUsage={() => setUsageOpen(true)}
           errorBanner={errorBanner}
           onDismissError={() => setErrorBanner(null)}
           onNewWorkspace={() => setNewWsOpen(true)}

@@ -38,7 +38,7 @@ export interface CockpitCanvasProps {
   onLayoutInteractingChange?: (interacting: boolean) => void;
   theme: "dark" | "light";
   telemetry: TelemetrySnapshot | null;
-  onTelemetryUpdate: (snap: TelemetrySnapshot) => void;
+  onOpenUsage: () => void;
   errorBanner: string | null;
   onDismissError: () => void;
   onNewWorkspace: () => void;
@@ -120,7 +120,7 @@ export function CockpitCanvas({
   onLayoutInteractingChange,
   theme,
   telemetry,
-  onTelemetryUpdate,
+  onOpenUsage,
   errorBanner,
   onDismissError,
   onNewWorkspace,
@@ -722,7 +722,7 @@ export function CockpitCanvas({
                   }
                   onDirtyChange={(dirty) => onDirtyChange(pane.id, dirty)}
                   telemetry={telemetry}
-                  onTelemetryUpdate={onTelemetryUpdate}
+                  onOpenUsage={onOpenUsage}
                   className={paneClassName}
                   style={paneStyle}
                 />
@@ -894,7 +894,7 @@ function PaneContainer({
   onUpdateUrl,
   onDirtyChange,
   telemetry,
-  onTelemetryUpdate,
+  onOpenUsage,
   className = "",
   style,
 }: {
@@ -919,7 +919,7 @@ function PaneContainer({
   onUpdateUrl?: (url: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   telemetry: TelemetrySnapshot | null;
-  onTelemetryUpdate: (snap: TelemetrySnapshot) => void;
+  onOpenUsage: () => void;
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -1055,7 +1055,7 @@ function PaneContainer({
           />
         )}
         {pane.kind.type === "system" && (
-          <SystemView telemetry={telemetry} onTelemetryUpdate={onTelemetryUpdate} />
+          <SystemView workspaceId={workspaceId} telemetry={telemetry} onOpenUsage={onOpenUsage} />
         )}
         {pane.kind.type === "webpage" && (
           <WebpageView

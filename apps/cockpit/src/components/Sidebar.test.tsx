@@ -75,6 +75,14 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
 }
 
 describe("Sidebar", () => {
+  it("marks asleep workspaces", () => {
+    renderSidebar({ asleepWorkspaceIds: new Set(["ws-2"]) });
+    const asleep = screen.getAllByLabelText("asleep");
+    expect(asleep).toHaveLength(1);
+    expect(asleep[0]).toHaveTextContent("○");
+    expect(asleep[0].closest("li")).toHaveTextContent("very-long-workspace");
+  });
+
   it("footer Usage button opens Tony usage", async () => {
     const { props } = renderSidebar();
     await userEvent.click(screen.getByRole("button", { name: "Usage" }));

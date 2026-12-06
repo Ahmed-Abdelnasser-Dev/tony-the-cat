@@ -71,7 +71,7 @@ function renderCanvas(overrides: Partial<CockpitCanvasProps> = {}) {
     onSplitRatioChange: vi.fn(),
     theme: "dark",
     telemetry: null,
-    onTelemetryUpdate: vi.fn(),
+    onOpenUsage: vi.fn(),
     errorBanner: null,
     onDismissError: vi.fn(),
     onNewWorkspace: vi.fn(),

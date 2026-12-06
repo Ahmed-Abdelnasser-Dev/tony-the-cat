@@ -577,6 +577,29 @@ describe("BrowserPane", () => {
     expect(api.browserNavigate).not.toHaveBeenCalled();
   });
 
+  it("asleep tab is dimmed until shown again", async () => {
+    const user = userEvent.setup();
+    render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
+    await waitFor(() => expect(newTabHandler).toBeDefined());
+    await waitFor(() => expect(sleptHandler).toBeDefined());
+    await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+    const tab1Id = vi.mocked(api.browserShow).mock.calls[0][1];
+    act(() => {
+      newTabHandler!({ pane_id: "pane-1", source_tab_id: tab1Id, url: "https://example.com" });
+    });
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+
+    act(() => {
+      sleptHandler!({ pane_id: "pane-1", tab_id: tab1Id });
+    });
+    const asleepTab = await screen.findByRole("tab", { name: /\(asleep\)/ });
+    expect(asleepTab).toHaveAttribute("title", expect.stringContaining("(asleep)"));
+    expect(asleepTab.parentElement).toHaveStyle({ opacity: "0.55" });
+
+    await user.click(asleepTab);
+    await waitFor(() => expect(screen.queryByRole("tab", { name: /\(asleep\)/ })).toBeNull());
+  });
+
   it("guards active tab state against stale events for background tabs", async () => {
     const onTabMetaChange = vi.fn();
     render(

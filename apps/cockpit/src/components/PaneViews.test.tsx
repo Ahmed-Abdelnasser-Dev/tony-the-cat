@@ -21,8 +21,7 @@ vi.mock("../types", async (importOriginal) => {
       draftSave: vi.fn().mockResolvedValue(undefined),
       draftLoad: vi.fn().mockResolvedValue(null),
       draftClear: vi.fn().mockResolvedValue(undefined),
-      startContainer: vi.fn(),
-      stopContainer: vi.fn(),
+      getTonyUsage: vi.fn(),
       browserGetState: vi.fn().mockResolvedValue({ panes: {}, history_by_workspace: {} }),
       browserSavePaneState: vi.fn().mockResolvedValue(undefined),
       browserRecordHistory: vi.fn().mockResolvedValue([]),
@@ -158,112 +157,52 @@ describe("PaneViews", () => {
     expect(screen.getByText("Changes saved")).toBeInTheDocument();
   });
 
-  it("SystemView shows status levels, process column headers, and accessible container busy label", async () => {
-    const user = userEvent.setup();
-    let resolveStop: ((val: TelemetrySnapshot) => void) | undefined;
-    const telemetry: TelemetrySnapshot = {
-      cpu_percent: 88,
-      ram_used_bytes: 16 * 1024 * 1024 * 1024,
-      ram_total_bytes: 32 * 1024 * 1024 * 1024,
-      gpu: { status: "unavailable" },
-      net_rx_bytes_per_sec: 0,
-      net_tx_bytes_per_sec: 0,
-      docker: {
-        status: "running",
-        running_count: 1,
-        total_count: 1,
-        containers: [
-          {
-            id: "c1",
-            name: "api-db",
-            image: "postgres:16",
-            status: "Up 1 hour",
-            state: "running",
-          },
-        ],
-      },
-      top_processes: [
-        { pid: 42, name: "cargo", cpu_percent: 55.2, rss_bytes: 512 * 1024 * 1024 },
+  it("system pane shows only its workspace", async () => {
+    const onOpenUsage = vi.fn();
+    const mk = (id: string, name: string, paneTitle: string) => ({
+      id,
+      name,
+      active: id === "ws-1",
+      asleep: false,
+      keep_awake: false,
+      bytes: 100 * 1024 * 1024,
+      panes: [
+        {
+          id: `${id}-p`,
+          title: paneTitle,
+          kind: "terminal",
+          state: "idle",
+          bytes: 100 * 1024 * 1024,
+          processes: [],
+          tabs_live: 0,
+          tabs_asleep: 0,
+        },
       ],
-    };
-
-    vi.mocked(api.stopContainer).mockImplementationOnce(
-      () => new Promise<TelemetrySnapshot>((res) => { resolveStop = res; })
-    );
-
-    render(<SystemView telemetry={telemetry} onTelemetryUpdate={vi.fn()} />);
-    expect(screen.getByText("High")).toBeInTheDocument();
-    expect(screen.getByText("PID")).toBeInTheDocument();
-    expect(screen.getByText("Process")).toBeInTheDocument();
-    expect(screen.getByText("512 MB")).toBeInTheDocument();
-
-    const stopBtn = screen.getByRole("button", { name: "Stop api-db" });
-    await user.click(stopBtn);
-    expect(screen.getByRole("button", { name: /Stopping api-db/i })).toBeDisabled();
-    resolveStop?.(telemetry);
-  });
-
-  it("SystemView shows a sampling placeholder instead of 0% when CPU usage is not sampled yet", () => {
+    });
+    vi.mocked(api.getTonyUsage).mockResolvedValue({
+      total_bytes: 0,
+      saved_bytes: 0,
+      app_core_bytes: 0,
+      app_core: [],
+      sampled_ms_ago: 0,
+      workspaces: [mk("ws-1", "Alpha", "alpha-shell"), mk("ws-2", "Bravo", "bravo-shell")],
+    } as never);
     const telemetry: TelemetrySnapshot = {
-      cpu_percent: null,
-      ram_used_bytes: 0,
-      ram_total_bytes: 0,
+      cpu_percent: 10,
+      ram_used_bytes: 1024 * 1024 * 1024,
+      ram_total_bytes: 2 * 1024 * 1024 * 1024,
       gpu: { status: "unavailable" },
       net_rx_bytes_per_sec: 0,
       net_tx_bytes_per_sec: 0,
       docker: { status: "off" },
       top_processes: [],
     };
-
-    render(<SystemView telemetry={telemetry} onTelemetryUpdate={vi.fn()} />);
-    expect(screen.getByText("Sampling")).toBeInTheDocument();
-    expect(screen.getByText("--%")).toBeInTheDocument();
-  });
-
-  it("SystemView renders GPU metrics from the Rust wire format, including unknown values", () => {
-    const base: TelemetrySnapshot = {
-      cpu_percent: 10,
-      ram_used_bytes: 0,
-      ram_total_bytes: 0,
-      gpu: {
-        status: "available",
-        name: "RTX",
-        util_percent: 42,
-        vram_used_mb: 2048,
-        vram_total_mb: 8192,
-        temp_c: null,
-        power_watts: null,
-      },
-      net_rx_bytes_per_sec: 0,
-      net_tx_bytes_per_sec: 0,
-      docker: { status: "off" },
-      top_processes: [],
-    };
-
-    const { unmount } = render(<SystemView telemetry={base} onTelemetryUpdate={vi.fn()} />);
-    expect(screen.getByText("42%")).toBeInTheDocument();
-    expect(screen.getByText(/2\.0 \/ 8\.0 GB/)).toBeInTheDocument();
-    unmount();
-
-    render(
-      <SystemView
-        telemetry={{
-          ...base,
-          gpu: {
-            status: "available",
-            name: "Intel",
-            util_percent: null,
-            vram_used_mb: null,
-            vram_total_mb: null,
-            temp_c: null,
-            power_watts: null,
-          },
-        }}
-        onTelemetryUpdate={vi.fn()}
-      />
-    );
-    expect(screen.getByText("--%")).toBeInTheDocument();
-    expect(screen.getByText(/-- \/ -- GB/)).toBeInTheDocument();
+    render(<SystemView workspaceId="ws-2" telemetry={telemetry} onOpenUsage={onOpenUsage} />);
+    expect(screen.getByLabelText("Whole PC usage")).toBeInTheDocument();
+    expect(await screen.findByText("Bravo")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Tony usage" }));
+    expect(onOpenUsage).toHaveBeenCalledTimes(1);
   });
 
   describe("WebpageView (native browser webview)", () => {

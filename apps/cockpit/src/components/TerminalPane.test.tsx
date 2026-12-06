@@ -231,7 +231,7 @@ describe("TerminalPane startup and remount behavior", () => {
         onSplitRatioChange: vi.fn(),
         theme: "dark",
         telemetry: null,
-        onTelemetryUpdate: vi.fn(),
+        onOpenUsage: vi.fn(),
         errorBanner: null,
         onDismissError: vi.fn(),
         onNewWorkspace: vi.fn(),
