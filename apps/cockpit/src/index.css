@@ -307,8 +307,8 @@ body,
 }
 
 .window-dot {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
   display: inline-flex;
   align-items: center;
@@ -321,8 +321,10 @@ body,
 }
 
 .window-dot-glyph {
+  width: 10px;
+  height: 10px;
   opacity: 0;
-  color: rgba(0, 0, 0, 0.78);
+  color: rgba(0, 0, 0, 0.8);
   transition: opacity 120ms ease;
 }
 
@@ -330,31 +332,66 @@ body,
   opacity: 0.6;
 }
 
-.window-controls:hover .window-dot,
-.window-controls:focus-within .window-dot {
+/* Only the hovered/focused button lights up, never the whole group. */
+.window-control-btn:hover .window-dot,
+.window-control-btn:focus-visible .window-dot {
   opacity: 1;
 }
 
-.window-controls:hover .window-dot[data-kind="close"],
-.window-controls:focus-within .window-dot[data-kind="close"] {
+.window-control-btn:hover .window-dot[data-kind="close"],
+.window-control-btn:focus-visible .window-dot[data-kind="close"] {
   background: #ff5f57;
 }
 
-.window-controls:hover .window-dot[data-kind="minimize"],
-.window-controls:focus-within .window-dot[data-kind="minimize"] {
+.window-control-btn:hover .window-dot[data-kind="minimize"],
+.window-control-btn:focus-visible .window-dot[data-kind="minimize"] {
   background: #febc2e;
 }
 
-.window-controls:hover .window-dot[data-kind="maximize"],
-.window-controls:focus-within .window-dot[data-kind="maximize"] {
+.window-control-btn:hover .window-dot[data-kind="maximize"],
+.window-control-btn:focus-visible .window-dot[data-kind="maximize"] {
   background: #28c840;
 }
 
-.window-controls:hover .window-dot-glyph,
-.window-controls:focus-within .window-dot-glyph {
+.window-control-btn:hover .window-dot-glyph,
+.window-control-btn:focus-visible .window-dot-glyph {
   opacity: 1;
 }
 
 button[data-window-control]:active .window-dot {
   transform: scale(0.92);
+}
+
+/* Instant-ish tooltip (native title is slow and unreliable in webviews). */
+.window-control-btn {
+  position: relative;
+}
+
+.window-control-btn::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-text-primary, #fff);
+  background: var(--color-bg-surface, #1c1c1f);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition:
+    opacity 120ms ease 350ms,
+    transform 120ms ease 350ms;
+  z-index: 50;
+}
+
+.window-control-btn:hover::after,
+.window-control-btn:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
 }

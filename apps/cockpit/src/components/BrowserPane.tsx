@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  DEFAULT_BROWSER_HOME_URL,
   classifyUrlTrust,
   isLocalDevUrl,
   isSearchUrl,
@@ -1040,7 +1041,7 @@ export function WebpageView({
   const openBlankTab = useCallback(() => {
     mutatedTabsRef.current = true;
     setHydrated(true);
-    const created = createNewTabState(null);
+    const created = createNewTabState(DEFAULT_BROWSER_HOME_URL);
     const nextTabs = [...tabsRef.current, created];
     tabsRef.current = nextTabs;
     setTabs(nextTabs);
@@ -1048,7 +1049,11 @@ export function WebpageView({
     setFindOpen(false);
     setFindQuery("");
     setFindResult(null);
-    setUrlInput("");
+    setUrlInput(DEFAULT_BROWSER_HOME_URL);
+    setRuntimes((prev) => ({
+      ...prev,
+      [created.id]: { ...DEFAULT_RUNTIME, loading: true, progress: 0.1 },
+    }));
     persistPaneState(nextTabs, created.id, tabsVisibleRef.current);
   }, [persistPaneState]);
 
@@ -1071,7 +1076,7 @@ export function WebpageView({
         // Last-tab reset invariant: keep pane open with a fresh Quick-Jump New Tab.
         void enqueueNative(() => api.browserHide?.(paneId, tabId));
         void enqueueNative(() => api.browserCloseTab?.(paneId, tabId));
-        const resetTab = createNewTabState(null);
+        const resetTab = createNewTabState(DEFAULT_BROWSER_HOME_URL);
         const nextTabs = [resetTab];
         tabsRef.current = nextTabs;
         setTabs(nextTabs);
@@ -1081,7 +1086,7 @@ export function WebpageView({
         setFindOpen(false);
         setFindQuery("");
         setFindResult(null);
-        setUrlInput("");
+        setUrlInput(DEFAULT_BROWSER_HOME_URL);
         persistPaneState(nextTabs, resetTab.id, tabsVisibleRef.current);
         return;
       }

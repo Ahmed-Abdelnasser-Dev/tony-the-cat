@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import {
   Check,
   ChevronDown,
@@ -460,7 +461,7 @@ export function TopBar({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  onOpenPane({ type: "webpage", url: "http://localhost:5173" }, true);
+                  onOpenPane({ type: "webpage", url: DEFAULT_BROWSER_HOME_URL }, true);
                   setOpenMenu(null);
                 }}
                 className="flex min-h-[30px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"

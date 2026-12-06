@@ -173,11 +173,36 @@ fn create_workspace(
 }
 
 #[tauri::command]
-fn switch_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
+fn switch_workspace(app: AppHandle, workspace_id: String, state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.switch_workspace(&workspace_id).map_err(|e| e.to_string())?;
     let resolver = system_tool_resolver();
-    Ok(mgr.snapshot(&resolver))
+    let snapshot = mgr.snapshot(&resolver);
+    drop(mgr);
+    schedule_idle_workspace_sleep(app);
+    Ok(snapshot)
+}
+
+/// How long a Workspace may stay in the background before its native browser
+/// webviews (each a separate renderer process) are destroyed to free RAM.
+/// Tabs are persisted and recreated on demand when the Workspace is reopened.
+const IDLE_WORKSPACE_WEBVIEW_GRACE: Duration = Duration::from_secs(90);
+
+fn schedule_idle_workspace_sleep(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(IDLE_WORKSPACE_WEBVIEW_GRACE).await;
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        // Recomputed after the delay, so a Workspace revisited meanwhile is untouched.
+        let pane_ids = match state.manager.lock() {
+            Ok(mgr) => mgr.inactive_pane_ids(),
+            Err(_) => return,
+        };
+        if !pane_ids.is_empty() {
+            browser::close_for_panes(&app, pane_ids);
+        }
+    });
 }
 
 #[tauri::command]
@@ -417,6 +442,15 @@ fn spawn_background_loops(
         while let Some(ev) = pty_rx.recv().await {
             match ev {
                 PtyEvent::Output { pane_id, data } => {
+                    // Idle Workspaces render nothing: skip base64 + IPC; the PTY registry
+                    // keeps a bounded backlog that the Pane replays when it remounts.
+                    let active = pty_app
+                        .try_state::<AppState>()
+                        .and_then(|state| state.manager.lock().ok().map(|m| m.is_pane_active(&pane_id)))
+                        .unwrap_or(true);
+                    if !active {
+                        continue;
+                    }
                     let payload = PtyOutputPayload {
                         pane_id,
                         data_b64: BASE64.encode(&data),

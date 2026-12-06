@@ -2,6 +2,9 @@ export type BrowserInputResult =
   | { ok: true; kind: "url" | "search"; displayInput: string; url: string }
   | { ok: false; error: string };
 
+/** Where new browser tabs and new Webpage panes land by default. */
+export const DEFAULT_BROWSER_HOME_URL = "https://duckduckgo.com";
+
 export type BrowserUrlTrust = "newtab" | "local" | "https" | "http";
 
 const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;

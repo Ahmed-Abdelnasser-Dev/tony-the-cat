@@ -57,9 +57,17 @@ const DIVIDER_HIT_THICKNESS_PX = 12;
 const DIVIDER_GAP_PX = 8;
 const DIVIDER_HIT_OFFSET_PX = (DIVIDER_HIT_THICKNESS_PX - DIVIDER_GAP_PX) / 2;
 
+// Sizes are floored, never rounded up: the stage is exactly viewport-sized, so a
+// viewport of 597.75px rounded to 598px overflows by 0.25px, shows a scrollbar,
+// shrinks the viewport, drops the scrollbar, and loops forever (panes "shake").
 function measureElementSize(el: HTMLElement): ViewportSize | null {
-  const width = Math.round(el.clientWidth || el.getBoundingClientRect().width);
-  const height = Math.round(el.clientHeight || el.getBoundingClientRect().height);
+  const rect = el.getBoundingClientRect();
+  const width = Math.floor(
+    Math.min(el.clientWidth || rect.width, rect.width > 0 ? rect.width : Infinity)
+  );
+  const height = Math.floor(
+    Math.min(el.clientHeight || rect.height, rect.height > 0 ? rect.height : Infinity)
+  );
   if (width > 0 && height > 0) {
     return { width, height };
   }
@@ -155,6 +163,28 @@ export function CockpitCanvas({
 
   const hasPanes = Boolean(workspace && visiblePanes.length > 0);
 
+  // Pane rect transitions must never run while the viewport or a divider is being
+  // resized continuously: each new target restarts the 180ms tween, so panes lag
+  // behind the solved layout (breaking min-size constraints) and appear to
+  // stop/start. Animate only discrete layout changes (open/close/drop/preset).
+  const [layoutSettling, setLayoutSettling] = useState(false);
+  const lastViewportRef = useRef<ViewportSize | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdLayoutStatic = useCallback((ms: number) => {
+    setLayoutSettling(true);
+    if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      setLayoutSettling(false);
+    }, ms);
+  }, []);
+  useEffect(
+    () => () => {
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
+    },
+    []
+  );
+
   const handleWebpageMetaChange = useCallback(
     (paneId: string, meta: { title: string; faviconUrl: string | null }) => {
       setWebpageMetaByPaneId((prev) => {
@@ -190,26 +220,29 @@ export function CockpitCanvas({
 
     const initial = measureElementSize(el);
     if (initial) {
+      lastViewportRef.current = initial;
       setViewportSize(initial);
     }
 
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
-      const nextWidth = Math.round(entry?.contentRect.width ?? 0);
-      const nextHeight = Math.round(entry?.contentRect.height ?? 0);
+      const nextWidth = Math.floor(entry?.contentRect.width ?? 0);
+      const nextHeight = Math.floor(entry?.contentRect.height ?? 0);
       const next =
         nextWidth > 0 && nextHeight > 0
           ? { width: nextWidth, height: nextHeight }
           : measureElementSize(el);
       if (!next) return;
-      setViewportSize((prev) =>
-        prev.width === next.width && prev.height === next.height ? prev : next
-      );
+      const last = lastViewportRef.current;
+      if (last && last.width === next.width && last.height === next.height) return;
+      lastViewportRef.current = next;
+      holdLayoutStatic(220);
+      setViewportSize(next);
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasPanes]);
+  }, [hasPanes, holdLayoutStatic]);
 
   const visiblePaneIds = useMemo(() => visiblePanes.map((pane) => pane.id), [visiblePanes]);
   const rawTree = layoutTree !== undefined ? layoutTree : workspace?.layout_tree;
@@ -292,35 +325,54 @@ export function CockpitCanvas({
   );
 
   useEffect(() => {
+    let frame: number | null = null;
+    let latest: { path: string; ratioBp: number; min: number; max: number } | null = null;
+
+    const flush = () => {
+      frame = null;
+      const pending = latest;
+      latest = null;
+      if (pending) commitDividerRatio(pending.path, pending.ratioBp, pending.min, pending.max);
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const active = activeDividerRef.current;
       if (!active) return;
       const currentPos = active.axis === "col" ? e.clientX : e.clientY;
       const deltaPx = currentPos - active.startClientPos;
       const deltaBp = (deltaPx / Math.max(1, active.totalPx)) * 1000;
-      commitDividerRatio(
-        active.path,
-        active.startRatioBp + deltaBp,
-        active.minRatioBp,
-        active.maxRatioBp
-      );
+      // Coalesce to one layout commit per frame so React/xterm never fall behind the pointer.
+      latest = {
+        path: active.path,
+        ratioBp: active.startRatioBp + deltaBp,
+        min: active.minRatioBp,
+        max: active.maxRatioBp,
+      };
+      if (frame === null) frame = requestAnimationFrame(flush);
     };
 
     const endDividerDrag = () => {
       if (!activeDividerRef.current) return;
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        flush();
+      }
       activeDividerRef.current = null;
       setActiveDividerPath(null);
+      // The persisted echo from the backend lands right after release; keep it static.
+      holdLayoutStatic(300);
     };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", endDividerDrag);
     window.addEventListener("pointercancel", endDividerDrag);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endDividerDrag);
       window.removeEventListener("pointercancel", endDividerDrag);
     };
-  }, [commitDividerRatio]);
+  }, [commitDividerRatio, holdLayoutStatic]);
 
   const computeDropPreview = useCallback(
     (clientX: number, clientY: number, sourcePaneId: string): DropPreview | null => {
@@ -632,7 +684,7 @@ export function CockpitCanvas({
 
               const paneClassName = solved.compact
                 ? "min-h-[220px] w-full flex-1 transition-colors"
-                : activeDividerPath === null
+                : activeDividerPath === null && !layoutSettling
                   ? "pane-rect-animated"
                   : "transition-colors";
 

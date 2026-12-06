@@ -114,7 +114,7 @@ describe("BrowserPane", () => {
     cleanup();
   });
 
-  it("supports collapsible tabs, creating a new tab, switching tabs, and last-tab reset to Quick-Jump New Tab", async () => {
+  it("supports collapsible tabs, creating a new tab, switching tabs, and last-tab reset to the default home page", async () => {
     const user = userEvent.setup();
     vi.mocked(api.browserGetState).mockResolvedValueOnce({
       panes: {},
@@ -165,13 +165,15 @@ describe("BrowserPane", () => {
     // Open second tab via "+"
     await user.click(screen.getByRole("button", { name: "New tab" }));
     expect(screen.getAllByRole("tab")).toHaveLength(2);
-    expect(screen.getByText("Quick Jump")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "localhost:5173" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "localhost:3000" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "localhost:8080" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "localhost:1420" })).toBeInTheDocument();
-    expect(screen.getByText("react hooks")).toBeInTheDocument();
-    expect(screen.getByText("Vite")).toBeInTheDocument();
+    // New tabs open the default home page, never a localhost dev server.
+    await waitFor(() =>
+      expect(api.browserShow).toHaveBeenLastCalledWith(
+        "pane-1",
+        expect.not.stringMatching(new RegExp(`^${firstTabId}$`)),
+        "https://duckduckgo.com",
+        expect.any(Object)
+      )
+    );
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId));
 
     // Collapse tab strip
@@ -209,8 +211,7 @@ describe("BrowserPane", () => {
     expect(api.browserCloseTab).toHaveBeenCalledWith("pane-1", firstTabId);
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId));
     expect(screen.getAllByRole("tab")).toHaveLength(1);
-    expect(screen.getByRole("tab")).toHaveTextContent("New Tab");
-    expect(screen.getByText("Quick Jump")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://duckduckgo.com");
   });
 
   it("opens and activates a new tab when browser-new-tab-requested fires for this pane", async () => {

@@ -366,6 +366,27 @@ impl CockpitManager {
         self.persist()
     }
 
+    /// True when `pane_id` belongs to the active Workspace. Inactive Workspaces are
+    /// "idle": their Panes are not rendered, so live UI events for them are skipped.
+    pub fn is_pane_active(&self, pane_id: &str) -> bool {
+        let Some(active) = self.active_workspace_id.as_deref() else {
+            return false;
+        };
+        self.workspaces
+            .iter()
+            .any(|w| w.id == active && w.panes.iter().any(|p| p.id == pane_id))
+    }
+
+    /// Pane ids of every Workspace that is not the active one.
+    pub fn inactive_pane_ids(&self) -> Vec<String> {
+        let active = self.active_workspace_id.as_deref();
+        self.workspaces
+            .iter()
+            .filter(|w| Some(w.id.as_str()) != active)
+            .flat_map(|w| w.panes.iter().map(|p| p.id.clone()))
+            .collect()
+    }
+
     pub fn rename_workspace(
         &mut self,
         workspace_id: &str,

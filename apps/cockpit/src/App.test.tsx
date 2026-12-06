@@ -203,9 +203,10 @@ describe("App dynamic layout wiring", () => {
     fireEvent.pointerMove(window, { clientX: 740, clientY: 200 });
     expect(api.setWorkspaceLayoutTree).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(149);
+    // Pointer moves are coalesced to one commit per frame; the 150ms debounce starts there.
+    vi.advanceTimersByTime(32);
     expect(api.setWorkspaceLayoutTree).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(149);
     expect(api.setWorkspaceLayoutTree).toHaveBeenCalledTimes(1);
 
     fireEvent.pointerUp(window, { clientX: 740, clientY: 200 });

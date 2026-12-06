@@ -32,14 +32,14 @@ function renderWindowBar(overrides: Partial<WindowBarProps> = {}) {
 }
 
 describe("WindowBar", () => {
-  it("renders Close, Minimize, Maximize in macOS order on the left and app icon + workspace context in center", () => {
+  it("renders Close, Minimize, Maximize circular on the left (close, maximize, minimize) and app icon + workspace context in center", () => {
     renderWindowBar();
     const region = screen.getByRole("region", { name: "Window bar" });
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Close window",
-      "Minimize window",
       "Maximize window",
+      "Minimize window",
     ]);
     for (const btn of buttons) {
       expect(btn.className).toContain("h-[24px]");
@@ -50,8 +50,8 @@ describe("WindowBar", () => {
     const dots = Array.from(region.querySelectorAll(".window-dot"));
     expect(dots.map((d) => d.getAttribute("data-kind"))).toEqual([
       "close",
-      "minimize",
       "maximize",
+      "minimize",
     ]);
     expect(region.querySelectorAll(".window-dot-glyph")).toHaveLength(3);
     expect(region).toHaveTextContent("Tony The Cat");

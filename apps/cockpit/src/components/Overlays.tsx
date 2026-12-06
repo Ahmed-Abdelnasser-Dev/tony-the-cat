@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import { Folder, FolderOpen, Search, Settings, Terminal, X } from "lucide-react";
 import type {
   AgentKind,
@@ -760,7 +761,7 @@ export function AppsModal({
             disabled={!workspace}
             title={workspace ? "Open Webpage Pane" : "Create a workspace first"}
             onClick={() => {
-              onOpenSurface({ type: "webpage", url: "http://localhost:5173" });
+              onOpenSurface({ type: "webpage", url: DEFAULT_BROWSER_HOME_URL });
               onClose();
             }}
             className="mt-1 flex min-h-[36px] items-center justify-between rounded-[7px] px-3 py-2 text-left text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 hover:bg-[var(--color-bg-hover)]"

@@ -295,7 +295,7 @@ describe("CockpitCanvas", () => {
     onUpdateSplitRatio.mockClear();
     const canvasRoot = screen.getByLabelText("Cockpit canvas");
     const p1Region = screen.getByRole("region", { name: "Pane 1" });
-    expect(p1Region.className).toContain("pane-rect-animated");
+    await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
 
     const colBar = colDivider.firstElementChild as HTMLElement;
     expect(colDivider.className).not.toContain("focus-visible:outline-none");
@@ -313,7 +313,9 @@ describe("CockpitCanvas", () => {
     fireEvent.pointerUp(window, { clientX: 716, clientY: 200 });
     expect(onUpdateSplitRatio).toHaveBeenCalledWith("root", expect.any(Number));
     expect(canvasRoot).not.toHaveAttribute("data-layout-interacting");
-    expect(p1Region.className).toContain("pane-rect-animated");
+    // Transitions stay off while the post-drag persist echo settles, then return.
+    expect(p1Region.className).not.toContain("pane-rect-animated");
+    await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
     expect(colBar.style.background).toBe("");
   });
 

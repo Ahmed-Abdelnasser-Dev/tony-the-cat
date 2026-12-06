@@ -21,41 +21,37 @@ interface ControlSpec {
 }
 
 function ControlGlyph({ kind, maximized }: { kind: ControlKind; maximized: boolean }) {
+  const common = {
+    className: "window-dot-glyph",
+    viewBox: "0 0 10 10",
+    fill: "none",
+    "aria-hidden": true,
+  } as const;
+  const stroke = { stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   if (kind === "close") {
     return (
-      <svg className="window-dot-glyph h-2 w-2" viewBox="0 0 8 8" fill="none" aria-hidden="true">
-        <path
-          d="M1.75 1.75L6.25 6.25M6.25 1.75L1.75 6.25"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          strokeLinecap="round"
-        />
+      <svg {...common}>
+        <path d="M2 2L8 8M8 2L2 8" {...stroke} />
       </svg>
     );
   }
   if (kind === "minimize") {
     return (
-      <svg className="window-dot-glyph h-2 w-2" viewBox="0 0 8 8" fill="none" aria-hidden="true">
-        <path d="M1.5 4H6.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+      <svg {...common}>
+        <path d="M2 5H8" {...stroke} />
       </svg>
     );
   }
   if (maximized) {
     return (
-      <svg className="window-dot-glyph h-2 w-2" viewBox="0 0 8 8" fill="none" aria-hidden="true">
-        <path
-          d="M2.25 2.25L4 4M4 4L2.25 4M4 4L4 2.25M5.75 5.75L4 4M4 4L5.75 4M4 4L4 5.75"
-          stroke="currentColor"
-          strokeWidth="1.1"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+      <svg {...common}>
+        <path d="M3.5 3.5V2.5H7.5V6.5H6.5M2.5 3.5H6.5V7.5H2.5Z" {...stroke} strokeWidth={1.25} />
       </svg>
     );
   }
   return (
-    <svg className="window-dot-glyph h-2 w-2" viewBox="0 0 8 8" fill="none" aria-hidden="true">
-      <path d="M4 1.5V6.5M1.5 4H6.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    <svg {...common}>
+      <rect x="2" y="2" width="6" height="6" rx="1" {...stroke} strokeWidth={1.35} />
     </svg>
   );
 }
@@ -69,14 +65,16 @@ export function WindowBar({
   onToggleMaximize,
   onStartDragging,
 }: WindowBarProps) {
+  // Circular (macOS-style) buttons on the left, Windows semantics:
+  // close, maximize/restore in the middle, minimize ("hide") last.
   const controls: ControlSpec[] = [
     { kind: "close", label: "Close window", onClick: onClose },
-    { kind: "minimize", label: "Minimize window", onClick: onMinimize },
     {
       kind: "maximize",
       label: maximized ? "Restore window" : "Maximize window",
       onClick: onToggleMaximize,
     },
+    { kind: "minimize", label: "Minimize window", onClick: onMinimize },
   ];
 
   const handleBarMouseDown = (e: MouseEvent<HTMLDivElement>) => {
@@ -119,7 +117,7 @@ export function WindowBar({
       <div
         role="group"
         aria-label="Window controls"
-        className="window-controls flex items-center justify-self-start"
+        className="window-controls flex items-center gap-0.5 justify-self-start"
         onMouseDown={(e) => e.stopPropagation()}
       >
         {controls.map(({ kind, label, onClick }) => (
@@ -128,9 +126,9 @@ export function WindowBar({
             type="button"
             data-window-control={kind}
             aria-label={label}
-            title={label}
+            data-tooltip={label}
             onClick={onClick}
-            className="flex h-[24px] w-[24px] items-center justify-center rounded-full"
+            className="window-control-btn flex h-[24px] w-[24px] items-center justify-center rounded-full"
           >
             <span className="window-dot" data-kind={kind}>
               <ControlGlyph kind={kind} maximized={maximized} />
