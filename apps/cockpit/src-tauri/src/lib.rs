@@ -2,7 +2,7 @@ pub mod cockpit;
 pub mod external_url;
 pub mod browser;
 pub mod browser_store;
-mod memory;
+pub mod memory;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -174,36 +174,12 @@ fn create_workspace(
 }
 
 #[tauri::command]
-fn switch_workspace(app: AppHandle, workspace_id: String, state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
+fn switch_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.switch_workspace(&workspace_id).map_err(|e| e.to_string())?;
     let resolver = system_tool_resolver();
     let snapshot = mgr.snapshot(&resolver);
-    drop(mgr);
-    schedule_idle_workspace_sleep(app);
     Ok(snapshot)
-}
-
-/// How long a Workspace may stay in the background before its native browser
-/// webviews (each a separate renderer process) are destroyed to free RAM.
-/// Tabs are persisted and recreated on demand when the Workspace is reopened.
-const IDLE_WORKSPACE_WEBVIEW_GRACE: Duration = Duration::from_secs(90);
-
-fn schedule_idle_workspace_sleep(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(IDLE_WORKSPACE_WEBVIEW_GRACE).await;
-        let Some(state) = app.try_state::<AppState>() else {
-            return;
-        };
-        // Recomputed after the delay, so a Workspace revisited meanwhile is untouched.
-        let pane_ids = match state.manager.lock() {
-            Ok(mgr) => mgr.inactive_pane_ids(),
-            Err(_) => return,
-        };
-        if !pane_ids.is_empty() {
-            browser::close_for_panes(&app, pane_ids);
-        }
-    });
 }
 
 #[tauri::command]
@@ -433,6 +409,36 @@ fn launch_integration(tool_id: String, cwd: Option<String>) -> Result<(), String
     Ok(())
 }
 
+/// How often the memory manager re-evaluates hidden resources.
+const MEMORY_TICK: Duration = Duration::from_secs(5);
+
+/// One memory pass: snapshot, decide, execute. Runs under the browser show lock
+/// so a tab the user shows meanwhile is never put to sleep (state is read fresh).
+async fn memory_tick(app: &AppHandle) {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return;
+    };
+    let active = state
+        .manager
+        .lock()
+        .ok()
+        .and_then(|m| m.active_workspace_id().map(str::to_owned));
+    let _guard = browser::lock_native().await;
+    let snapshots = mem.snapshot(active.as_deref());
+    let actions = memory::decide(&memory::Policy::default(), &snapshots, std::time::Instant::now());
+    for action in &actions {
+        let id = match action {
+            memory::Action::Freeze(id) | memory::Action::Sleep(id) => id,
+        };
+        if let Some(snap) = snapshots.iter().find(|s| &s.id == id) {
+            memory::manager::execute(app, snap, action);
+        }
+    }
+}
+
 fn spawn_background_loops(
     app: AppHandle,
     mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>,
@@ -467,6 +473,16 @@ fn spawn_background_loops(
                     let _ = pty_app.emit("pty-exit", PtyExitPayload { pane_id, code });
                 }
             }
+        }
+    });
+
+    let mem_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(MEMORY_TICK);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            memory_tick(&mem_app).await;
         }
     });
 
@@ -527,6 +543,7 @@ pub fn run() {
             adapters,
         })
         .manage(Mutex::new(browser_store))
+        .manage(memory::MemoryManager::new())
         .setup(move |app| {
             spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
             Ok(())

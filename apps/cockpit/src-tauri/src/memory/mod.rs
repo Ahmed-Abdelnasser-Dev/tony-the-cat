@@ -1,7 +1,7 @@
 //! Memory lifecycle: policy deciding which hidden resources to freeze or sleep.
-#![allow(dead_code)]
 
+pub mod manager;
 pub mod policy;
 
-#[allow(unused_imports)]
+pub use manager::MemoryManager;
 pub use policy::*;

@@ -685,6 +685,15 @@ export function WebpageView({
       })
     );
 
+    // The native side destroyed a hidden tab's webview to free memory; forget it
+    // so the next show recreates it from the saved URL.
+    register(
+      api.onBrowserTabSlept?.((payload) => {
+        if (payload.pane_id !== paneId) return;
+        createdTabsRef.current.delete(payload.tab_id);
+      })
+    );
+
     return () => {
       cancelled = true;
       for (const unlisten of unlisteners) {

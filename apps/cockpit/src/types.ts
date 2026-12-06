@@ -219,6 +219,11 @@ export type BrowserFindResultPayload = {
   total_matches: number;
 };
 
+export type BrowserTabSleptPayload = {
+  pane_id: string;
+  tab_id: string;
+};
+
 export const api = {
   getBootstrapState: () => invoke<BootstrapSnapshot>("get_bootstrap_state"),
   ensurePtyStarted: (paneId: string, cols: number, rows: number) =>
@@ -344,6 +349,8 @@ export const api = {
     listen<BrowserNewTabPayload>("browser-new-tab-requested", (event) => handler(event.payload)),
   onBrowserFindResult: (handler: (payload: BrowserFindResultPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserFindResultPayload>("browser-find-result", (event) => handler(event.payload)),
+  onBrowserTabSlept: (handler: (payload: BrowserTabSleptPayload) => void): Promise<UnlistenFn> =>
+    listen<BrowserTabSleptPayload>("browser-tab-slept", (event) => handler(event.payload)),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   getTelemetry: () => invoke<TelemetrySnapshot>("get_telemetry"),
   startContainer: (idOrName: string) =>

@@ -135,8 +135,8 @@ fn scaled(base: Duration, policy: &Policy, s: &Signals) -> Duration {
     let cost = match s.measured_bytes {
         Some(b) if b > 0 => (policy.reference_bytes as f64 / b as f64)
             .clamp(COST_FACTOR_MIN, COST_FACTOR_MAX),
-        Some(_) => COST_FACTOR_MAX,
-        None => 1.0,
+        // A 0-byte reading is a failed read: treat as unmeasured.
+        Some(_) | None => 1.0,
     };
     let ws = if s.workspace_active {
         1.0
@@ -374,5 +374,14 @@ mod tests {
                 Action::Sleep(id("agent")),
             ]
         );
+    }
+
+    #[test]
+    fn zero_measurement_is_treated_as_unmeasured() {
+        let n = now();
+        let mut s = hidden(n, 61 * MIN);
+        s.measured_bytes = Some(0);
+        let r = snap(ResourceKind::Agent, LifecycleState::Awake, s);
+        assert_eq!(run(&[r], n), vec![Action::Sleep(id("p"))]);
     }
 }

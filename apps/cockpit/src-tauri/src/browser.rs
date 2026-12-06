@@ -20,6 +20,7 @@ use tauri::{
 };
 
 use crate::browser_store::sanitize_favicon_url;
+use crate::memory::{LifecycleState, MemoryManager, ResourceId, ResourceKind};
 
 /// Event emitted to the `main` webview when a browser tab navigates or updates history state.
 pub const NAV_EVENT: &str = "browser-navigated";
@@ -31,6 +32,8 @@ pub const LOAD_ERROR_EVENT: &str = "browser-load-error";
 pub const NEW_TAB_EVENT: &str = "browser-new-tab-requested";
 /// Event emitted to the `main` webview with Find-in-Page match counts.
 pub const FIND_RESULT_EVENT: &str = "browser-find-result";
+/// Event emitted to the `main` webview when a hidden tab's webview was destroyed to free memory.
+pub const TAB_SLEPT_EVENT: &str = "browser-tab-slept";
 
 const LABEL_PREFIX: &str = "browser-";
 const TAB_SEPARATOR: &str = "__";
@@ -166,6 +169,12 @@ pub struct BrowserFindResultPayload {
     pub total_matches: u32,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserTabSleptPayload {
+    pub pane_id: String,
+    pub tab_id: String,
+}
+
 #[derive(Default)]
 struct NavCaps {
     loading: AtomicBool,
@@ -184,6 +193,59 @@ impl NavCaps {
 
 /// Serializes webview visibility/create/close transitions across async commands.
 static SHOW_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Takes the native webview transition lock (shared with the memory ticker).
+pub async fn lock_native() -> tokio::sync::MutexGuard<'static, ()> {
+    SHOW_LOCK.lock().await
+}
+
+/// Memory-manager identity of a browser tab.
+#[must_use]
+pub fn tab_resource_id(workspace_id: &str, pane_id: &str, tab_id: &str) -> ResourceId {
+    ResourceId {
+        workspace_id: workspace_id.to_string(),
+        pane_id: pane_id.to_string(),
+        sub_id: Some(tab_id.to_string()),
+    }
+}
+
+/// Whether hidden tabs can be frozen on this OS (Windows only for now).
+const SUPPORTS_FREEZE: bool = cfg!(windows);
+
+fn workspace_of_pane<R: Runtime>(app: &AppHandle<R>, pane_id: &str) -> Option<String> {
+    // Lock released before the caller touches any webview API.
+    let state = app.try_state::<crate::AppState>()?;
+    let mgr = state.manager.lock().ok()?;
+    mgr.workspace_of_pane(pane_id)
+}
+
+/// Destroys a hidden tab's webview to free its renderer, notes it `Asleep`, and
+/// tells the UI so the next show recreates it from the saved URL.
+pub fn sleep_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
+    if let Some(webview) = webview_for(app, pane_id, tab_id) {
+        let _ = webview.close();
+    }
+    if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(app, pane_id)) {
+        mm.note_state(&tab_resource_id(&ws, pane_id, tab_id), LifecycleState::Asleep);
+    }
+    let _ = app.emit_to(
+        "main",
+        TAB_SLEPT_EVENT,
+        BrowserTabSleptPayload {
+            pane_id: pane_id.to_string(),
+            tab_id: tab_id.to_string(),
+        },
+    );
+}
+
+/// Suspends a hidden tab's page. Returns `Ok(false)` when it stayed awake.
+/// Stub until the freeze implementation lands.
+pub fn freeze_tab<R: Runtime>(_app: &AppHandle<R>, _pane_id: &str, _tab_id: &str) -> Result<bool, String> {
+    Ok(false)
+}
+
+/// Resumes a frozen tab; must run before the tab is shown. Stub until freeze lands.
+fn thaw_tab<R: Runtime>(_app: &AppHandle<R>, _pane_id: &str, _tab_id: &str) {}
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -503,6 +565,17 @@ fn create<R: Runtime>(
 
 /// Hide every sibling webview in `pane_id` (excluding `keep_label` when provided).
 fn hide_pane_siblings<R: Runtime>(app: &AppHandle<R>, pane_id: &str, keep_label: Option<&str>) {
+    if let Some(mm) = app.try_state::<MemoryManager>() {
+        // Only tabs that exist are tracked; a kept tab is noted by the caller.
+        let keep_tab = keep_label.and_then(|k| {
+            mm.snapshot(None)
+                .into_iter()
+                .filter(|s| s.id.pane_id == pane_id)
+                .filter_map(|s| s.id.sub_id)
+                .find(|t| label_for(pane_id, t) == k)
+        });
+        mm.note_pane_hidden_except(pane_id, keep_tab.as_deref(), std::time::Instant::now());
+    }
     for (label, sibling) in app.webviews() {
         if is_label_for_pane(&label, pane_id) && keep_label != Some(label.as_str()) {
             let _ = sibling.hide();
@@ -535,6 +608,19 @@ pub async fn browser_show(
     let existing = webview_for(&app, &pane_id, &tab_id);
     let create_url = resolve_create_url(existing.is_some(), &url)?;
     hide_pane_siblings(&app, &pane_id, Some(&target_label));
+    let now = std::time::Instant::now();
+    let tracked = workspace_of_pane(&app, &pane_id).zip(app.try_state::<MemoryManager>());
+    let prev_state = tracked.as_ref().map(|(ws, mm)| {
+        mm.note_shown(
+            tab_resource_id(ws, &pane_id, &tab_id),
+            ResourceKind::BrowserTab,
+            SUPPORTS_FREEZE,
+            now,
+        )
+    });
+    if prev_state == Some(LifecycleState::Frozen) && existing.is_some() {
+        thaw_tab(&app, &pane_id, &tab_id);
+    }
 
     let webview = match existing {
         Some(webview) => webview,
@@ -547,7 +633,11 @@ pub async fn browser_show(
         )?,
     };
     place(&webview, bounds)?;
-    webview.show().map_err(|e| e.to_string())
+    webview.show().map_err(|e| e.to_string())?;
+    if let Some((ws, mm)) = &tracked {
+        mm.note_state(&tab_resource_id(ws, &pane_id, &tab_id), LifecycleState::Awake);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -566,6 +656,9 @@ pub async fn browser_set_bounds(
 #[tauri::command]
 pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
+    if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(&app, &pane_id)) {
+        mm.note_hidden(&tab_resource_id(&ws, &pane_id, &tab_id), std::time::Instant::now());
+    }
     match webview_for(&app, &pane_id, &tab_id) {
         Some(webview) => webview.hide().map_err(|e| e.to_string()),
         None => Ok(()),
@@ -886,6 +979,9 @@ pub async fn browser_close_tab(
     tab_id: String,
 ) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
+    if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(&app, &pane_id)) {
+        mm.forget(&tab_resource_id(&ws, &pane_id, &tab_id));
+    }
     if let Some(webview) = webview_for(&app, &pane_id, &tab_id) {
         webview.close().map_err(|e| e.to_string())?;
     }
@@ -894,6 +990,9 @@ pub async fn browser_close_tab(
 
 /// Destroy every tab webview belonging to `pane_ids`. Called when a pane or Workspace is removed.
 pub fn close_for_panes<R: Runtime>(app: &AppHandle<R>, pane_ids: Vec<String>) {
+    if let Some(mm) = app.try_state::<MemoryManager>() {
+        mm.forget_panes(&pane_ids);
+    }
     let app = app.clone();
     // Off the command thread: sync commands run on the main thread.
     tauri::async_runtime::spawn(async move {

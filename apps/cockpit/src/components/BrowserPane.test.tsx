@@ -10,6 +10,7 @@ import {
   type BrowserNewTabPayload,
   type BrowserStateSnapshot,
   type BrowserTabMetaPayload,
+  type BrowserTabSleptPayload,
 } from "../types";
 
 vi.mock("../types", async (importOriginal) => {
@@ -44,6 +45,7 @@ vi.mock("../types", async (importOriginal) => {
       onBrowserLoadError: vi.fn().mockResolvedValue(() => {}),
       onBrowserNewTabRequested: vi.fn().mockResolvedValue(() => {}),
       onBrowserFindResult: vi.fn().mockResolvedValue(() => {}),
+      onBrowserTabSlept: vi.fn().mockResolvedValue(() => {}),
       openExternalUrl: vi.fn().mockResolvedValue(undefined),
     },
   };
@@ -66,6 +68,7 @@ describe("BrowserPane", () => {
   let errHandler: ((p: BrowserLoadErrorPayload) => void) | undefined;
   let newTabHandler: ((p: BrowserNewTabPayload) => void) | undefined;
   let findHandler: ((p: BrowserFindResultPayload) => void) | undefined;
+  let sleptHandler: ((p: BrowserTabSleptPayload) => void) | undefined;
 
   const emptySnapshot: BrowserStateSnapshot = {
     panes: {},
@@ -78,6 +81,7 @@ describe("BrowserPane", () => {
     errHandler = undefined;
     newTabHandler = undefined;
     findHandler = undefined;
+    sleptHandler = undefined;
 
     vi.mocked(api.browserGetState).mockResolvedValue(emptySnapshot);
     vi.mocked(api.onBrowserNavigated).mockImplementation(async (fn) => {
@@ -98,6 +102,10 @@ describe("BrowserPane", () => {
     });
     vi.mocked(api.onBrowserFindResult).mockImplementation(async (fn) => {
       findHandler = fn;
+      return () => {};
+    });
+    vi.mocked(api.onBrowserTabSlept).mockImplementation(async (fn) => {
+      sleptHandler = fn;
       return () => {};
     });
 
@@ -549,6 +557,38 @@ describe("BrowserPane", () => {
     expect(api.browserHide).not.toHaveBeenCalledWith("pane-1", "tab-1");
     expect(screen.getByRole("tab")).toHaveTextContent("Tauri");
     expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://tauri.app");
+  });
+
+  it("tab slept event forgets the created tab so the next show recreates it", async () => {
+    render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
+    await waitFor(() => expect(newTabHandler).toBeDefined());
+    await waitFor(() => expect(sleptHandler).toBeDefined());
+    await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+    const tab1Id = vi.mocked(api.browserShow).mock.calls[0][1];
+
+    act(() => {
+      newTabHandler!({ pane_id: "pane-1", source_tab_id: tab1Id, url: "https://example.com" });
+    });
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
+    const tab2Id = vi.mocked(api.browserShow).mock.calls.at(-1)![1];
+    fireEvent.click(screen.getAllByRole("tab")[0]);
+    await waitFor(() => expect(vi.mocked(api.browserShow).mock.calls.at(-1)![1]).toBe(tab1Id));
+
+    act(() => {
+      sleptHandler!({ pane_id: "pane-1", tab_id: tab2Id });
+    });
+    // A navigate to the slept tab is dropped: its webview no longer exists.
+    vi.mocked(api.browserShow).mockClear();
+    fireEvent.click(screen.getAllByRole("tab")[1]);
+
+    await waitFor(() =>
+      expect(api.browserShow).toHaveBeenCalledWith(
+        "pane-1",
+        tab2Id,
+        "https://example.com",
+        expect.anything()
+      )
+    );
   });
 
   it("guards active tab state against stale events for background tabs", async () => {

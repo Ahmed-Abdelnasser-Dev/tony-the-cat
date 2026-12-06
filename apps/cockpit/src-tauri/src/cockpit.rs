@@ -377,6 +377,12 @@ impl CockpitManager {
             .any(|w| w.id == active && w.panes.iter().any(|p| p.id == pane_id))
     }
 
+    /// Id of the Workspace that owns `pane_id`, if any.
+    #[must_use]
+    pub fn workspace_of_pane(&self, pane_id: &str) -> Option<String> {
+        self.find_pane(pane_id).map(|(ws, _)| ws.id.clone())
+    }
+
     /// Pane ids of every Workspace that is not the active one.
     pub fn inactive_pane_ids(&self) -> Vec<String> {
         let active = self.active_workspace_id.as_deref();
