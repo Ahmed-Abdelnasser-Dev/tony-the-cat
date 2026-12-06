@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TonyUsageModal, formatBytes } from "./TonyUsage";
 import { api, type TelemetrySnapshot, type TonyUsage } from "../types";
 
@@ -205,6 +205,106 @@ describe("TonyUsageModal", () => {
     renderModal({ open: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api.getTonyUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("TonyUsageModal polling and in-flight state", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(api.getTonyUsage).mockResolvedValue(usage());
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it("polls every 3 s while open and stops after close", async () => {
+    const view = render(
+      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(0);
+    expect(api.getTonyUsage).toHaveBeenCalledTimes(1);
+    expect(api.getTonyUsage).toHaveBeenLastCalledWith(true);
+    await flush(3000);
+    expect(api.getTonyUsage).toHaveBeenCalledTimes(2);
+    expect(api.getTonyUsage).toHaveBeenLastCalledWith(false);
+    await flush(3000);
+    expect(api.getTonyUsage).toHaveBeenCalledTimes(3);
+    view.rerender(
+      <TonyUsageModal open={false} onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(10000);
+    expect(api.getTonyUsage).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not stack requests while one is in flight", async () => {
+    vi.mocked(api.getTonyUsage).mockImplementation(() => new Promise(() => {}));
+    render(
+      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(10000);
+    expect(api.getTonyUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a response that resolves after close", async () => {
+    let resolve!: (u: TonyUsage) => void;
+    vi.mocked(api.getTonyUsage).mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
+    const props = { telemetry, activeWorkspaceId: "ws-1", onSwitchWorkspace: vi.fn(), onClose: vi.fn() };
+    const view = render(<TonyUsageModal open {...props} />);
+    await flush(0);
+    view.rerender(<TonyUsageModal open={false} {...props} />);
+    vi.mocked(api.getTonyUsage).mockImplementation(() => new Promise(() => {}));
+    view.rerender(<TonyUsageModal open {...props} />);
+    await act(async () => { resolve(usage()); });
+    expect(screen.queryByText("Mea Cuisine")).not.toBeInTheDocument();
+    expect(screen.getByText("Measuring Tony...")).toBeInTheDocument();
+  });
+
+  it("shows the error text when make idle rejects", async () => {
+    vi.mocked(api.makeWorkspaceIdle).mockRejectedValueOnce("workspace is active");
+    render(
+      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(0);
+    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    await flush(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("workspace is active");
+  });
+
+  it("disables make idle and keep awake while their request is in flight", async () => {
+    vi.mocked(api.makeWorkspaceIdle).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(api.setWorkspaceKeepAwake).mockImplementation(() => new Promise(() => {}));
+    render(
+      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(0);
+    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    await flush(0);
+    expect(screen.getByRole("button", { name: "Make idle Bloom" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Keep awake Bloom" }));
+    await flush(0);
+    expect(screen.getByRole("checkbox", { name: "Keep awake Bloom" })).toBeDisabled();
+  });
+
+  it("clears the confirm panel when the workspace is no longer eligible", async () => {
+    vi.mocked(api.makeWorkspaceIdle).mockResolvedValueOnce({
+      slept: false,
+      blockers: [{ pane_id: "p9", title: "Claude", reason: "agent_working" }],
+    });
+    render(
+      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+    );
+    await flush(0);
+    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    await flush(0);
+    expect(screen.getByText("Claude is still working")).toBeInTheDocument();
+    const u = usage();
+    u.workspaces[1].asleep = true;
+    vi.mocked(api.getTonyUsage).mockResolvedValue(u);
+    await flush(3000);
+    expect(screen.queryByText("Claude is still working")).not.toBeInTheDocument();
   });
 });
 

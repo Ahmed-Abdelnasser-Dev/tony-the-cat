@@ -310,27 +310,49 @@ export function TonyUsageModal({
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ wsId: string; blockers: IdleBlocker[] } | null>(null);
   const [busyWs, setBusyWs] = useState<string | null>(null);
-  const aliveRef = useRef(false);
+  const [keepBusy, setKeepBusy] = useState<Set<string>>(new Set());
+  const runRef = useRef<{ cancelled: boolean } | null>(null);
 
-  const load = useCallback(async (refresh: boolean) => {
+  const fetchUsage = useCallback(async (refresh: boolean, run: { cancelled: boolean }) => {
     try {
       const next = await api.getTonyUsage(refresh);
-      if (aliveRef.current) setUsage(next);
+      if (!run.cancelled) setUsage(next);
     } catch (e) {
-      if (aliveRef.current) setError(String(e));
+      if (!run.cancelled) setError(String(e));
     }
   }, []);
 
   useEffect(() => {
     if (!open) return;
-    aliveRef.current = true;
-    void load(true);
-    const id = window.setInterval(() => void load(false), POLL_MS);
-    return () => {
-      aliveRef.current = false;
-      window.clearInterval(id);
+    const run = { cancelled: false };
+    runRef.current = run;
+    let timer: number | undefined;
+    const tick = async (refresh: boolean) => {
+      await fetchUsage(refresh, run);
+      if (!run.cancelled) timer = window.setTimeout(() => void tick(false), POLL_MS);
     };
-  }, [open, load]);
+    void tick(true);
+    return () => {
+      run.cancelled = true;
+      window.clearTimeout(timer);
+      runRef.current = null;
+      setUsage(null);
+      setConfirm(null);
+      setError(null);
+    };
+  }, [open, fetchUsage]);
+
+  const confirmWsId = confirm?.wsId ?? null;
+  useEffect(() => {
+    if (!confirmWsId || !usage) return;
+    const ws = usage.workspaces.find((w) => w.id === confirmWsId);
+    if (!ws || ws.active || ws.asleep) setConfirm(null);
+  }, [confirmWsId, usage]);
+
+  const refreshNow = async () => {
+    const run = runRef.current;
+    if (run) await fetchUsage(false, run);
+  };
 
   if (!open) return null;
 
@@ -340,7 +362,7 @@ export function TonyUsageModal({
     try {
       const res = await api.makeWorkspaceIdle(wsId, force);
       setConfirm(res.slept || res.blockers.length === 0 ? null : { wsId, blockers: res.blockers });
-      await load(false);
+      await refreshNow();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -350,12 +372,19 @@ export function TonyUsageModal({
 
   const setKeepAwake = async (wsId: string, keepAwake: boolean) => {
     setError(null);
+    setKeepBusy((prev) => new Set(prev).add(wsId));
     try {
       const snap = await api.setWorkspaceKeepAwake(wsId, keepAwake);
       onSnapshot?.(snap);
-      await load(false);
+      await refreshNow();
     } catch (e) {
       setError(String(e));
+    } finally {
+      setKeepBusy((prev) => {
+        const next = new Set(prev);
+        next.delete(wsId);
+        return next;
+      });
     }
   };
 
@@ -419,6 +448,7 @@ export function TonyUsageModal({
                       type="checkbox"
                       aria-label={`Keep awake ${ws.name}`}
                       checked={ws.keep_awake}
+                      disabled={keepBusy.has(ws.id)}
                       onChange={(e) => void setKeepAwake(ws.id, e.target.checked)}
                     />
                     Keep awake
