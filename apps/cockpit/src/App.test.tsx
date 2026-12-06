@@ -16,6 +16,14 @@ vi.mock("./types", async (importOriginal) => {
       ...mod.api,
       getBootstrapState: vi.fn(),
       getTelemetry: vi.fn().mockResolvedValue(null),
+      getTonyUsage: vi.fn().mockResolvedValue({
+        total_bytes: 0,
+        saved_bytes: 0,
+        app_core_bytes: 0,
+        app_core: [],
+        workspaces: [],
+        sampled_ms_ago: null,
+      }),
       listDirEntries: vi.fn().mockResolvedValue([]),
       setWorkspaceLayoutTree: vi.fn(),
       openPane: vi.fn(),
@@ -628,5 +636,16 @@ describe("App dynamic layout wiring", () => {
       },
       ["p1", "p2", "p3"]
     );
+  });
+
+  it("Ctrl+Alt+R opens Tony usage", async () => {
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
+    render(<App />);
+    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    expect(screen.queryByRole("dialog", { name: "Tony usage" })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "r", ctrlKey: true, altKey: true });
+    const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(api.openPane).not.toHaveBeenCalled();
   });
 });

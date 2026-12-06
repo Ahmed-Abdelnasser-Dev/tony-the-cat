@@ -1,0 +1,219 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TonyUsageModal, formatBytes } from "./TonyUsage";
+import { api, type TelemetrySnapshot, type TonyUsage } from "../types";
+
+vi.mock("../types", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../types")>();
+  return {
+    ...mod,
+    api: {
+      ...mod.api,
+      getTonyUsage: vi.fn(),
+      makeWorkspaceIdle: vi.fn(),
+      setWorkspaceKeepAwake: vi.fn(),
+      startContainer: vi.fn(),
+      stopContainer: vi.fn(),
+    },
+  };
+});
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+const telemetry: TelemetrySnapshot = {
+  cpu_percent: 23,
+  ram_used_bytes: 18 * GB,
+  ram_total_bytes: 32 * GB,
+  gpu: { status: "available", name: "RTX", util_percent: 12, vram_used_mb: 1, vram_total_mb: 2 },
+  net_rx_bytes_per_sec: 0,
+  net_tx_bytes_per_sec: 0,
+  docker: { status: "running", running_count: 1, total_count: 1, containers: [] },
+  top_processes: [],
+};
+
+function usage(): TonyUsage {
+  return {
+    total_bytes: 3 * GB,
+    saved_bytes: 2 * GB,
+    app_core_bytes: 600 * MB,
+    app_core: [],
+    sampled_ms_ago: 100,
+    workspaces: [
+      {
+        id: "ws-1",
+        name: "Mea Cuisine",
+        active: true,
+        asleep: false,
+        keep_awake: false,
+        bytes: 1 * GB,
+        panes: [
+          {
+            id: "p1",
+            title: "Claude",
+            kind: "agent",
+            state: "working",
+            bytes: 800 * MB,
+            processes: [{ pid: 7, name: "node.exe", bytes: 100 * MB }],
+            tabs_live: 0,
+            tabs_asleep: 0,
+          },
+        ],
+      },
+      {
+        id: "ws-2",
+        name: "Bloom",
+        active: false,
+        asleep: false,
+        keep_awake: false,
+        bytes: 500 * MB,
+        panes: [],
+      },
+      {
+        id: "ws-3",
+        name: "Napper",
+        active: false,
+        asleep: true,
+        keep_awake: false,
+        bytes: 0,
+        panes: [],
+      },
+    ],
+  };
+}
+
+function renderModal(props: Partial<React.ComponentProps<typeof TonyUsageModal>> = {}) {
+  const onClose = vi.fn();
+  const onSwitchWorkspace = vi.fn();
+  render(
+    <TonyUsageModal
+      open
+      onClose={onClose}
+      telemetry={telemetry}
+      activeWorkspaceId="ws-1"
+      onSwitchWorkspace={onSwitchWorkspace}
+      {...props}
+    />
+  );
+  return { onClose, onSwitchWorkspace };
+}
+
+describe("TonyUsageModal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getTonyUsage).mockResolvedValue(usage());
+  });
+
+  it("renders total saved and workspace rows", async () => {
+    renderModal();
+    expect(await screen.findByText(/Tony 3\.0 GB/)).toBeInTheDocument();
+    expect(screen.getByText(/saved by sleeping 2\.0 GB/)).toBeInTheDocument();
+    expect(screen.getByText("Mea Cuisine")).toBeInTheDocument();
+    expect(screen.getByText("Bloom")).toBeInTheDocument();
+    expect(screen.getByText("Napper")).toBeInTheDocument();
+    expect(screen.getByText("App core")).toBeInTheDocument();
+    expect(api.getTonyUsage).toHaveBeenCalledWith(true);
+  });
+
+  it("make idle with blockers asks for confirmation then forces", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.makeWorkspaceIdle)
+      .mockResolvedValueOnce({
+        slept: false,
+        blockers: [
+          { pane_id: "p9", title: "Claude", reason: "agent_working" },
+          { pane_id: "p8", title: "Terminal", reason: "process_running" },
+        ],
+      })
+      .mockResolvedValueOnce({ slept: true, blockers: [] });
+    renderModal();
+    await screen.findByText("Bloom");
+
+    await user.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    expect(api.makeWorkspaceIdle).toHaveBeenCalledWith("ws-2", false);
+    expect(await screen.findByText("Claude is still working")).toBeInTheDocument();
+    expect(screen.getByText("A program is running in Terminal")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Stop anyway" }));
+    expect(api.makeWorkspaceIdle).toHaveBeenLastCalledWith("ws-2", true);
+    await waitFor(() => expect(screen.queryByText("Claude is still working")).not.toBeInTheDocument());
+  });
+
+  it("cancel dismisses the blocker confirmation without forcing", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.makeWorkspaceIdle).mockResolvedValueOnce({
+      slept: false,
+      blockers: [{ pane_id: "p9", title: "Claude", reason: "agent_not_resumable" }],
+    });
+    renderModal();
+    await user.click(await screen.findByRole("button", { name: "Make idle Bloom" }));
+    expect(await screen.findByText("Claude can't resume its chat after stopping")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/can't resume/)).not.toBeInTheDocument();
+    expect(api.makeWorkspaceIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it("only offers make idle for inactive awake workspaces", async () => {
+    renderModal();
+    await screen.findByText("Bloom");
+    expect(screen.queryByRole("button", { name: "Make idle Mea Cuisine" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Make idle Napper" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wake Bloom" })).not.toBeInTheDocument();
+  });
+
+  it("wake switches to the workspace", async () => {
+    const user = userEvent.setup();
+    const { onSwitchWorkspace, onClose } = renderModal();
+    await user.click(await screen.findByRole("button", { name: "Wake Napper" }));
+    expect(onSwitchWorkspace).toHaveBeenCalledWith("ws-3");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keep awake toggles via api", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.setWorkspaceKeepAwake).mockResolvedValue({} as never);
+    const onSnapshot = vi.fn();
+    renderModal({ onSnapshot });
+    await user.click(await screen.findByRole("checkbox", { name: "Keep awake Bloom" }));
+    expect(api.setWorkspaceKeepAwake).toHaveBeenCalledWith("ws-2", true);
+    await waitFor(() => expect(onSnapshot).toHaveBeenCalled());
+  });
+
+  it("expands a workspace to show panes and processes", async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await screen.findByText("Mea Cuisine");
+    await user.click(screen.getByRole("button", { name: /Mea Cuisine/ }));
+    expect(screen.getByText("Claude")).toBeInTheDocument();
+    expect(screen.getByText("working")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Claude/ }));
+    expect(screen.getByText("node.exe")).toBeInTheDocument();
+  });
+
+  it("dialog is aria-modal and Escape closes", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderModal();
+    const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("renders nothing and does not poll when closed", () => {
+    renderModal({ open: false });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(api.getTonyUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe("formatBytes", () => {
+  it("formats MB and GB", () => {
+    expect(formatBytes(0)).toBe("0 MB");
+    expect(formatBytes(512 * MB)).toBe("512 MB");
+    expect(formatBytes(1023 * MB)).toBe("1023 MB");
+    expect(formatBytes(1 * GB)).toBe("1.0 GB");
+    expect(formatBytes(1.55 * GB)).toBe("1.6 GB");
+  });
+});

@@ -11,7 +11,7 @@ import type {
 import { AgentBrandIcon } from "./BrandIcons";
 import { basename } from "../lib/paths";
 
-function useDialogEscapeAndRestore(open: boolean, onClose: () => void) {
+export function useDialogEscapeAndRestore(open: boolean, onClose: () => void) {
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const onCloseRef = useRef(onClose);

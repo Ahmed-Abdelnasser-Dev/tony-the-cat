@@ -67,6 +67,7 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onFocusPane: vi.fn(),
     onClosePane: vi.fn(),
     onOpenApps: vi.fn(),
+    onOpenUsage: vi.fn(),
     onOpenSettings: vi.fn(),
     ...overrides,
   };
@@ -74,6 +75,12 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
 }
 
 describe("Sidebar", () => {
+  it("footer Usage button opens Tony usage", async () => {
+    const { props } = renderSidebar();
+    await userEvent.click(screen.getByRole("button", { name: "Usage" }));
+    expect(props.onOpenUsage).toHaveBeenCalledTimes(1);
+  });
+
   it("renders accessible workspace landmark, loading skeleton, and active ARIA states", () => {
     const { rerender, props } = renderSidebar({ loading: true, workspaces: [] });
     const aside = screen.getByRole("complementary", { name: "Workspace navigation" });

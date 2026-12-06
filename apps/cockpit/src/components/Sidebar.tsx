@@ -3,6 +3,7 @@ import {
   Cpu,
   FileCode2,
   Folder,
+  Gauge,
   GitBranch,
   Globe,
   Grid2X2,
@@ -39,6 +40,7 @@ export interface SidebarProps {
   onFocusPane: (workspaceId: string, paneId: string) => Promise<void> | void;
   onClosePane: (pane: DesktopPane) => void;
   onOpenApps: () => void;
+  onOpenUsage: () => void;
   onOpenSettings: () => void;
 }
 
@@ -55,6 +57,7 @@ export function Sidebar({
   onFocusPane,
   onClosePane,
   onOpenApps,
+  onOpenUsage,
   onOpenSettings,
 }: SidebarProps) {
   const [filterQuery, setFilterQuery] = useState("");
@@ -522,6 +525,15 @@ export function Sidebar({
           >
             <Grid2X2 size={14} aria-hidden="true" />
             <span>Apps & Tools</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenUsage}
+            className="flex min-h-[30px] items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
+            style={{ color: "var(--color-text-secondary)" }}
+          >
+            <Gauge size={14} aria-hidden="true" />
+            <span>Usage</span>
           </button>
           <button
             type="button"

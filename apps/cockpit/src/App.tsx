@@ -40,6 +40,7 @@ import { TopBar } from "./components/TopBar";
 import { CockpitCanvas } from "./components/CockpitCanvas";
 import { markDraftDiscarded } from "./components/PaneViews";
 import { StatusBar } from "./components/StatusBar";
+import { TonyUsageModal } from "./components/TonyUsage";
 import { WindowBar } from "./components/WindowBar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 import { appWindow } from "./lib/window";
@@ -102,6 +103,7 @@ export function App() {
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<string | null>(null);
   const [removeCandidate, setRemoveCandidate] = useState<{
     workspace: DesktopWorkspace;
@@ -575,7 +577,7 @@ export function App() {
         }
       } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
-        void handleOpenPane({ type: "system" }, false);
+        setUsageOpen(true);
       } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         handleToggleFocus();
@@ -627,10 +629,10 @@ export function App() {
         {
           id: "open-system",
           group: "Panes",
-          label: "Open System & Containers",
+          label: "Tony usage",
           hint: "Ctrl+Alt+R",
           icon: "terminal",
-          run: () => void handleOpenPane({ type: "system" }, false),
+          run: () => setUsageOpen(true),
         }
       );
 
@@ -724,6 +726,7 @@ export function App() {
     newWsOpen ||
     appsOpen ||
     settingsOpen ||
+    usageOpen ||
     closeCandidate !== null ||
     removeCandidate !== null;
 
@@ -784,6 +787,7 @@ export function App() {
           onFocusPane={handleFocusPane}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenApps={() => setAppsOpen(true)}
+          onOpenUsage={() => setUsageOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
@@ -823,11 +827,7 @@ export function App() {
       </div>
 
       {/* FIXED 3: BOTTOM SECTION (28px, quiet status bar) */}
-      <StatusBar
-        workspace={activeWs}
-        telemetry={telemetry}
-        onOpenSystem={() => void handleOpenPane({ type: "system" }, false)}
-      />
+      <StatusBar workspace={activeWs} />
 
       <CommandPalette
         open={paletteOpen}
@@ -902,6 +902,16 @@ export function App() {
           }
           setRemoveCandidate(null);
         }}
+      />
+
+      <TonyUsageModal
+        open={usageOpen}
+        onClose={() => setUsageOpen(false)}
+        telemetry={telemetry}
+        activeWorkspaceId={activeWs?.id ?? null}
+        onSwitchWorkspace={handleSwitchWorkspace}
+        onSnapshot={applyServerSnapshot}
+        onTelemetryUpdate={setTelemetry}
       />
 
       <SettingsModal
