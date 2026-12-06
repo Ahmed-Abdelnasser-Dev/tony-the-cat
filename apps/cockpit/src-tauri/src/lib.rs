@@ -2,6 +2,7 @@ pub mod cockpit;
 pub mod external_url;
 pub mod browser;
 pub mod browser_store;
+mod memory;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
