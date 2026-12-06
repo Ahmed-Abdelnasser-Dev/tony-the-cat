@@ -138,6 +138,15 @@ impl MemoryManager {
         self.lock().remove(id);
     }
 
+    /// Drops the inactive-since record of a removed Workspace.
+    pub fn forget_workspace(&self, workspace_id: &str) {
+        let mut ws = self.workspaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        ws.inactive_since.remove(workspace_id);
+        if ws.active.as_deref() == Some(workspace_id) {
+            ws.active = None;
+        }
+    }
+
     pub fn forget_panes(&self, pane_ids: &[String]) {
         self.lock().retain(|id, _| !pane_ids.contains(&id.pane_id));
     }
@@ -284,27 +293,31 @@ fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot) {
         return;
     };
     let pane_id = &snapshot.id.pane_id;
-    // Take the answer, drop the lock: never hold it across PTY calls.
-    let active = state
-        .manager
-        .lock()
-        .map_or(true, |m| m.is_pane_active(pane_id));
-    // The process scan is costly: only for a shell that is about to be slept.
-    let has_child = !active && snapshot.kind == ResourceKind::Shell && state.pty.has_active_child(pane_id);
-    if !should_sleep_pty(active, snapshot.kind, has_child) {
-        return;
-    }
-    state.pty.close(pane_id);
-    if let Ok(mut m) = state.manager.lock() {
+    // Slow process scan first, with no locks held. Only a shell that is a candidate.
+    let has_child = snapshot.kind == ResourceKind::Shell && state.pty.has_active_child(pane_id);
+    // Re-check and close under the cockpit lock: switch_workspace needs the same lock, so a
+    // switch-back happens strictly before (we abort) or after (the mount respawns the PTY).
+    let closed = {
+        let Ok(mut m) = state.manager.lock() else {
+            return;
+        };
+        if !should_sleep_pty(m.is_pane_active(pane_id), snapshot.kind, has_child) {
+            return;
+        }
+        let closed = state.pty.close(pane_id);
         m.set_pane_running(pane_id, false);
-    }
+        closed
+    };
     mem.note_state(&snapshot.id, LifecycleState::Asleep);
-    let _ = app.emit(
-        "pane-slept",
-        PaneSleptPayload {
-            pane_id: pane_id.clone(),
-        },
-    );
+    // A process that had already exited is marked Asleep silently: nothing was slept.
+    if closed {
+        let _ = app.emit(
+            "pane-slept",
+            PaneSleptPayload {
+                pane_id: pane_id.clone(),
+            },
+        );
+    }
 }
 
 #[cfg(test)]
@@ -553,5 +566,28 @@ mod tests {
         assert!(!should_sleep_pty(false, ResourceKind::Shell, true));
         assert!(should_sleep_pty(false, ResourceKind::Shell, false));
         assert!(should_sleep_pty(false, ResourceKind::Agent, true));
+    }
+
+    #[test]
+    fn note_workspace_switch_is_idempotent() {
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        m.note_workspace_switch("a", t0);
+        m.note_workspace_switch("b", t0 + Duration::from_secs(5));
+        m.note_workspace_switch("b", t0 + Duration::from_secs(50));
+        start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
+        let s = m.snapshot(Some("b"), t0 + Duration::from_secs(60));
+        assert_eq!(s[0].signals.hidden_since, Some(t0 + Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn forget_workspace_clears_inactive_since() {
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        m.note_workspace_switch("a", t0);
+        m.note_workspace_switch("b", t0 + Duration::from_secs(5));
+        m.forget_workspace("a");
+        start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
+        assert_eq!(m.snapshot(Some("b"), t0)[0].signals.hidden_since, None);
     }
 }

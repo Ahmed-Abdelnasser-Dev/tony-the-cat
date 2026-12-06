@@ -207,10 +207,14 @@ fn create_workspace(
     root_dir: String,
     name: Option<String>,
     state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
 ) -> Result<BootstrapSnapshot, String> {
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.create_workspace(&PathBuf::from(root_dir), name.as_deref())
         .map_err(|e| e.to_string())?;
+    if let Some(active) = mgr.active_workspace_id() {
+        mem.note_workspace_switch(active, std::time::Instant::now());
+    }
     let resolver = system_tool_resolver();
     Ok(mgr.snapshot(&resolver))
 }
@@ -253,7 +257,12 @@ fn remove_workspace(
 ) -> Result<BootstrapSnapshot, String> {
     let pane_ids = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-        mgr.remove_workspace(&workspace_id).map_err(|e| e.to_string())?
+        let ids = mgr.remove_workspace(&workspace_id).map_err(|e| e.to_string())?;
+        mem.forget_workspace(&workspace_id);
+        if let Some(active) = mgr.active_workspace_id() {
+            mem.note_workspace_switch(active, std::time::Instant::now());
+        }
+        ids
     };
     let _ = drafts.clear_workspace(&workspace_id);
     for pid in &pane_ids {
@@ -483,6 +492,9 @@ async fn memory_tick(app: &AppHandle) {
         .ok()
         .and_then(|m| m.active_workspace_id().map(str::to_owned));
     let now = std::time::Instant::now();
+    if let Some(active) = active.as_deref() {
+        mem.note_workspace_switch(active, now);
+    }
     let snapshots = mem.snapshot(active.as_deref(), now);
     let actions = memory::decide(&memory::Policy::default(), &snapshots, now);
     for action in &actions {
@@ -527,6 +539,7 @@ fn spawn_background_loops(
                 PtyEvent::Exited { pane_id, code } => {
                     if let Some(state) = pty_app.try_state::<AppState>()
                         && let Ok(mut mgr) = state.manager.lock()
+                        && !state.pty.is_running(&pane_id)
                     {
                         mgr.set_pane_running(&pane_id, false);
                     }
