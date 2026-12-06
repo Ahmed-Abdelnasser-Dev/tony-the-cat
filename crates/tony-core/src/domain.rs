@@ -111,6 +111,9 @@ pub struct Workspace {
     pub layout: LayoutPreset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_tree: Option<LayoutNode>,
+    /// Memory lifecycle: every resource of this Workspace is pinned awake.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
     pub panes: Vec<Pane>,
 }
 

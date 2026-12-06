@@ -1,6 +1,6 @@
 //! Memory manager: tracks hidden resources and executes policy actions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,9 @@ pub struct MemoryManager {
     sample: Mutex<UsageSample>,
     /// Last measured bytes of each resource at the moment it was slept.
     saved: Mutex<HashMap<ResourceId, u64>>,
+    /// Workspaces whose every resource is pinned awake (Keep awake). Kept here, not
+    /// passed per call, so the ticker and the commands see one source of truth.
+    keep_awake: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -150,6 +153,7 @@ impl MemoryManager {
     pub fn forget_workspace(&self, workspace_id: &str) {
         let mut ws = self.workspaces.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         ws.inactive_since.remove(workspace_id);
+        self.set_keep_awake(workspace_id, false);
         if ws.active.as_deref() == Some(workspace_id) {
             ws.active = None;
         }
@@ -221,6 +225,29 @@ impl MemoryManager {
         ws.active = Some(next_active.to_owned());
     }
 
+    /// Pins (or unpins) every resource of `workspace_id`.
+    pub fn set_keep_awake(&self, workspace_id: &str, keep: bool) {
+        let mut set = self.keep_awake.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if keep {
+            set.insert(workspace_id.to_owned());
+        } else {
+            set.remove(workspace_id);
+        }
+    }
+
+    #[must_use]
+    pub fn keep_awake_workspaces(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .keep_awake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect();
+        v.sort();
+        v
+    }
+
     fn clear_saved(&self, id: &ResourceId) {
         self.saved
             .lock()
@@ -278,6 +305,11 @@ impl MemoryManager {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .inactive_since
             .clone();
+        let keep_awake = self
+            .keep_awake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         self.lock()
             .iter()
             .map(|(id, t)| {
@@ -302,6 +334,7 @@ impl MemoryManager {
                     signals.pinned = t.pinned;
                     signals.measured_bytes = t.measured_bytes;
                 }
+                signals.pinned |= keep_awake.contains(&id.workspace_id);
                 ResourceSnapshot {
                     id: id.clone(),
                     kind: t.kind,
@@ -323,6 +356,17 @@ fn mark_hidden(t: &mut Tracked, now: Instant) {
 /// Executes one policy action. Contract seam: Stage 2 adds Agent/Shell arms.
 /// The caller must hold the browser `SHOW_LOCK`.
 pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, action: &Action) {
+    execute_with(app, snapshot, action, false);
+}
+
+/// Like [`execute`]. `force` (Make idle with force) also closes a shell that still has a
+/// running child program; it never closes a Pane of the active Workspace.
+pub fn execute_with<R: Runtime>(
+    app: &AppHandle<R>,
+    snapshot: &ResourceSnapshot,
+    action: &Action,
+    force: bool,
+) {
     match snapshot.kind {
         ResourceKind::BrowserTab => {
             let Some(tab_id) = snapshot.id.sub_id.as_deref() else {
@@ -343,7 +387,7 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, acti
         }
         ResourceKind::Agent | ResourceKind::Shell => {
             if matches!(action, Action::Sleep(_)) {
-                sleep_pty(app, snapshot);
+                sleep_pty(app, snapshot, force);
             }
         }
         _ => {}
@@ -358,7 +402,7 @@ fn note_slept<R: Runtime>(app: &AppHandle<R>, id: &ResourceId) {
 
 /// Closes an idle background PTY Pane. The terminal history file is kept, so the
 /// Pane replays (shell) or resumes (Claude) when its Workspace becomes active again.
-fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot) {
+fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, force: bool) {
     let (Some(state), Some(mem)) = (
         app.try_state::<crate::AppState>(),
         app.try_state::<MemoryManager>(),
@@ -367,7 +411,8 @@ fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot) {
     };
     let pane_id = &snapshot.id.pane_id;
     // Slow process scan first, with no locks held. Only a shell that is a candidate.
-    let has_child = snapshot.kind == ResourceKind::Shell && state.pty.has_active_child(pane_id);
+    let has_child =
+        !force && snapshot.kind == ResourceKind::Shell && state.pty.has_active_child(pane_id);
     // Re-check and close under the cockpit lock: switch_workspace needs the same lock, so a
     // switch-back happens strictly before (we abort) or after (the mount respawns the PTY).
     let closed = {
@@ -701,5 +746,26 @@ mod tests {
         assert_eq!(m.saved_bytes(), 700);
         m.note_shown(id.clone(), ResourceKind::Agent, false, t0);
         assert_eq!(m.saved_bytes(), 0);
+    }
+
+    #[test]
+    fn keep_awake_workspace_pins_its_resources() {
+        use super::super::policy::{decide, Policy};
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        m.note_workspace_switch("a", t0);
+        start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
+        start(&m, &pid("a", "q"), ResourceKind::Shell, false, t0);
+        let tab = rid("a", "w", "t");
+        show(&m, &tab, t0);
+        m.note_hidden(&tab, t0);
+        m.note_workspace_switch("b", t0);
+        let now = t0 + Duration::from_secs(10 * 3600);
+        assert!(!decide(&Policy::default(), &m.snapshot(Some("b"), now), now).is_empty());
+        m.set_keep_awake("a", true);
+        assert!(decide(&Policy::default(), &m.snapshot(Some("b"), now), now).is_empty());
+        assert_eq!(m.keep_awake_workspaces(), vec!["a".to_string()]);
+        m.set_keep_awake("a", false);
+        assert!(!decide(&Policy::default(), &m.snapshot(Some("b"), now), now).is_empty());
     }
 }

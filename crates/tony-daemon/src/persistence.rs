@@ -45,6 +45,8 @@ struct PersistedWorkspace {
     layout: LayoutPreset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layout_tree: Option<LayoutNode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    keep_awake: bool,
     #[serde(default)]
     panes: Vec<PersistedPane>,
 }
@@ -72,6 +74,7 @@ impl From<&Workspace> for PersistedWorkspace {
             root_dir: ws.root_dir.clone(),
             layout: ws.layout,
             layout_tree: ws.layout_tree.clone().map(LayoutNode::normalized),
+            keep_awake: ws.keep_awake,
             panes: ws.panes.iter().map(PersistedPane::from).collect(),
         }
     }
@@ -86,6 +89,7 @@ impl From<PersistedWorkspace> for Workspace {
             kitty_tab_id: None,
             layout: ws.layout,
             layout_tree: ws.layout_tree.map(LayoutNode::normalized),
+            keep_awake: ws.keep_awake,
             panes: ws.panes.into_iter().map(Pane::from).collect(),
         }
     }

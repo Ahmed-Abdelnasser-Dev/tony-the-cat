@@ -27,6 +27,7 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             kitty_tab_id: Some(42),
             layout: LayoutPreset::Split70_30,
             layout_tree: None,
+            keep_awake: false,
             panes: vec![
                 Pane {
                     id: "pane-1".into(),
@@ -53,6 +54,7 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             kitty_tab_id: Some(43),
             layout: LayoutPreset::Focus,
             layout_tree: None,
+            keep_awake: false,
             panes: vec![Pane {
                 id: "pane-3".into(),
                 title: "Shell".into(),
@@ -189,6 +191,7 @@ role = "shell"
         kitty_tab_id: None,
         layout: LayoutPreset::Split50_50,
         layout_tree: Some(tree.clone()),
+        keep_awake: false,
         panes: vec![
             Pane {
                 id: "pane-1".into(),

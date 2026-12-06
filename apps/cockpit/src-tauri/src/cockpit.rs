@@ -138,6 +138,9 @@ pub struct DesktopWorkspace {
     pub layout: LayoutPreset,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_tree: Option<LayoutNode>,
+    /// Memory lifecycle: pins every resource of this Workspace awake.
+    #[serde(default)]
+    pub keep_awake: bool,
     pub focused_pane_id: Option<String>,
     pub panes: Vec<DesktopPane>,
 }
@@ -205,6 +208,7 @@ impl CockpitManager {
                     git_branch,
                     layout: ws.layout,
                     layout_tree: ws.layout_tree.map(LayoutNode::normalized),
+                    keep_awake: ws.keep_awake,
                     focused_pane_id,
                     panes,
                 }
@@ -235,6 +239,7 @@ impl CockpitManager {
                 git_branch: branch,
                 layout: LayoutPreset::Split70_30,
                 layout_tree: None,
+                keep_awake: false,
                 focused_pane_id: Some(pane_id.clone()),
                 panes: vec![DesktopPane {
                     id: pane_id,
@@ -286,6 +291,7 @@ impl CockpitManager {
                 kitty_tab_id: None,
                 layout: ws.layout,
                 layout_tree: ws.layout_tree.clone(),
+                keep_awake: ws.keep_awake,
                 panes: ws
                     .panes
                     .iter()
@@ -346,6 +352,7 @@ impl CockpitManager {
             git_branch: branch,
             layout: LayoutPreset::Split70_30,
             layout_tree: None,
+            keep_awake: false,
             focused_pane_id: Some(pane_id.clone()),
             panes: vec![DesktopPane {
                 id: pane_id,
@@ -398,6 +405,14 @@ impl CockpitManager {
             .filter(|w| Some(w.id.as_str()) != active)
             .flat_map(|w| w.panes.iter().map(|p| p.id.clone()))
             .collect()
+    }
+
+    pub fn set_keep_awake(&mut self, workspace_id: &str, keep_awake: bool) -> anyhow::Result<()> {
+        let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
+            anyhow::bail!("workspace not found: {workspace_id}");
+        };
+        ws.keep_awake = keep_awake;
+        self.persist()
     }
 
     pub fn rename_workspace(

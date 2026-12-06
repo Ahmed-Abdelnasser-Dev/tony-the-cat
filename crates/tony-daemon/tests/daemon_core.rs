@@ -31,6 +31,7 @@ fn restores_saved_workspaces_in_their_root_dirs_and_filters_chrome_docks() {
                     kitty_tab_id: None,
                     layout: LayoutPreset::Split70_30,
                     layout_tree: None,
+                    keep_awake: false,
                     panes: vec![Pane {
                         id: "pane-1".into(),
                         title: "Shell".into(),
@@ -47,6 +48,7 @@ fn restores_saved_workspaces_in_their_root_dirs_and_filters_chrome_docks() {
                     kitty_tab_id: None,
                     layout: LayoutPreset::Split50_50,
                     layout_tree: None,
+                    keep_awake: false,
                     panes: vec![
                         Pane {
                             id: "pane-2".into(),
@@ -902,6 +904,7 @@ fn restores_saved_non_shell_panes_with_resolved_commands_and_primary_70_bias() {
                 kitty_tab_id: None,
                 layout: LayoutPreset::Split70_30,
                 layout_tree: None,
+                keep_awake: false,
                 panes: vec![
                     Pane {
                         id: "pane-1".into(),

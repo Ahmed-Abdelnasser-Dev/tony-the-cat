@@ -39,6 +39,7 @@ export interface DesktopWorkspace {
   git_branch: string | null;
   layout: LayoutPreset;
   layout_tree?: LayoutNode | null;
+  keep_awake?: boolean;
   focused_pane_id: string | null;
   panes: DesktopPane[];
 }
@@ -225,6 +226,62 @@ export type PaneSleptPayload = {
   pane_id: string;
 };
 
+export type MemoryStatePayload = {
+  asleep_workspace_ids: string[];
+};
+
+export interface ProcUsage {
+  pid: number;
+  name: string;
+  bytes: number;
+}
+
+export type PaneUsageKind = "agent" | "terminal" | "webpage" | "editor" | "files" | "system";
+export type PaneUsageState = "working" | "waiting" | "asleep" | "live";
+
+export interface PaneUsage {
+  id: string;
+  title: string;
+  kind: PaneUsageKind;
+  state: PaneUsageState;
+  bytes: number;
+  processes: ProcUsage[];
+  tabs_live: number;
+  tabs_asleep: number;
+}
+
+export interface WorkspaceUsage {
+  id: string;
+  name: string;
+  active: boolean;
+  asleep: boolean;
+  keep_awake: boolean;
+  bytes: number;
+  panes: PaneUsage[];
+}
+
+export interface TonyUsage {
+  total_bytes: number;
+  saved_bytes: number;
+  app_core_bytes: number;
+  app_core: ProcUsage[];
+  workspaces: WorkspaceUsage[];
+  sampled_ms_ago: number | null;
+}
+
+export type IdleBlockerReason = "agent_working" | "process_running";
+
+export interface IdleBlocker {
+  pane_id: string;
+  title: string;
+  reason: IdleBlockerReason;
+}
+
+export interface MakeIdleResult {
+  slept: boolean;
+  blockers: IdleBlocker[];
+}
+
 export type BrowserTabSleptPayload = {
   pane_id: string;
   tab_id: string;
@@ -364,6 +421,13 @@ export const api = {
     listen<BrowserTabSleptPayload>("browser-tab-slept", (event) => handler(event.payload)),
   onPaneSlept: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
     listen<PaneSleptPayload>("pane-slept", (event) => handler(event.payload)),
+  onMemoryState: (handler: (payload: MemoryStatePayload) => void): Promise<UnlistenFn> =>
+    listen<MemoryStatePayload>("memory-state", (event) => handler(event.payload)),
+  getTonyUsage: (refresh: boolean) => invoke<TonyUsage>("get_tony_usage", { refresh }),
+  makeWorkspaceIdle: (workspaceId: string, force: boolean) =>
+    invoke<MakeIdleResult>("make_workspace_idle", { workspaceId, force }),
+  setWorkspaceKeepAwake: (workspaceId: string, keepAwake: boolean) =>
+    invoke<BootstrapSnapshot>("set_workspace_keep_awake", { workspaceId, keepAwake }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   getTelemetry: () => invoke<TelemetrySnapshot>("get_telemetry"),
   startContainer: (idOrName: string) =>

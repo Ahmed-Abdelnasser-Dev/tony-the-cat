@@ -235,3 +235,34 @@ mod tests {
         assert_eq!(mgr.workspaces()[0].layout, LayoutPreset::Split50_50);
     }
 }
+
+#[cfg(test)]
+mod keep_awake_tests {
+    use tempfile::tempdir;
+    use tony_daemon::persistence::WorkspaceConfigStore;
+    use tony_the_cat_desktop::cockpit::CockpitManager;
+
+    #[test]
+    fn keep_awake_persists_and_defaults_false() {
+        let dir = tempdir().unwrap();
+        let cfg = dir.path().join("workspaces.toml");
+        let store = WorkspaceConfigStore::new(&cfg);
+        let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        let id = mgr.active_workspace_id().unwrap().to_string();
+        assert!(!mgr.workspaces()[0].keep_awake);
+        mgr.set_keep_awake(&id, true).unwrap();
+        let reloaded = CockpitManager::load(store.clone()).unwrap();
+        assert!(reloaded.workspaces()[0].keep_awake);
+        // A legacy TOML without the field loads as false.
+        let legacy = std::fs::read_to_string(&cfg)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("keep_awake"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&cfg, legacy).unwrap();
+        let legacy_loaded = CockpitManager::load(store).unwrap();
+        assert!(!legacy_loaded.workspaces()[0].keep_awake);
+        assert!(mgr.set_keep_awake("nope", true).is_err());
+    }
+}
