@@ -628,7 +628,7 @@ fn hide_pane_siblings<R: Runtime>(app: &AppHandle<R>, pane_id: &str, keep_label:
     if let Some(mm) = app.try_state::<MemoryManager>() {
         // Only tabs that exist are tracked; a kept tab is noted by the caller.
         let keep_tab = keep_label.and_then(|k| {
-            mm.snapshot(None)
+            mm.snapshot(None, std::time::Instant::now())
                 .into_iter()
                 .filter(|s| s.id.pane_id == pane_id)
                 .filter_map(|s| s.id.sub_id)

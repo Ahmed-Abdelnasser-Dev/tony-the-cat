@@ -95,6 +95,7 @@ fn ensure_pty_started(
     cols: u16,
     rows: u16,
     state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
 ) -> Result<EnsurePtyResult, String> {
     if state.pty.is_running(&pane_id) {
         let _ = state.pty.resize(&pane_id, cols, rows);
@@ -106,7 +107,7 @@ fn ensure_pty_started(
         });
     }
 
-    let (spawn_cfg, resuming) = {
+    let (spawn_cfg, resuming, lifecycle) = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
         // Claude Panes always launch pinned to their own conversation (assigned on first spawn).
         let _ = mgr.ensure_agent_session_id(&pane_id);
@@ -114,6 +115,8 @@ fn ensure_pty_started(
         (
             mgr.build_spawn_config(&pane_id, cols, rows, &resolver),
             mgr.is_resuming_agent(&pane_id),
+            mgr.workspace_of_pane(&pane_id)
+                .zip(mgr.pty_lifecycle_info(&pane_id)),
         )
     };
 
@@ -136,6 +139,22 @@ fn ensure_pty_started(
     if let Ok(mut mgr) = state.manager.lock() {
         mgr.set_pane_running(&pane_id, true);
     }
+    if let Some((workspace_id, (is_agent, pinned))) = lifecycle {
+        mem.note_pty_started(
+            memory::ResourceId {
+                workspace_id,
+                pane_id: pane_id.clone(),
+                sub_id: None,
+            },
+            if is_agent {
+                memory::ResourceKind::Agent
+            } else {
+                memory::ResourceKind::Shell
+            },
+            pinned,
+            std::time::Instant::now(),
+        );
+    }
     Ok(EnsurePtyResult {
         started: true,
         backlog_b64: String::new(),
@@ -144,7 +163,13 @@ fn ensure_pty_started(
 }
 
 #[tauri::command]
-fn pty_write(pane_id: String, data_b64: String, state: State<'_, AppState>) -> Result<(), String> {
+fn pty_write(
+    pane_id: String,
+    data_b64: String,
+    state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
+) -> Result<(), String> {
+    mem.note_interaction(&pane_id, std::time::Instant::now());
     let bytes = BASE64.decode(data_b64).map_err(|e| e.to_string())?;
     state.pty.write(&pane_id, &bytes).map_err(|e| e.to_string())
 }
@@ -191,9 +216,14 @@ fn create_workspace(
 }
 
 #[tauri::command]
-fn switch_workspace(workspace_id: String, state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
+fn switch_workspace(
+    workspace_id: String,
+    state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
+) -> Result<BootstrapSnapshot, String> {
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.switch_workspace(&workspace_id).map_err(|e| e.to_string())?;
+    mem.note_workspace_switch(&workspace_id, std::time::Instant::now());
     let resolver = system_tool_resolver();
     let snapshot = mgr.snapshot(&resolver);
     Ok(snapshot)
@@ -219,6 +249,7 @@ fn remove_workspace(
     state: State<'_, AppState>,
     browser_store: State<'_, Mutex<BrowserStore>>,
     drafts: State<'_, drafts::DraftStore>,
+    mem: State<'_, memory::MemoryManager>,
 ) -> Result<BootstrapSnapshot, String> {
     let pane_ids = {
         let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
@@ -230,6 +261,7 @@ fn remove_workspace(
         state.pty.forget_history(pid);
     }
     browser::close_for_panes(&app, pane_ids.clone());
+    mem.forget_panes(&pane_ids);
     if let Ok(mut store) = browser_store.lock() {
         let _ = store.prune_workspace(&workspace_id, &pane_ids);
     }
@@ -305,6 +337,7 @@ fn close_pane(
     pane_id: String,
     state: State<'_, AppState>,
     browser_store: State<'_, Mutex<BrowserStore>>,
+    mem: State<'_, memory::MemoryManager>,
 ) -> Result<BootstrapSnapshot, String> {
     state.pty.close(&pane_id);
     state.pty.forget_history(&pane_id);
@@ -312,6 +345,7 @@ fn close_pane(
     mgr.close_pane(&workspace_id, &pane_id)
         .map_err(|e| e.to_string())?;
     browser::close_for_panes(&app, vec![pane_id.clone()]);
+    mem.forget_panes(std::slice::from_ref(&pane_id));
     if let Ok(mut store) = browser_store.lock() {
         let _ = store.prune_pane(&pane_id);
     }
@@ -448,8 +482,9 @@ async fn memory_tick(app: &AppHandle) {
         .lock()
         .ok()
         .and_then(|m| m.active_workspace_id().map(str::to_owned));
-    let snapshots = mem.snapshot(active.as_deref());
-    let actions = memory::decide(&memory::Policy::default(), &snapshots, std::time::Instant::now());
+    let now = std::time::Instant::now();
+    let snapshots = mem.snapshot(active.as_deref(), now);
+    let actions = memory::decide(&memory::Policy::default(), &snapshots, now);
     for action in &actions {
         let id = match action {
             memory::Action::Freeze(id) | memory::Action::Sleep(id) => id,
@@ -470,6 +505,10 @@ fn spawn_background_loops(
         while let Some(ev) = pty_rx.recv().await {
             match ev {
                 PtyEvent::Output { pane_id, data } => {
+                    // Every chunk counts toward the busy window, even for idle Workspaces.
+                    if let Some(mem) = pty_app.try_state::<memory::MemoryManager>() {
+                        mem.note_output(&pane_id, std::time::Instant::now());
+                    }
                     // Idle Workspaces render nothing: skip base64 + IPC; the PTY registry
                     // keeps a bounded backlog that the Pane replays when it remounts.
                     let active = pty_app
@@ -570,6 +609,17 @@ pub fn run() {
         .manage(memory::MemoryManager::new())
         .manage(draft_store)
         .setup(move |app| {
+            // Seed the active Workspace so the first switch away records inactive_since.
+            let active = app
+                .state::<AppState>()
+                .manager
+                .lock()
+                .ok()
+                .and_then(|m| m.active_workspace_id().map(str::to_owned));
+            if let Some(active) = active {
+                app.state::<memory::MemoryManager>()
+                    .note_workspace_switch(&active, std::time::Instant::now());
+            }
             spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
             Ok(())
         })

@@ -221,6 +221,10 @@ export type BrowserFindResultPayload = {
   total_matches: number;
 };
 
+export type PaneSleptPayload = {
+  pane_id: string;
+};
+
 export type BrowserTabSleptPayload = {
   pane_id: string;
   tab_id: string;
@@ -358,6 +362,8 @@ export const api = {
     listen<BrowserFindResultPayload>("browser-find-result", (event) => handler(event.payload)),
   onBrowserTabSlept: (handler: (payload: BrowserTabSleptPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserTabSleptPayload>("browser-tab-slept", (event) => handler(event.payload)),
+  onPaneSlept: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
+    listen<PaneSleptPayload>("pane-slept", (event) => handler(event.payload)),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   getTelemetry: () => invoke<TelemetrySnapshot>("get_telemetry"),
   startContainer: (idOrName: string) =>

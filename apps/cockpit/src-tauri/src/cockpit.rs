@@ -672,6 +672,21 @@ impl CockpitManager {
         Some(id)
     }
 
+    /// Memory-lifecycle facts for a PTY **Pane**: `(is_agent, pinned)`. Pinned (Never-auto)
+    /// are Gemini/Codex agents and Claude agents without a session id. `None` for non-PTY Panes.
+    #[must_use]
+    pub fn pty_lifecycle_info(&self, pane_id: &str) -> Option<(bool, bool)> {
+        let (_, pane) = self.find_pane(pane_id)?;
+        match &pane.kind {
+            PaneKind::Terminal { .. } => Some((false, false)),
+            PaneKind::Agent {
+                agent: AgentKind::Claude,
+            } => Some((true, pane.agent_session_id.is_none())),
+            PaneKind::Agent { .. } => Some((true, true)),
+            _ => None,
+        }
+    }
+
     /// True when launching this **Pane** resumes an existing Claude transcript.
     #[must_use]
     pub fn is_resuming_agent(&self, pane_id: &str) -> bool {
