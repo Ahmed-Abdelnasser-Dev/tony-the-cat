@@ -139,6 +139,42 @@ pub fn history_file_name(pane_id: &str) -> String {
     name
 }
 
+/// Creates `dir` (and parents); owner-only on Unix because history can contain secrets.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+/// Opens `path` for writing (create + truncate when `truncate`), mode 0o600 on Unix.
+fn open_private(path: &Path, truncate: bool) -> std::io::Result<File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(truncate);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn open_private_append(path: &Path) -> std::io::Result<File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
 /// Rewrites `path` to its last `keep` bytes (starting at a line boundary) once it exceeds
 /// `compact_at`. Returns the resulting file size.
 fn compact_history(path: &Path, compact_at: u64, keep: u64) -> std::io::Result<u64> {
@@ -159,7 +195,7 @@ fn compact_history(path: &Path, compact_at: u64, keep: u64) -> std::io::Result<u
     let mut tmp_name = path.as_os_str().to_os_string();
     tmp_name.push(".tmp");
     let tmp = PathBuf::from(tmp_name);
-    std::fs::write(&tmp, tail)?;
+    open_private(&tmp, true)?.write_all(tail)?;
     std::fs::rename(&tmp, path)?;
     Ok(tail.len() as u64)
 }
@@ -176,10 +212,15 @@ struct HistoryWriter {
 impl HistoryWriter {
     fn open(path: PathBuf) -> std::io::Result<Self> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            create_private_dir(parent)?;
         }
         let size = compact_history(&path, HISTORY_COMPACT_AT, HISTORY_KEEP).unwrap_or(0);
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = open_private_append(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
         Ok(Self {
             path,
             writer: Some(BufWriter::new(file)),
@@ -204,7 +245,7 @@ impl HistoryWriter {
             // Release the handle so the rewrite can replace the file on Windows.
             self.writer = None;
             self.size = compact_history(&self.path, HISTORY_COMPACT_AT, HISTORY_KEEP)?;
-            let file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
+            let file = open_private_append(&self.path)?;
             self.writer = Some(BufWriter::new(file));
         }
         Ok(())
@@ -679,6 +720,24 @@ mod tests {
         reg.forget_history("a/b");
         assert!(!file.exists());
         assert!(reg.saved_history("a/b").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn history_file_and_dir_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let hist = dir.path().join("hist");
+        let path = hist.join("p.log");
+        std::fs::create_dir_all(&hist).unwrap();
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _w = HistoryWriter::open(path.clone()).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let fresh = dir.path().join("a/b");
+        create_private_dir(&fresh).unwrap();
+        assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]
