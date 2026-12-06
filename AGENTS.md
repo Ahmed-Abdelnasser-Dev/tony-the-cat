@@ -16,6 +16,17 @@ Wave-inspired desktop developer **Cockpit** (`Tony The Cat`) built with Tauri, R
 - **Build & verify**: use `implement`, `implement-spec`, `tdd`, `code-review`, `diagnosing-bugs`, and `improve-codebase-architecture`.
 - **TUI & UX**: use `tui-design`, `terminal-ui`, and `ui-ux-pro-max` for layout, mouse/keyboard ergonomics, and visual polish.
 
+## Memory
+
+Every new feature or **Resource** kind must state, in its PR, per `docs/memory-guideline.md` (see ADR 0006):
+
+1. What it holds, with idle and busy footprint.
+2. Its Resource kind and loss class, and how the class changes dynamically.
+3. Sleep / wake: what is persisted and where, what the user sees on wake, wake latency.
+4. Short vs long session (5 min vs 13 h): every buffer, file and map is capped or removed with its Pane/Workspace.
+5. Measurement: how it is attributed in the Tony Usage view.
+6. Tests: a policy test for its loss class and a sleep then wake round-trip test with no user data lost.
+
 ## Agent skills
 
 ### Issue tracker

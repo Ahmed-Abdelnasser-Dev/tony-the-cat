@@ -14,4 +14,4 @@ This replaces the previous `<iframe>` routed through a local `curl` proxy (`web_
 - Browser webviews get no IPC: the `default` capability is scoped to the `main` webview label.
 - `target=_blank` and `window.open` emit `browser-new-tab-requested` to `main` so the **Pane** opens a new tab in the same **Pane** (keyed by `(pane_id, tab_id)`) instead of opening native popups.
 - Keyboard focus inside a browser webview stays there; Cockpit shortcuts work again after clicking the Cockpit UI.
-- A browser webview lives as long as its Pane: it is hidden when the Pane unmounts (Workspace switch) and closed when the Pane or Workspace is removed.
+- A browser webview lives as long as its Pane: it is hidden when the Pane unmounts (Workspace switch) and closed when the Pane or Workspace is removed. (Superseded by ADR 0006: hidden tabs are frozen and later put to sleep by the memory policy.)
