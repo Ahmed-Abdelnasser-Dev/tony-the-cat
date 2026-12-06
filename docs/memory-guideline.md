@@ -21,7 +21,7 @@ State all six in the PR description (and in code comments where it helps):
 
 | Loss class | Meaning | Examples | May sleep |
 |---|---|---|---|
-| Free | Nothing lost, instant wake | File listing, System poller, clean editor | As soon as it is not visible |
+| Free | Nothing lost, instant wake | File listing, System poller, clean editor | After 5 s hidden (`freeze_after`) |
 | Cheap | Re-loadable, small visible cost | Browser tab (Frozen, then Asleep) | When hidden long enough (scaled, see below) |
 | Resumable | Restorable in a few seconds | Idle agent (resume by session id), idle shell | When there is strong evidence it is not needed |
 | Never-auto | Work in progress | Busy agent, shell with a child process, dirty editor, tab playing audio, anything pinned | Never automatically |
@@ -31,7 +31,7 @@ State all six in the PR description (and in code comments where it helps):
 | Kind | Sleep saves | Wake does | Status |
 |---|---|---|---|
 | Browser tab | URL and title (`browser-state.json`) | Frozen: resume. Asleep: recreate the webview at the saved URL | Stage 1 |
-| Editor | Unsaved text as a draft in `drafts/` | Draft restored, still marked unsaved; never written over the real file | Stage 1 |
+| Editor | Unsaved text as a draft in `drafts/`, written while the editor is dirty (debounced) and on unmount, not by the sleep policy (a dirty editor is Never-auto) | Draft restored, still marked unsaved; never written over the real file | Stage 1 |
 | Terminal history | Capped history file per Pane in `terminal-history/` | Restored into the terminal on a fresh start | Stage 1 |
 | Agent | Tony-assigned session id, cwd, agent kind, history | Resume the same chat in the same cwd | Planned, Stage 2 |
 | Shell | cwd, history | Fresh shell in the same cwd with restored history | Planned, Stage 2 |
@@ -52,7 +52,7 @@ Linux has no freeze (WebKitGTK has no suspend API): `freeze` is a no-op and the 
 | Cost reference size | 300 MiB | `reference_bytes` |
 | Cost factor | `reference_bytes / measured`, clamped to 0.25 to 2.0 | `scaled()` |
 | Inactive Workspace factor | 0.5 | `INACTIVE_WORKSPACE_FACTOR` |
-| Policy ticker | every 5 s (also on visibility changes) | `MEMORY_TICK` in `lib.rs` |
+| Policy ticker | every 5 s | `MEMORY_TICK` in `lib.rs` |
 | In-memory terminal backlog | 2 MiB per Pane | `MAX_BACKLOG_BYTES` |
 | Terminal history file | compacts to the last 4 MiB once it exceeds 8 MiB | `HISTORY_COMPACT_AT`, `HISTORY_KEEP` |
 
