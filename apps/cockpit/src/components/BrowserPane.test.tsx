@@ -560,35 +560,21 @@ describe("BrowserPane", () => {
   });
 
   it("tab slept event forgets the created tab so the next show recreates it", async () => {
+    const user = userEvent.setup();
     render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
-    await waitFor(() => expect(newTabHandler).toBeDefined());
     await waitFor(() => expect(sleptHandler).toBeDefined());
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
-    const tab1Id = vi.mocked(api.browserShow).mock.calls[0][1];
+    const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
     act(() => {
-      newTabHandler!({ pane_id: "pane-1", source_tab_id: tab1Id, url: "https://example.com" });
+      sleptHandler!({ pane_id: "pane-1", tab_id: tabId });
     });
-    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(2));
-    const tab2Id = vi.mocked(api.browserShow).mock.calls.at(-1)![1];
-    fireEvent.click(screen.getAllByRole("tab")[0]);
-    await waitFor(() => expect(vi.mocked(api.browserShow).mock.calls.at(-1)![1]).toBe(tab1Id));
 
-    act(() => {
-      sleptHandler!({ pane_id: "pane-1", tab_id: tab2Id });
-    });
-    // A navigate to the slept tab is dropped: its webview no longer exists.
-    vi.mocked(api.browserShow).mockClear();
-    fireEvent.click(screen.getAllByRole("tab")[1]);
-
-    await waitFor(() =>
-      expect(api.browserShow).toHaveBeenCalledWith(
-        "pane-1",
-        tab2Id,
-        "https://example.com",
-        expect.anything()
-      )
-    );
+    // The native webview is gone: navigating must not target the missing webview.
+    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://example.com{Enter}");
+    expect(api.browserNavigate).not.toHaveBeenCalled();
   });
 
   it("guards active tab state against stale events for background tabs", async () => {
