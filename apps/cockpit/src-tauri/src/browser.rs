@@ -241,14 +241,71 @@ pub fn sleep_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
     );
 }
 
-/// Suspends a hidden tab's page. Returns `Ok(false)` when it stayed awake.
-/// Stub until the freeze implementation lands.
-pub fn freeze_tab<R: Runtime>(_app: &AppHandle<R>, _pane_id: &str, _tab_id: &str) -> Result<bool, String> {
-    Ok(false)
+/// Requests suspension of a hidden tab's page. `Ok(true)` means the freeze was
+/// requested: `TrySuspend` completes asynchronously on the UI thread, and the
+/// completion marks the tab Frozen only if it is still hidden (otherwise it
+/// resumes it at once). `Ok(false)` means the tab stays awake (audio playing,
+/// unsupported, or non-Windows).
+pub fn freeze_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let (Some(webview), Some(ws)) = (webview_for(app, pane_id, tab_id), workspace_of_pane(app, pane_id)) else {
+            return Ok(false);
+        };
+        let id = tab_resource_id(&ws, pane_id, tab_id);
+        let requested = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let requested_ui = std::sync::Arc::clone(&requested);
+        let app_ui = app.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        webview
+            .with_webview(move |pv| {
+                let controller = pv.controller();
+                let done_controller = controller.clone();
+                let done_app = app_ui.clone();
+                let done_id = id.clone();
+                let outcome = win_hooks::freeze(&controller, move |suspended| {
+                    let Some(mm) = done_app.try_state::<MemoryManager>() else {
+                        return;
+                    };
+                    if suspended && mm.mark_frozen_if_hidden(&done_id) {
+                        return;
+                    }
+                    // Suspend failed, or the tab was shown meanwhile: undo it.
+                    win_hooks::thaw(&done_controller);
+                });
+                match outcome {
+                    win_hooks::FreezeOutcome::Frozen => requested_ui.store(true, std::sync::atomic::Ordering::SeqCst),
+                    win_hooks::FreezeOutcome::PlayingAudio => {
+                        if let Some(mm) = app_ui.try_state::<MemoryManager>() {
+                            mm.note_audio(&id, true);
+                        }
+                    }
+                    win_hooks::FreezeOutcome::Unsupported | win_hooks::FreezeOutcome::Failed => {}
+                }
+                let _ = tx.send(());
+            })
+            .map_err(|e| e.to_string())?;
+        // The dispatch itself is quick; bound the wait so a stuck UI thread
+        // cannot wedge the ticker.
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        Ok(requested.load(std::sync::atomic::Ordering::SeqCst))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, pane_id, tab_id);
+        Ok(false)
+    }
 }
 
-/// Resumes a frozen tab; must run before the tab is shown. Stub until freeze lands.
-fn thaw_tab<R: Runtime>(_app: &AppHandle<R>, _pane_id: &str, _tab_id: &str) {}
+/// Resumes a frozen tab; must run before the tab is shown.
+fn thaw_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
+    #[cfg(windows)]
+    if let Some(webview) = webview_for(app, pane_id, tab_id) {
+        let _ = webview.with_webview(|pv| win_hooks::thaw(&pv.controller()));
+    }
+    #[cfg(not(windows))]
+    let _ = (app, pane_id, tab_id);
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -623,6 +680,10 @@ pub async fn browser_show(
     });
     if prev_state == Some(LifecycleState::Frozen) && existing.is_some() {
         thaw_tab(&app, &pane_id, &tab_id);
+    }
+    if let Some((ws, mm)) = &tracked {
+        // Audio is re-detected the next time the tab is frozen.
+        mm.note_audio(&tab_resource_id(ws, &pane_id, &tab_id), false);
     }
 
     let webview = match existing {
@@ -1033,14 +1094,69 @@ mod win_hooks {
         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
         COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
         COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED,
-        ICoreWebView2,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2, ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_19,
         ICoreWebView2Controller,
     };
     use webview2_com::{
         HistoryChangedEventHandler, NavigationCompletedEventHandler,
-        NavigationStartingEventHandler, WebMessageReceivedEventHandler, take_pwstr,
+        NavigationStartingEventHandler, TrySuspendCompletedHandler,
+        WebMessageReceivedEventHandler, take_pwstr,
     };
-    use windows_core::{BOOL, PWSTR};
+    use windows_core::{BOOL, Interface, PWSTR};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FreezeOutcome {
+        /// Suspend requested; `on_done` reports the asynchronous result.
+        Frozen,
+        PlayingAudio,
+        Unsupported,
+        Failed,
+    }
+
+    /// Lowers the memory target and asks WebView2 to suspend the page. The
+    /// controller must already be invisible. `on_done(true)` runs on the UI
+    /// thread when `TrySuspend` succeeds, `on_done(false)` when it fails.
+    pub fn freeze(controller: &ICoreWebView2Controller, on_done: impl FnOnce(bool) + 'static) -> FreezeOutcome {
+        let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+            return FreezeOutcome::Failed;
+        };
+        let Ok(core8) = core.cast::<ICoreWebView2_8>() else {
+            return FreezeOutcome::Unsupported;
+        };
+        let mut playing = BOOL::default();
+        if unsafe { core8.IsDocumentPlayingAudio(&mut playing) }.is_ok() && playing.as_bool() {
+            return FreezeOutcome::PlayingAudio;
+        }
+        let Ok(core3) = core.cast::<ICoreWebView2_3>() else {
+            return FreezeOutcome::Unsupported;
+        };
+        // Older runtimes lack the memory target; suspending alone still helps.
+        if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+            let _ = unsafe { core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW) };
+        }
+        let handler = TrySuspendCompletedHandler::create(Box::new(move |result, is_successful| {
+            on_done(result.is_ok() && is_successful);
+            Ok(())
+        }));
+        if unsafe { core3.TrySuspend(&handler) }.is_err() {
+            return FreezeOutcome::Failed;
+        }
+        FreezeOutcome::Frozen
+    }
+
+    /// Resumes a suspended page and restores the normal memory target.
+    pub fn thaw(controller: &ICoreWebView2Controller) {
+        let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+            return;
+        };
+        if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+            let _ = unsafe { core3.Resume() };
+        }
+        if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+            let _ = unsafe { core19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL) };
+        }
+    }
 
     use super::{
         BrowserLoadErrorPayload, BrowserNavPayload, LOAD_ERROR_EVENT, NAV_EVENT, NavCaps,

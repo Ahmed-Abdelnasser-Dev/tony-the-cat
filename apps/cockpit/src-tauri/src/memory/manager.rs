@@ -87,6 +87,18 @@ impl MemoryManager {
         }
     }
 
+    /// Marks `id` Frozen only if it is still hidden. Returns false when it was
+    /// shown (or forgotten) meanwhile, so the caller must undo the suspend.
+    pub fn mark_frozen_if_hidden(&self, id: &ResourceId) -> bool {
+        match self.lock().get_mut(id) {
+            Some(t) if !t.visible && t.state == LifecycleState::Awake => {
+                t.state = LifecycleState::Frozen;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn note_audio(&self, id: &ResourceId, playing: bool) {
         if let Some(t) = self.lock().get_mut(id) {
             t.audio = playing;
@@ -142,11 +154,9 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, acti
             match action {
                 Action::Sleep(_) => crate::browser::sleep_tab(app, pane_id, tab_id),
                 Action::Freeze(_) => {
-                    if let Ok(true) = crate::browser::freeze_tab(app, pane_id, tab_id) {
-                        if let Some(mm) = tauri::Manager::try_state::<MemoryManager>(app) {
-                            mm.note_state(&snapshot.id, LifecycleState::Frozen);
-                        }
-                    }
+                    // Asynchronous: the browser marks the tab Frozen (or flags audio)
+                    // from the suspend completion callback, not here.
+                    let _ = crate::browser::freeze_tab(app, pane_id, tab_id);
                 }
             }
         }
@@ -198,6 +208,32 @@ mod tests {
         assert_eq!(s[0].signals.woken_at, Some(now));
         assert!(s[0].signals.visible);
         assert_eq!(s[0].signals.hidden_since, None);
+    }
+
+    #[test]
+    fn audio_tab_is_never_frozen() {
+        use super::super::policy::{decide, Policy};
+        let m = MemoryManager::new();
+        let id = rid("a", "p", "t");
+        let t0 = Instant::now();
+        show(&m, &id, t0);
+        m.note_hidden(&id, t0);
+        m.note_audio(&id, true);
+        let later = t0 + Duration::from_secs(600);
+        assert!(decide(&Policy::default(), &m.snapshot(None), later).is_empty());
+    }
+
+    #[test]
+    fn frozen_only_marked_while_still_hidden() {
+        let m = MemoryManager::new();
+        let id = rid("a", "p", "t");
+        let t0 = Instant::now();
+        show(&m, &id, t0);
+        m.note_hidden(&id, t0);
+        assert!(m.mark_frozen_if_hidden(&id));
+        show(&m, &id, t0);
+        m.note_state(&id, LifecycleState::Awake);
+        assert!(!m.mark_frozen_if_hidden(&id));
     }
 
     #[test]
