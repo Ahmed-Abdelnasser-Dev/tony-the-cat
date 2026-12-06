@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use super::measure::UsageSample;
 use super::policy::{
     Action, LifecycleState, ResourceId, ResourceKind, ResourceSnapshot, Signals,
 };
@@ -26,6 +27,7 @@ struct Tracked {
     pinned: bool,
     last_output: Option<Instant>,
     last_interaction: Option<Instant>,
+    measured_bytes: Option<u64>,
 }
 
 #[derive(Default)]
@@ -39,6 +41,9 @@ struct WorkspaceTrack {
 pub struct MemoryManager {
     inner: Mutex<HashMap<ResourceId, Tracked>>,
     workspaces: Mutex<WorkspaceTrack>,
+    sample: Mutex<UsageSample>,
+    /// Last measured bytes of each resource at the moment it was slept.
+    saved: Mutex<HashMap<ResourceId, u64>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -72,6 +77,7 @@ impl MemoryManager {
         supports_freeze: bool,
         now: Instant,
     ) -> LifecycleState {
+        self.clear_saved(&id);
         let mut map = self.lock();
         let t = map.entry(id).or_insert(Tracked {
             kind,
@@ -84,6 +90,7 @@ impl MemoryManager {
             pinned: false,
             last_output: None,
             last_interaction: None,
+            measured_bytes: None,
         });
         let prev = t.state;
         if matches!(prev, LifecycleState::Frozen | LifecycleState::Asleep) {
@@ -136,6 +143,7 @@ impl MemoryManager {
 
     pub fn forget(&self, id: &ResourceId) {
         self.lock().remove(id);
+        self.clear_saved(id);
     }
 
     /// Drops the inactive-since record of a removed Workspace.
@@ -149,11 +157,16 @@ impl MemoryManager {
 
     pub fn forget_panes(&self, pane_ids: &[String]) {
         self.lock().retain(|id, _| !pane_ids.contains(&id.pane_id));
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|id, _| !pane_ids.contains(&id.pane_id));
     }
 
     /// Registers a started PTY Pane as Awake. A restart after sleep sets `woken_at`.
     /// `pinned` marks Never-auto Panes (Gemini/Codex, Claude without a session id).
     pub fn note_pty_started(&self, id: ResourceId, kind: ResourceKind, pinned: bool, now: Instant) {
+        self.clear_saved(&id);
         let mut map = self.lock();
         let t = map.entry(id).or_insert(Tracked {
             kind,
@@ -166,6 +179,7 @@ impl MemoryManager {
             pinned,
             last_output: None,
             last_interaction: None,
+            measured_bytes: None,
         });
         if t.state == LifecycleState::Asleep {
             t.woken_at = Some(now);
@@ -207,6 +221,55 @@ impl MemoryManager {
         ws.active = Some(next_active.to_owned());
     }
 
+    fn clear_saved(&self, id: &ResourceId) {
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+    }
+
+    /// Stores a fresh measurement and feeds each PTY resource its Pane's byte total.
+    /// A Pane absent from the sample (asleep, not started) has no measurement.
+    pub fn set_sample(&self, sample: UsageSample) {
+        for (id, t) in self.lock().iter_mut() {
+            if matches!(t.kind, ResourceKind::Agent | ResourceKind::Shell) && id.sub_id.is_none() {
+                t.measured_bytes = sample
+                    .pane_processes
+                    .get(&id.pane_id)
+                    .map(|p| p.iter().map(|u| u.bytes).sum());
+            }
+        }
+        *self.sample.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = sample;
+    }
+
+    #[must_use]
+    pub fn sample(&self) -> UsageSample {
+        self.sample
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Records the last measured bytes of `id` as saved by sleeping it.
+    pub fn note_slept_bytes(&self, id: &ResourceId) {
+        let bytes = self.lock().get(id).and_then(|t| t.measured_bytes);
+        if let Some(b) = bytes.filter(|b| *b > 0) {
+            self.saved
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.clone(), b);
+        }
+    }
+
+    #[must_use]
+    pub fn saved_bytes(&self) -> u64 {
+        self.saved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .sum()
+    }
+
     #[must_use]
     pub fn snapshot(&self, active_workspace: Option<&str>, now: Instant) -> Vec<ResourceSnapshot> {
         let inactive_since = self
@@ -237,6 +300,7 @@ impl MemoryManager {
                         .last_output
                         .is_some_and(|o| now.saturating_duration_since(o) < BUSY_WINDOW);
                     signals.pinned = t.pinned;
+                    signals.measured_bytes = t.measured_bytes;
                 }
                 ResourceSnapshot {
                     id: id.clone(),
@@ -266,7 +330,10 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, acti
             };
             let pane_id = &snapshot.id.pane_id;
             match action {
-                Action::Sleep(_) => crate::browser::sleep_tab(app, pane_id, tab_id),
+                Action::Sleep(_) => {
+                    note_slept(app, &snapshot.id);
+                    crate::browser::sleep_tab(app, pane_id, tab_id);
+                }
                 Action::Freeze(_) => {
                     // Asynchronous: the browser marks the tab Frozen (or flags audio)
                     // from the suspend completion callback, not here.
@@ -280,6 +347,12 @@ pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, acti
             }
         }
         _ => {}
+    }
+}
+
+fn note_slept<R: Runtime>(app: &AppHandle<R>, id: &ResourceId) {
+    if let Some(mem) = app.try_state::<MemoryManager>() {
+        mem.note_slept_bytes(id);
     }
 }
 
@@ -304,6 +377,8 @@ fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot) {
         if !should_sleep_pty(m.is_pane_active(pane_id), snapshot.kind, has_child) {
             return;
         }
+        // Record what sleeping frees while the process tree is still alive.
+        mem.note_slept_bytes(&snapshot.id);
         let closed = state.pty.close(pane_id);
         m.set_pane_running(pane_id, false);
         closed
@@ -589,5 +664,42 @@ mod tests {
         m.forget_workspace("a");
         start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
         assert_eq!(m.snapshot(Some("b"), t0)[0].signals.hidden_since, None);
+    }
+
+    #[test]
+    fn set_sample_feeds_measured_bytes_to_agent_resources() {
+        use super::super::measure::{ProcUsage, UsageSample};
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
+        let u = |bytes| ProcUsage { pid: 1, name: "x".into(), bytes };
+        let mut sample = UsageSample::default();
+        sample.pane_processes.insert("p".into(), vec![u(100), u(50)]);
+        m.set_sample(sample);
+        assert_eq!(m.snapshot(Some("a"), t0)[0].signals.measured_bytes, Some(150));
+        assert_eq!(m.sample().pane_processes["p"].len(), 2);
+    }
+
+    #[test]
+    fn saved_bytes_recorded_on_sleep_and_cleared_on_wake() {
+        use super::super::measure::{ProcUsage, UsageSample};
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        let id = pid("a", "p");
+        start(&m, &id, ResourceKind::Agent, false, t0);
+        let mut sample = UsageSample::default();
+        sample.pane_processes.insert(
+            "p".into(),
+            vec![ProcUsage { pid: 1, name: "x".into(), bytes: 700 }],
+        );
+        m.set_sample(sample);
+        m.note_slept_bytes(&id);
+        assert_eq!(m.saved_bytes(), 700);
+        start(&m, &id, ResourceKind::Agent, false, t0);
+        assert_eq!(m.saved_bytes(), 0);
+        m.note_slept_bytes(&id);
+        assert_eq!(m.saved_bytes(), 700);
+        m.note_shown(id.clone(), ResourceKind::Agent, false, t0);
+        assert_eq!(m.saved_bytes(), 0);
     }
 }

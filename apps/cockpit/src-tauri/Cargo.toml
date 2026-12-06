@@ -27,6 +27,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "=2.7.3"
 url.workspace = true
 tokio = { version = "1.54", features = ["full"] }
+sysinfo.workspace = true
 
 # Same versions Tauri 2.12 links; used to overlay browser webviews and attach
 # native navigation/error/favicon signals on Linux and Windows.

@@ -476,15 +476,42 @@ fn launch_integration(tool_id: String, cwd: Option<String>) -> Result<(), String
 /// How often the memory manager re-evaluates hidden resources.
 const MEMORY_TICK: Duration = Duration::from_secs(5);
 
-/// One memory pass: snapshot, decide, execute. Runs under the browser show lock
-/// so a tab the user shows meanwhile is never put to sleep (state is read fresh).
-async fn memory_tick(app: &AppHandle) {
+/// Usage is sampled every 3rd tick (15 s).
+const SAMPLE_EVERY_TICKS: u64 = 3;
+
+/// Reads the process table on a blocking thread and stores the attributed sample.
+async fn refresh_usage_sample(app: &AppHandle) {
     let (Some(state), Some(mem)) = (
         app.try_state::<AppState>(),
         app.try_state::<memory::MemoryManager>(),
     ) else {
         return;
     };
+    let roots = state.pty.pids();
+    let Ok(sample) = tauri::async_runtime::spawn_blocking(move || {
+        let table = memory::measure::read_process_table();
+        memory::measure::build_sample(&table, std::process::id(), &roots)
+    })
+    .await
+    else {
+        return;
+    };
+    mem.set_sample(sample);
+}
+
+/// One memory pass: snapshot, decide, execute. Runs under the browser show lock
+/// so a tab the user shows meanwhile is never put to sleep (state is read fresh).
+async fn memory_tick(app: &AppHandle, tick: u64) {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return;
+    };
+    // Sampling can take tens of ms: run it off the runtime and with no lock held.
+    if tick.is_multiple_of(SAMPLE_EVERY_TICKS) {
+        refresh_usage_sample(app).await;
+    }
     let _guard = browser::lock_native().await;
     let active = state
         .manager
@@ -553,9 +580,11 @@ fn spawn_background_loops(
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(MEMORY_TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut tick: u64 = 0;
         loop {
             ticker.tick().await;
-            memory_tick(&mem_app).await;
+            memory_tick(&mem_app, tick).await;
+            tick = tick.wrapping_add(1);
         }
     });
 

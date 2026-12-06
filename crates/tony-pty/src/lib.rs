@@ -482,6 +482,22 @@ impl PtyRegistry {
         Ok(())
     }
 
+    /// Process id of the child running in `pane_id`, if it is active and the id is known.
+    #[must_use]
+    pub fn pid(&self, pane_id: &str) -> Option<u32> {
+        let map = self.sessions.lock().expect("pty registry lock");
+        map.get(pane_id).and_then(|a| a.pid)
+    }
+
+    /// `(pane_id, pid)` of every active PTY whose process id is known.
+    #[must_use]
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        let map = self.sessions.lock().expect("pty registry lock");
+        map.iter()
+            .filter_map(|(id, a)| a.pid.map(|p| (id.clone(), p)))
+            .collect()
+    }
+
     /// Resizes the PTY grid for `pane_id`.
     pub fn resize(&self, pane_id: &str, cols: u16, rows: u16) -> anyhow::Result<()> {
         let map = self.sessions.lock().expect("pty registry lock");
