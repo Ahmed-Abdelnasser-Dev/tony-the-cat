@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use browser_store::{BrowserStore, default_browser_state_path};
+use browser_store::{BrowserStore, default_browser_state_path, default_terminal_history_dir};
 use external_url::validate_external_url;
 use cockpit::{
     BootstrapSnapshot, CockpitManager, DirEntryItem, PaneKind, list_directory, system_tool_resolver,
@@ -85,6 +85,7 @@ fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapSnapshot, 
 pub struct EnsurePtyResult {
     pub started: bool,
     pub backlog_b64: String,
+    pub restored_b64: String,
 }
 
 #[tauri::command]
@@ -100,6 +101,7 @@ fn ensure_pty_started(
         return Ok(EnsurePtyResult {
             started: false,
             backlog_b64: BASE64.encode(&backlog),
+            restored_b64: String::new(),
         });
     }
 
@@ -113,9 +115,12 @@ fn ensure_pty_started(
         return Ok(EnsurePtyResult {
             started: false,
             backlog_b64: String::new(),
+            restored_b64: String::new(),
         });
     };
 
+    // Read the saved history before spawn: the new session starts appending to the same file.
+    let restored = state.pty.saved_history(&pane_id);
     state.pty.spawn(cfg).map_err(|e| e.to_string())?;
     if let Ok(mut mgr) = state.manager.lock() {
         mgr.set_pane_running(&pane_id, true);
@@ -123,6 +128,7 @@ fn ensure_pty_started(
     Ok(EnsurePtyResult {
         started: true,
         backlog_b64: String::new(),
+        restored_b64: BASE64.encode(&restored),
     })
 }
 
@@ -208,6 +214,7 @@ fn remove_workspace(
     };
     for pid in &pane_ids {
         state.pty.close(pid);
+        state.pty.forget_history(pid);
     }
     browser::close_for_panes(&app, pane_ids.clone());
     if let Ok(mut store) = browser_store.lock() {
@@ -287,6 +294,7 @@ fn close_pane(
     browser_store: State<'_, Mutex<BrowserStore>>,
 ) -> Result<BootstrapSnapshot, String> {
     state.pty.close(&pane_id);
+    state.pty.forget_history(&pane_id);
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.close_pane(&workspace_id, &pane_id)
         .map_err(|e| e.to_string())?;
@@ -526,7 +534,7 @@ pub fn run() {
     let manager = CockpitManager::load(store).expect("loading workspaces.toml");
     let browser_store = BrowserStore::load(default_browser_state_path(None));
     let (pty_tx, pty_rx) = mpsc::unbounded_channel();
-    let pty = PtyRegistry::new(pty_tx);
+    let pty = PtyRegistry::with_history_dir(pty_tx, default_terminal_history_dir(None));
     #[cfg(target_os = "linux")]
     let adapters: Arc<dyn HostAdapters> = Arc::new(LinuxHostAdapters::new());
     #[cfg(windows)]

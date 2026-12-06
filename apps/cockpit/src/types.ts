@@ -136,6 +136,7 @@ export interface OpenPaneResult {
 export interface EnsurePtyResult {
   started: boolean;
   backlog_b64: string;
+  restored_b64: string;
 }
 
 /** Logical (CSS px) rectangle of a native browser webview inside the main window. */

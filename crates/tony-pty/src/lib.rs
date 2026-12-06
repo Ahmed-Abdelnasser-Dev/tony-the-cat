@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -120,7 +121,104 @@ fn is_fallback_default(_id: &str, found: &[ShellOption]) -> bool {
     found.is_empty()
 }
 
-const MAX_BACKLOG_BYTES: usize = 128 * 1024;
+const MAX_BACKLOG_BYTES: usize = 2 * 1024 * 1024;
+const HISTORY_COMPACT_AT: u64 = 8 * 1024 * 1024;
+const HISTORY_KEEP: u64 = 4 * 1024 * 1024;
+const HISTORY_FLUSH_BYTES: usize = 64 * 1024;
+const HISTORY_FLUSH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// File name (without directory) of the on-disk history for `pane_id`: characters outside
+/// `[A-Za-z0-9_-]` become `_`, plus a `.log` suffix.
+#[must_use]
+pub fn history_file_name(pane_id: &str) -> String {
+    let mut name: String = pane_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    name.push_str(".log");
+    name
+}
+
+/// Rewrites `path` to its last `keep` bytes (starting at a line boundary) once it exceeds
+/// `compact_at`. Returns the resulting file size.
+fn compact_history(path: &Path, compact_at: u64, keep: u64) -> std::io::Result<u64> {
+    let len = std::fs::metadata(path)?.len();
+    if len <= compact_at {
+        return Ok(len);
+    }
+    let mut file = File::open(path)?;
+    let start = len.saturating_sub(keep);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::with_capacity(usize::try_from(len - start).unwrap_or(0));
+    file.read_to_end(&mut tail)?;
+    drop(file);
+    let tail = match tail.iter().position(|b| *b == b'\n') {
+        Some(i) if start > 0 => &tail[i + 1..],
+        _ => &tail[..],
+    };
+    let mut tmp_name = path.as_os_str().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
+    std::fs::write(&tmp, tail)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(tail.len() as u64)
+}
+
+/// Buffered append-only history file owned by one reader thread.
+struct HistoryWriter {
+    path: PathBuf,
+    writer: Option<BufWriter<File>>,
+    size: u64,
+    unflushed: usize,
+    last_flush: std::time::Instant,
+}
+
+impl HistoryWriter {
+    fn open(path: PathBuf) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let size = compact_history(&path, HISTORY_COMPACT_AT, HISTORY_KEEP).unwrap_or(0);
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        Ok(Self {
+            path,
+            writer: Some(BufWriter::new(file)),
+            size,
+            unflushed: 0,
+            last_flush: std::time::Instant::now(),
+        })
+    }
+
+    fn append(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        let Some(w) = self.writer.as_mut() else {
+            return Ok(());
+        };
+        w.write_all(chunk)?;
+        self.size += chunk.len() as u64;
+        self.unflushed += chunk.len();
+        if self.unflushed >= HISTORY_FLUSH_BYTES || self.last_flush.elapsed() >= HISTORY_FLUSH_EVERY {
+            self.flush()?;
+        }
+        if self.size > HISTORY_COMPACT_AT {
+            self.flush()?;
+            // Release the handle so the rewrite can replace the file on Windows.
+            self.writer = None;
+            self.size = compact_history(&self.path, HISTORY_COMPACT_AT, HISTORY_KEEP)?;
+            let file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
+            self.writer = Some(BufWriter::new(file));
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(w) = self.writer.as_mut() {
+            w.flush()?;
+        }
+        self.unflushed = 0;
+        self.last_flush = std::time::Instant::now();
+        Ok(())
+    }
+}
 
 struct ActivePty {
     master: Box<dyn MasterPty + Send>,
@@ -135,6 +233,7 @@ pub struct PtyRegistry {
     tx: mpsc::UnboundedSender<PtyEvent>,
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
     backlogs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    history_dir: Option<PathBuf>,
 }
 
 impl PtyRegistry {
@@ -145,6 +244,54 @@ impl PtyRegistry {
             tx: event_tx,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             backlogs: Arc::new(Mutex::new(HashMap::new())),
+            history_dir: None,
+        }
+    }
+
+    /// Like [`PtyRegistry::new`], but persists each pane's output under `dir` so it can be
+    /// restored after the process is gone.
+    #[must_use]
+    pub fn with_history_dir(event_tx: mpsc::UnboundedSender<PtyEvent>, dir: PathBuf) -> Self {
+        let mut registry = Self::new(event_tx);
+        registry.history_dir = Some(dir);
+        registry
+    }
+
+    fn history_path(&self, pane_id: &str) -> Option<PathBuf> {
+        self.history_dir.as_ref().map(|d| d.join(history_file_name(pane_id)))
+    }
+
+    /// Returns up to `MAX_BACKLOG_BYTES` from the end of the saved history for `pane_id`.
+    /// When the file is longer than that window the result starts after the first newline.
+    #[must_use]
+    pub fn saved_history(&self, pane_id: &str) -> Vec<u8> {
+        let Some(path) = self.history_path(pane_id) else {
+            return Vec::new();
+        };
+        let read = || -> std::io::Result<Vec<u8>> {
+            let mut file = File::open(&path)?;
+            let len = file.metadata()?.len();
+            let window = len.min(MAX_BACKLOG_BYTES as u64);
+            file.seek(SeekFrom::Start(len - window))?;
+            let mut buf = Vec::with_capacity(window as usize);
+            file.read_to_end(&mut buf)?;
+            if window < len {
+                match buf.iter().position(|b| *b == b'\n') {
+                    Some(i) => {
+                        buf.drain(..=i);
+                    }
+                    None => buf.clear(),
+                }
+            }
+            Ok(buf)
+        };
+        read().unwrap_or_default()
+    }
+
+    /// Deletes the saved history file for `pane_id`.
+    pub fn forget_history(&self, pane_id: &str) {
+        if let Some(path) = self.history_path(pane_id) {
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -217,6 +364,11 @@ impl PtyRegistry {
         let sessions = Arc::clone(&self.sessions);
         let backlogs = Arc::clone(&self.backlogs);
         let exit_slot: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+        let mut history = self.history_path(&pane_id).and_then(|path| {
+            HistoryWriter::open(path)
+                .map_err(|e| eprintln!("tony-pty: history disabled for pane '{pane_id}': {e}"))
+                .ok()
+        });
 
         #[cfg(windows)]
         spawn_conpty_exit_watcher(
@@ -240,6 +392,12 @@ impl PtyRegistry {
                                 let entry = map.entry(pane_id.clone()).or_default();
                                 append_capped_backlog(entry, chunk, MAX_BACKLOG_BYTES);
                             }
+                            if let Some(h) = history.as_mut()
+                                && let Err(e) = h.append(chunk)
+                            {
+                                eprintln!("tony-pty: history disabled for pane '{pane_id}': {e}");
+                                history = None;
+                            }
                             let _ = tx.send(PtyEvent::Output {
                                 pane_id: pane_id.clone(),
                                 data: chunk.to_vec(),
@@ -248,6 +406,9 @@ impl PtyRegistry {
                     }
                 }
 
+                if let Some(h) = history.as_mut() {
+                    let _ = h.flush();
+                }
                 let recorded_exit = exit_slot.lock().expect("pty exit slot lock").take();
                 let exit_code = recorded_exit.or_else(|| {
                     let mut map = sessions.lock().expect("pty registry lock");
@@ -450,4 +611,136 @@ fn append_capped_backlog(buf: &mut Vec<u8>, chunk: &[u8], limit: usize) {
         buf.drain(..total - limit);
     }
     buf.extend_from_slice(chunk);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn echo_config(pane: &str) -> PtySpawnConfig {
+        #[cfg(windows)]
+        let (program, args) = ("cmd".to_string(), vec!["/C".to_string(), "echo hello".to_string()]);
+        #[cfg(not(windows))]
+        let (program, args) = ("sh".to_string(), vec!["-c".to_string(), "echo hello".to_string()]);
+        PtySpawnConfig {
+            pane_id: pane.to_string(),
+            cwd: None,
+            program,
+            args,
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+        }
+    }
+
+    /// Drains events until `Exited`, answering ConPTY's cursor-position query (`ESC[6n`) the
+    /// way a real terminal would; without a reply ConPTY holds back the child's output.
+    async fn wait_exit(reg: &PtyRegistry, rx: &mut mpsc::UnboundedReceiver<PtyEvent>) -> bool {
+        let mut saw_output = false;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+                Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                    saw_output = true;
+                    if data.windows(4).any(|w| w == b"[6n") {
+                        let _ = reg.write(&pane_id, b"[1;1R");
+                    }
+                }
+                Ok(Some(PtyEvent::Exited { .. })) => return saw_output,
+                _ => panic!("timed out waiting for PTY exit"),
+            }
+        }
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+    }
+
+    #[test]
+    fn history_persists_after_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        reg.spawn(echo_config("p1")).unwrap();
+        assert!(rt().block_on(wait_exit(&reg, &mut rx)));
+        reg.close("p1");
+        let saved = String::from_utf8_lossy(&reg.saved_history("p1")).to_string();
+        assert!(saved.contains("hello"), "saved: {saved:?}");
+    }
+
+    #[test]
+    fn forget_history_deletes_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        let file = dir.path().join(history_file_name("a/b"));
+        std::fs::write(&file, b"x\n").unwrap();
+        assert_eq!(reg.saved_history("a/b"), b"x\n");
+        reg.forget_history("a/b");
+        assert!(!file.exists());
+        assert!(reg.saved_history("a/b").is_empty());
+    }
+
+    #[test]
+    fn history_file_name_is_sanitised() {
+        assert_eq!(history_file_name("pane-1_x"), "pane-1_x.log");
+        assert_eq!(history_file_name("../a b"), "___a_b.log");
+    }
+
+    #[test]
+    fn saved_history_starts_at_line_boundary_when_truncated() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        let mut data = Vec::new();
+        let mut i = 0u32;
+        while data.len() < 3 * 1024 * 1024 {
+            data.extend_from_slice(format!("line-{i:08}\n").as_bytes());
+            i += 1;
+        }
+        std::fs::write(dir.path().join(history_file_name("big")), &data).unwrap();
+        let saved = reg.saved_history("big");
+        assert!(saved.len() <= MAX_BACKLOG_BYTES && !saved.is_empty());
+        assert!(saved.starts_with(b"line-"), "starts mid-line");
+        assert!(saved.ends_with(b"\n"));
+        assert_eq!(saved.len() % 14, 0);
+    }
+
+    #[test]
+    fn compaction_keeps_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h.log");
+        let mut data = Vec::new();
+        for i in 0..100 {
+            data.extend_from_slice(format!("l{i:03}\n").as_bytes());
+        }
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(compact_history(&path, 1000, 100).unwrap(), 500);
+        let size = compact_history(&path, 400, 100).unwrap();
+        let kept = std::fs::read(&path).unwrap();
+        assert_eq!(kept.len() as u64, size);
+        assert!(kept.len() <= 100 && kept.starts_with(b"l"));
+        assert!(kept.ends_with(b"l099\n"));
+    }
+
+    #[test]
+    fn unwritable_history_dir_does_not_break_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"file").unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, blocker);
+        reg.spawn(echo_config("p2")).unwrap();
+        assert!(rt().block_on(wait_exit(&reg, &mut rx)));
+        assert!(String::from_utf8_lossy(&reg.backlog("p2")).contains("hello"));
+    }
+
+    #[test]
+    fn backlog_cap_is_2_mib() {
+        assert_eq!(MAX_BACKLOG_BYTES, 2 * 1024 * 1024);
+        let mut buf = vec![b'a'; MAX_BACKLOG_BYTES];
+        append_capped_backlog(&mut buf, b"tail", MAX_BACKLOG_BYTES);
+        assert_eq!(buf.len(), MAX_BACKLOG_BYTES);
+        assert!(buf.ends_with(b"tail"));
+    }
 }

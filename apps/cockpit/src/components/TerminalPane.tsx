@@ -15,6 +15,9 @@ interface PtyExitEvent {
   code: number | null;
 }
 
+const RESTORE_RESET = "\x1b[?1049l\x1b[0m\x1b[?25h";
+const RESTORE_DIVIDER = "\r\n\x1b[2m── restored session ──\x1b[0m\r\n";
+
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
@@ -137,6 +140,9 @@ export function TerminalPane({
     let unlistenExit: (() => void) | undefined;
     let disposed = false;
     let ptyReady = false;
+    // Output that arrives while ensurePtyStarted is pending is held back so it lands after
+    // the restored history / backlog instead of before it.
+    let startupQueue: Uint8Array[] | null = [];
 
     const readGridSize = () => ({
       cols: Math.max(20, term.cols || 80),
@@ -147,7 +153,9 @@ export function TerminalPane({
       try {
         const outUnlisten = await listen<PtyOutputEvent>("pty-output", (event) => {
           if (!disposed && event.payload.pane_id === paneId) {
-            term.write(base64ToBytes(event.payload.data_b64));
+            const bytes = base64ToBytes(event.payload.data_b64);
+            if (startupQueue) startupQueue.push(bytes);
+            else term.write(bytes);
           }
         });
         if (disposed) {
@@ -183,14 +191,18 @@ export function TerminalPane({
         if (disposed) return;
         ptyReady = true;
 
-        if (
-          typeof result === "object" &&
-          result !== null &&
-          !result.started &&
-          result.backlog_b64
-        ) {
-          term.write(base64ToBytes(result.backlog_b64));
+        if (typeof result === "object" && result !== null) {
+          if (result.started && result.restored_b64) {
+            term.write(base64ToBytes(result.restored_b64));
+            term.write(RESTORE_RESET);
+            term.write(RESTORE_DIVIDER);
+          } else if (!result.started && result.backlog_b64) {
+            term.write(base64ToBytes(result.backlog_b64));
+          }
         }
+        const queued = startupQueue ?? [];
+        startupQueue = null;
+        for (const chunk of queued) term.write(chunk);
 
         try {
           fit.fit();

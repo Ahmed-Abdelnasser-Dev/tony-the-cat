@@ -62,10 +62,10 @@ pub struct BrowserStateSnapshot {
     pub history_by_workspace: HashMap<String, Vec<HistoryEntry>>,
 }
 
-/// Resolves the default `browser-state.json` path under XDG config
-/// (`~/.config/tony-the-cat/browser-state.json`).
+/// Base directory for everything the app stores on disk: `<config_dir>/tony-the-cat/`
+/// (XDG override first, then the platform config dir).
 #[must_use]
-pub fn default_browser_state_path(xdg_config_override: Option<&Path>) -> PathBuf {
+pub fn app_data_dir(xdg_config_override: Option<&Path>) -> PathBuf {
     let base = xdg_config_override
         .map(Path::to_path_buf)
         .or_else(|| {
@@ -76,7 +76,20 @@ pub fn default_browser_state_path(xdg_config_override: Option<&Path>) -> PathBuf
         .or_else(dirs::config_dir)
         .unwrap_or_else(|| PathBuf::from(".config"));
 
-    base.join("tony-the-cat").join("browser-state.json")
+    base.join("tony-the-cat")
+}
+
+/// Resolves the default `browser-state.json` path under XDG config
+/// (`~/.config/tony-the-cat/browser-state.json`).
+#[must_use]
+pub fn default_browser_state_path(xdg_config_override: Option<&Path>) -> PathBuf {
+    app_data_dir(xdg_config_override).join("browser-state.json")
+}
+
+/// Directory holding persisted terminal history (`<app data dir>/terminal-history`).
+#[must_use]
+pub fn default_terminal_history_dir(xdg_config_override: Option<&Path>) -> PathBuf {
+    app_data_dir(xdg_config_override).join("terminal-history")
 }
 
 const MAX_HTTP_FAVICON_BYTES: usize = 2048;

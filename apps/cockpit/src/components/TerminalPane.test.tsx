@@ -111,9 +111,13 @@ describe("TerminalPane startup and remount behavior", () => {
           pane_id: paneId,
           data_b64: btoa("Claude Code ready\r\n"),
         });
-        return { started: true, backlog_b64: "" };
+        return { started: true, backlog_b64: "", restored_b64: "" };
       }
-      return { started: false, backlog_b64: btoa("Claude Code ready\r\n") };
+      return {
+        started: false,
+        backlog_b64: btoa("Claude Code ready\r\n"),
+        restored_b64: "",
+      };
     });
 
     render(
@@ -133,10 +137,36 @@ describe("TerminalPane startup and remount behavior", () => {
     expect(api.ensurePtyStarted).toHaveBeenCalledTimes(1);
   });
 
+  it("writes restored history, reset and divider before live output", async () => {
+    vi.mocked(api.ensurePtyStarted).mockImplementation(async (paneId) => {
+      emitEvent("pty-output", { pane_id: paneId, data_b64: btoa("new") });
+      return {
+        started: true,
+        backlog_b64: "",
+        restored_b64: btoa("old\r\n"),
+      };
+    });
+
+    render(<TerminalPane paneId="pane-restore" focused={true} theme="dark" />);
+
+    await waitFor(() => {
+      const active = terminalInstances.find((t) => !t.disposed);
+      expect(active?.writes.join("")).toContain("new");
+    });
+    const writes = terminalInstances.find((t) => !t.disposed)!.writes;
+    const iOld = writes.findIndex((w) => w.includes("old"));
+    const iDivider = writes.findIndex((w) => w.includes("restored session"));
+    const iNew = writes.findIndex((w) => w === "new");
+    expect(iOld).toBeGreaterThanOrEqual(0);
+    expect(iDivider).toBeGreaterThan(iOld);
+    expect(iNew).toBeGreaterThan(iDivider);
+  });
+
   it("replays backlog output when remounting an already-running PTY pane", async () => {
     vi.mocked(api.ensurePtyStarted).mockResolvedValueOnce({
       started: false,
       backlog_b64: btoa("Previously printed agent banner\r\n"),
+      restored_b64: "",
     });
 
     render(<TerminalPane paneId="pane-agent-2" focused={true} theme="dark" />);
@@ -149,7 +179,7 @@ describe("TerminalPane startup and remount behavior", () => {
   });
 
   it("does not remount the first pane when opening a second pane in CockpitCanvas", async () => {
-    vi.mocked(api.ensurePtyStarted).mockResolvedValue({ started: true, backlog_b64: "" });
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({ started: true, backlog_b64: "", restored_b64: "" });
 
     const p1: DesktopPane = {
       id: "pane-1",
@@ -237,6 +267,7 @@ describe("TerminalPane startup and remount behavior", () => {
       vi.mocked(api.ensurePtyStarted).mockResolvedValueOnce({
         started: true,
         backlog_b64: "",
+        restored_b64: "",
       });
 
       const { unmount } = render(<TerminalPane paneId="pane-resize" focused={true} theme="dark" />);
