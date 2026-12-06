@@ -450,16 +450,16 @@ impl PtyRegistry {
                 }
                 let recorded_exit = exit_slot.lock().expect("pty exit slot lock").take();
                 let exit_code = recorded_exit.or_else(|| {
-                    let mut map = sessions.lock().expect("pty registry lock");
-                    map.remove(&pane_id).and_then(|mut active| {
-                        active
-                            .child
-                            .try_wait()
-                            .ok()
-                            .flatten()
-                            .map(|status| status.exit_code())
-                            .or_else(|| active.child.wait().ok().map(|status| status.exit_code()))
-                    })
+                    // Only our own session: a respawned pane has a different pid and must stay.
+                    // The guard is released before waiting on the (already closed) child.
+                    let mut active = remove_session_if_pid(&sessions, &pane_id, pid)?;
+                    active
+                        .child
+                        .try_wait()
+                        .ok()
+                        .flatten()
+                        .map(|status| status.exit_code())
+                        .or_else(|| active.child.wait().ok().map(|status| status.exit_code()))
                 });
                 let _ = tx.send(PtyEvent::Exited {
                     pane_id,
@@ -554,22 +554,48 @@ impl PtyRegistry {
     /// Returns `true` when the PTY has an active foreground child process (e.g., build or AI CLI).
     #[must_use]
     pub fn has_active_child(&self, pane_id: &str) -> bool {
-        let mut map = self.sessions.lock().expect("pty registry lock");
-        let Some(active) = map.get_mut(pane_id) else {
-            return false;
+        // Copy what the scan needs and release the registry lock first: the process scan is slow.
+        let pid = {
+            let mut map = self.sessions.lock().expect("pty registry lock");
+            let Some(active) = map.get_mut(pane_id) else {
+                return false;
+            };
+            if !matches!(active.child.try_wait(), Ok(None)) {
+                return false;
+            }
+            active.pid
         };
-        if !matches!(active.child.try_wait(), Ok(None)) {
-            return false;
-        }
         #[cfg(target_os = "linux")]
-        if let Some(pid) = active.pid {
+        if let Some(pid) = pid {
             return linux_pid_has_children(pid);
         }
         #[cfg(windows)]
-        if let Some(pid) = active.pid {
+        if let Some(pid) = pid {
             return windows_pid_has_children(pid);
         }
+        let _ = pid;
         true
+    }
+
+    /// Deletes saved history files whose pane id is not in `known_pane_ids` (startup sweep).
+    pub fn retain_history(&self, known_pane_ids: &[String]) {
+        let Some(dir) = self.history_dir.as_ref() else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let keep: std::collections::HashSet<String> =
+            known_pane_ids.iter().map(|id| history_file_name(id)).collect();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_log = std::path::Path::new(&name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("log"));
+            if is_log && !keep.contains(&name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
@@ -655,6 +681,21 @@ fn spawn_conpty_exit_watcher(
         })
         .context("spawning PTY exit watcher thread")?;
     Ok(())
+}
+
+/// Removes and returns the session of `pane_id` only when it is still the one with `pid`.
+/// The registry lock is released before returning, so callers can wait on the child freely.
+fn remove_session_if_pid(
+    sessions: &Mutex<HashMap<String, ActivePty>>,
+    pane_id: &str,
+    pid: Option<u32>,
+) -> Option<ActivePty> {
+    let mut map = sessions.lock().expect("pty registry lock");
+    if map.get(pane_id).is_some_and(|a| a.pid == pid) {
+        map.remove(pane_id)
+    } else {
+        None
+    }
 }
 
 fn append_capped_backlog(buf: &mut Vec<u8>, chunk: &[u8], limit: usize) {
@@ -882,4 +923,46 @@ mod tests {
         assert!(!file.exists() && !tmp.exists());
     }
 
+
+    #[test]
+    fn retain_history_removes_unknown_panes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::with_history_dir(tx, dir.path().to_path_buf());
+        std::fs::write(dir.path().join(history_file_name("keep/1")), b"k").unwrap();
+        std::fs::write(dir.path().join(history_file_name("gone")), b"g").unwrap();
+        reg.retain_history(&["keep/1".to_string()]);
+        assert!(dir.path().join(history_file_name("keep/1")).exists());
+        assert!(!dir.path().join(history_file_name("gone")).exists());
+    }
+
+    #[test]
+    fn stale_reader_cannot_remove_a_respawned_session() {
+        fn long_config(pane: &str) -> PtySpawnConfig {
+            #[cfg(windows)]
+            let (program, args) = ("cmd".to_string(), vec!["/K".to_string()]);
+            #[cfg(not(windows))]
+            let (program, args) = ("sh".to_string(), vec!["-c".to_string(), "sleep 30".to_string()]);
+            PtySpawnConfig {
+                pane_id: pane.to_string(),
+                cwd: None,
+                program,
+                args,
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+            }
+        }
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reg = PtyRegistry::new(tx);
+        reg.spawn(long_config("p")).unwrap();
+        let live = reg.pid("p");
+        assert!(live.is_some());
+        let stale = live.map(|p| p.wrapping_add(1));
+        assert!(remove_session_if_pid(&reg.sessions, "p", stale).is_none());
+        assert!(reg.is_running("p"));
+        let mut removed = remove_session_if_pid(&reg.sessions, "p", live).expect("matching pid");
+        let _ = removed.child.kill();
+        assert!(!reg.is_running("p"));
+    }
 }

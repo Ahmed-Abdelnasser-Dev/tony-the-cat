@@ -19,4 +19,5 @@ Delivery is staged. Stage 1 (this ADR's scope): the Resource contract and policy
 - Terminal history survives Workspace switches and restarts: 2 MiB in memory per Pane, plus a file under `terminal-history/` that compacts to the last 4 MiB once it exceeds 8 MiB.
 - On Linux there is no freeze (WebKitGTK has no suspend API); tabs go from Awake straight to Asleep.
 - Agents and shells are not yet put to sleep. Until Stage 2 they stay Awake, and agents stay Never-auto until their resume command is verified.
+- An idle Claude agent can be slept even if it launched a background program itself: only shells are probed for child processes (agents always have children), so Keep awake is the escape hatch.
 - Every new feature must declare its memory behaviour in `docs/memory-guideline.md` terms, including a loss-class test and a sleep then wake round-trip test.

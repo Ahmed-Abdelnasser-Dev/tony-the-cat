@@ -1085,6 +1085,12 @@ export function WebpageView({
       closedTabsRef.current.add(tabId);
       erroredTabsRef.current.delete(tabId);
       lastRecordedUrlByTabRef.current.delete(tabId);
+      setAsleepTabs((prev) => {
+        if (!prev.has(tabId)) return prev;
+        const next = new Set(prev);
+        next.delete(tabId);
+        return next;
+      });
       if (createdTabsRef.current.has(tabId)) {
         createdTabsRef.current.delete(tabId);
       }

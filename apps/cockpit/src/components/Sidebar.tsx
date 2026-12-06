@@ -388,7 +388,7 @@ export function Sidebar({
                                     : "var(--color-text-secondary)",
                                 }}
                               >
-                                {asleepWorkspaceIds?.has(ws.id) ? (
+                                {asleepWorkspaceIds?.has(ws.id) && !isActive ? (
                                   <span
                                     role="img"
                                     aria-label="asleep"

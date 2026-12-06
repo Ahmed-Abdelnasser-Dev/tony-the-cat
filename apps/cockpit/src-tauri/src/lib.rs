@@ -618,9 +618,16 @@ async fn make_workspace_idle(
             return Ok(memory::usage::MakeIdleResult { slept: false, blockers });
         }
     }
-    // `force` is passed on: without it sleep_pty re-checks the shell child under the cockpit lock.
     for snap in snaps.iter().filter(|s| s.state != memory::LifecycleState::Asleep) {
-        memory::manager::execute_with(&app, snap, &memory::Action::Sleep(snap.id.clone()), force);
+        // Without force the blockers probe above found no running child.
+        let known_child = if force { None } else { Some(false) };
+        memory::manager::execute_with(
+            &app,
+            snap,
+            &memory::Action::Sleep(snap.id.clone()),
+            force,
+            known_child,
+        );
     }
     drop(_guard);
     emit_memory_state(&app);
@@ -646,6 +653,58 @@ fn set_workspace_keep_awake(
     Ok(snapshot)
 }
 
+/// Probes, off the async runtime and outside the show lock, every background shell the policy
+/// is about to sleep that has no fresh "has a child" answer. Positive results are remembered.
+async fn probe_sleeping_shells(app: &AppHandle) -> std::collections::HashMap<String, bool> {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return std::collections::HashMap::new();
+    };
+    let active = state
+        .manager
+        .lock()
+        .ok()
+        .and_then(|m| m.active_workspace_id().map(str::to_owned));
+    let now = std::time::Instant::now();
+    let snapshots = mem.snapshot(active.as_deref(), now);
+    let actions = memory::decide(&memory::Policy::default(), &snapshots, now);
+    let mut panes: Vec<String> = Vec::new();
+    for action in &actions {
+        if let memory::Action::Sleep(id) = action
+            && snapshots.iter().any(|s| &s.id == id && s.kind == memory::ResourceKind::Shell)
+            && !mem.child_known(&id.pane_id, now)
+            && !panes.contains(&id.pane_id)
+        {
+            panes.push(id.pane_id.clone());
+        }
+    }
+    if panes.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let probe_app = app.clone();
+    let results = tauri::async_runtime::spawn_blocking(move || {
+        let Some(state) = probe_app.try_state::<AppState>() else {
+            return Vec::new();
+        };
+        panes
+            .into_iter()
+            .map(|p| {
+                let has_child = state.pty.has_active_child(&p);
+                (p, has_child)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let done = std::time::Instant::now();
+    for (pane, has_child) in &results {
+        mem.note_child_result(pane, *has_child, done);
+    }
+    results.into_iter().collect()
+}
+
 /// One memory pass: snapshot, decide, execute. Runs under the browser show lock
 /// so a tab the user shows meanwhile is never put to sleep (state is read fresh).
 /// `last_asleep` is the asleep-Workspace set last announced via `memory-state`.
@@ -660,6 +719,9 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     if tick.is_multiple_of(SAMPLE_EVERY_TICKS) {
         refresh_usage_sample(app).await;
     }
+    // Child probes scan processes: run them before the show lock, off the runtime, for the
+    // shells that are about to be slept and have no fresh answer.
+    let probed = probe_sleeping_shells(app).await;
     let _guard = browser::lock_native().await;
     let active = state
         .manager
@@ -677,7 +739,19 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
             memory::Action::Freeze(id) | memory::Action::Sleep(id) => id,
         };
         if let Some(snap) = snapshots.iter().find(|s| &s.id == id) {
-            memory::manager::execute(app, snap, action);
+            let mut known_child = None;
+            if snap.kind == memory::ResourceKind::Shell && matches!(action, memory::Action::Sleep(_)) {
+                // No answer (newly idle since the probe pass): keep it awake until next tick.
+                let has_child = probed
+                    .get(&snap.id.pane_id)
+                    .copied()
+                    .unwrap_or(true);
+                if has_child || mem.child_known(&snap.id.pane_id, now) {
+                    continue;
+                }
+                known_child = Some(false);
+            }
+            memory::manager::execute_with(app, snap, action, false, known_child);
         }
     }
     drop(_guard);
@@ -724,11 +798,14 @@ fn spawn_background_loops(
                     let _ = pty_app.emit("pty-output", payload);
                 }
                 PtyEvent::Exited { pane_id, code } => {
-                    if let Some(state) = pty_app.try_state::<AppState>()
-                        && let Ok(mut mgr) = state.manager.lock()
-                        && !state.pty.is_running(&pane_id)
-                    {
-                        mgr.set_pane_running(&pane_id, false);
+                    if let Some(state) = pty_app.try_state::<AppState>() {
+                        // A newer session of this pane is running: this exit is stale.
+                        if state.pty.is_running(&pane_id) {
+                            continue;
+                        }
+                        if let Ok(mut mgr) = state.manager.lock() {
+                            mgr.set_pane_running(&pane_id, false);
+                        }
                     }
                     let _ = pty_app.emit("pty-exit", PtyExitPayload { pane_id, code });
                 }
@@ -790,9 +867,15 @@ pub fn run() {
     let draft_store = drafts::DraftStore::new(default_drafts_dir(None));
     let known_ids: Vec<String> = manager.workspaces().iter().map(|w| w.id.clone()).collect();
     let _ = draft_store.retain_workspaces(&known_ids);
+    let known_panes: Vec<String> = manager
+        .workspaces()
+        .iter()
+        .flat_map(|w| w.panes.iter().map(|p| p.id.clone()))
+        .collect();
     let browser_store = BrowserStore::load(default_browser_state_path(None));
     let (pty_tx, pty_rx) = mpsc::unbounded_channel();
     let pty = PtyRegistry::with_history_dir(pty_tx, default_terminal_history_dir(None));
+    pty.retain_history(&known_panes);
     #[cfg(target_os = "linux")]
     let adapters: Arc<dyn HostAdapters> = Arc::new(LinuxHostAdapters::new());
     #[cfg(windows)]

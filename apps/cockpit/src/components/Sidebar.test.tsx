@@ -75,6 +75,11 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
 }
 
 describe("Sidebar", () => {
+  it("never marks the active workspace asleep", () => {
+    renderSidebar({ asleepWorkspaceIds: new Set(["ws-1"]) });
+    expect(screen.queryByLabelText("asleep")).toBeNull();
+  });
+
   it("marks asleep workspaces", () => {
     renderSidebar({ asleepWorkspaceIds: new Set(["ws-2"]) });
     const asleep = screen.getAllByLabelText("asleep");

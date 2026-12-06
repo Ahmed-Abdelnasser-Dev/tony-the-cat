@@ -12,6 +12,10 @@ use super::policy::{
     Action, LifecycleState, ResourceId, ResourceKind, ResourceSnapshot, Signals,
 };
 
+/// A shell found to have a running child is not probed again until it has new output or
+/// interaction, or this long has passed.
+pub const CHILD_RECHECK_AFTER: Duration = Duration::from_secs(600);
+
 /// A Pane with output newer than this is busy (Never-auto).
 pub const BUSY_WINDOW: Duration = Duration::from_secs(120);
 
@@ -47,6 +51,8 @@ pub struct MemoryManager {
     /// Workspaces whose every resource is pinned awake (Keep awake). Kept here, not
     /// passed per call, so the ticker and the commands see one source of truth.
     keep_awake: Mutex<HashSet<String>>,
+    /// Panes whose shell was last found to have a running child, and when.
+    child_seen: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -170,6 +176,7 @@ impl MemoryManager {
     /// Registers a started PTY Pane as Awake. A restart after sleep sets `woken_at`.
     /// `pinned` marks Never-auto Panes (Gemini/Codex, Claude without a session id).
     pub fn note_pty_started(&self, id: ResourceId, kind: ResourceKind, pinned: bool, now: Instant) {
+        self.clear_child(&id.pane_id);
         self.clear_saved(&id);
         let mut map = self.lock();
         let t = map.entry(id).or_insert(Tracked {
@@ -195,7 +202,35 @@ impl MemoryManager {
         t.last_interaction = Some(now);
     }
 
+    /// Records a child-process probe result for `pane_id`. Only a positive result is kept.
+    pub fn note_child_result(&self, pane_id: &str, has_child: bool, now: Instant) {
+        let mut seen = self.child_seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if has_child {
+            seen.insert(pane_id.to_owned(), now);
+        } else {
+            seen.remove(pane_id);
+        }
+    }
+
+    /// `true` while a positive probe result for `pane_id` is still trusted at `now`.
+    #[must_use]
+    pub fn child_known(&self, pane_id: &str, now: Instant) -> bool {
+        self.child_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(pane_id)
+            .is_some_and(|t| now.saturating_duration_since(*t) < CHILD_RECHECK_AFTER)
+    }
+
+    fn clear_child(&self, pane_id: &str) {
+        self.child_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(pane_id);
+    }
+
     pub fn note_output(&self, pane_id: &str, now: Instant) {
+        self.clear_child(pane_id);
         for (id, t) in self.lock().iter_mut() {
             if id.sub_id.is_none() && id.pane_id == pane_id {
                 t.last_output = Some(now);
@@ -204,6 +239,7 @@ impl MemoryManager {
     }
 
     pub fn note_interaction(&self, pane_id: &str, now: Instant) {
+        self.clear_child(pane_id);
         for (id, t) in self.lock().iter_mut() {
             if id.sub_id.is_none() && id.pane_id == pane_id {
                 t.last_interaction = Some(now);
@@ -356,16 +392,18 @@ fn mark_hidden(t: &mut Tracked, now: Instant) {
 /// Executes one policy action. Contract seam: Stage 2 adds Agent/Shell arms.
 /// The caller must hold the browser `SHOW_LOCK`.
 pub fn execute<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, action: &Action) {
-    execute_with(app, snapshot, action, false);
+    execute_with(app, snapshot, action, false, None);
 }
 
 /// Like [`execute`]. `force` (Make idle with force) also closes a shell that still has a
-/// running child program; it never closes a Pane of the active Workspace.
+/// running child program; it never closes a Pane of the active Workspace. `has_child` is a
+/// probe result obtained by the caller off the runtime; `None` probes inline (slow).
 pub fn execute_with<R: Runtime>(
     app: &AppHandle<R>,
     snapshot: &ResourceSnapshot,
     action: &Action,
     force: bool,
+    has_child: Option<bool>,
 ) {
     match snapshot.kind {
         ResourceKind::BrowserTab => {
@@ -387,7 +425,7 @@ pub fn execute_with<R: Runtime>(
         }
         ResourceKind::Agent | ResourceKind::Shell => {
             if matches!(action, Action::Sleep(_)) {
-                sleep_pty(app, snapshot, force);
+                sleep_pty(app, snapshot, force, has_child);
             }
         }
         _ => {}
@@ -402,7 +440,12 @@ fn note_slept<R: Runtime>(app: &AppHandle<R>, id: &ResourceId) {
 
 /// Closes an idle background PTY Pane. The terminal history file is kept, so the
 /// Pane replays (shell) or resumes (Claude) when its Workspace becomes active again.
-fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, force: bool) {
+fn sleep_pty<R: Runtime>(
+    app: &AppHandle<R>,
+    snapshot: &ResourceSnapshot,
+    force: bool,
+    known_child: Option<bool>,
+) {
     let (Some(state), Some(mem)) = (
         app.try_state::<crate::AppState>(),
         app.try_state::<MemoryManager>(),
@@ -411,8 +454,9 @@ fn sleep_pty<R: Runtime>(app: &AppHandle<R>, snapshot: &ResourceSnapshot, force:
     };
     let pane_id = &snapshot.id.pane_id;
     // Slow process scan first, with no locks held. Only a shell that is a candidate.
-    let has_child =
-        !force && snapshot.kind == ResourceKind::Shell && state.pty.has_active_child(pane_id);
+    let has_child = !force
+        && snapshot.kind == ResourceKind::Shell
+        && known_child.unwrap_or_else(|| state.pty.has_active_child(pane_id));
     // Re-check and close under the cockpit lock: switch_workspace needs the same lock, so a
     // switch-back happens strictly before (we abort) or after (the mount respawns the PTY).
     let closed = {
@@ -677,6 +721,25 @@ mod tests {
         start(&m, &pid("a", "p"), ResourceKind::Shell, false, t0);
         m.forget_panes(&["p".to_string()]);
         assert!(m.snapshot(None, t0).is_empty());
+    }
+
+    #[test]
+    fn positive_child_result_is_remembered_until_activity_or_timeout() {
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        assert!(!m.child_known("p", t0));
+        m.note_child_result("p", true, t0);
+        assert!(m.child_known("p", t0 + CHILD_RECHECK_AFTER - Duration::from_secs(1)));
+        assert!(!m.child_known("p", t0 + CHILD_RECHECK_AFTER));
+        m.note_child_result("p", true, t0);
+        m.note_output("p", t0);
+        assert!(!m.child_known("p", t0));
+        m.note_child_result("p", true, t0);
+        m.note_interaction("p", t0);
+        assert!(!m.child_known("p", t0));
+        m.note_child_result("p", true, t0);
+        m.note_child_result("p", false, t0);
+        assert!(!m.child_known("p", t0));
     }
 
     #[test]
