@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
@@ -258,9 +259,10 @@ impl HistoryWriter {
 
 struct ActivePty {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
     pid: Option<u32>,
+    generation: u64,
 }
 
 /// Thread-safe registry owning live `portable-pty` sessions keyed by `pane_id`.
@@ -270,6 +272,7 @@ pub struct PtyRegistry {
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
     backlogs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     history_dir: Option<PathBuf>,
+    next_generation: Arc<AtomicU64>,
 }
 
 impl PtyRegistry {
@@ -281,6 +284,7 @@ impl PtyRegistry {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             backlogs: Arc::new(Mutex::new(HashMap::new())),
             history_dir: None,
+            next_generation: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -369,21 +373,28 @@ impl PtyRegistry {
             cmd.env(k, v);
         }
 
-        let child = pair
+        let mut child = pair
             .slave
             .spawn_command(cmd)
             .with_context(|| format!("spawning `{}` inside PTY", config.program))?;
         drop(pair.slave);
 
         let pid = child.process_id();
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .context("cloning PTY reader")?;
-        let writer = pair
-            .master
-            .take_writer()
-            .context("taking PTY writer")?;
+        let mut reader = match pair.master.try_clone_reader().context("cloning PTY reader") {
+            Ok(r) => r,
+            Err(err) => {
+                kill_child_and_group(&mut *child, pid);
+                return Err(err);
+            }
+        };
+        let writer = match pair.master.take_writer().context("taking PTY writer") {
+            Ok(w) => Arc::new(Mutex::new(w)),
+            Err(err) => {
+                kill_child_and_group(&mut *child, pid);
+                return Err(err);
+            }
+        };
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
 
         {
             let mut map = self.sessions.lock().expect("pty registry lock");
@@ -394,11 +405,13 @@ impl PtyRegistry {
                     writer,
                     child,
                     pid,
+                    generation,
                 },
             );
         }
 
         let pane_id = config.pane_id;
+        let pane_id_for_err = pane_id.clone();
         let tx = self.tx.clone();
         let sessions = Arc::clone(&self.sessions);
         let backlogs = Arc::clone(&self.backlogs);
@@ -417,7 +430,7 @@ impl PtyRegistry {
             Arc::clone(&exit_slot),
         )?;
 
-        std::thread::Builder::new()
+        let spawn_res = std::thread::Builder::new()
             .name(format!("pty-reader-{pane_id}"))
             .spawn(move || {
                 let mut buf = [0u8; 4096];
@@ -425,11 +438,20 @@ impl PtyRegistry {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
+                            let is_current = {
+                                let map = sessions.lock().expect("pty registry lock");
+                                map.get(&pane_id)
+                                    .is_some_and(|a| a.generation == generation)
+                            };
+                            if !is_current {
+                                break;
+                            }
                             let chunk = &buf[..n];
                             {
                                 let mut map = backlogs.lock().expect("pty backlogs lock");
-                                let entry = map.entry(pane_id.clone()).or_default();
-                                append_capped_backlog(entry, chunk, MAX_BACKLOG_BYTES);
+                                if let Some(entry) = map.get_mut(&pane_id) {
+                                    append_capped_backlog(entry, chunk, MAX_BACKLOG_BYTES);
+                                }
                             }
                             if let Some(h) = history.as_mut()
                                 && let Err(e) = h.append(chunk)
@@ -449,10 +471,12 @@ impl PtyRegistry {
                     let _ = h.flush();
                 }
                 let recorded_exit = exit_slot.lock().expect("pty exit slot lock").take();
+                let mut was_current = recorded_exit.is_some();
                 let exit_code = recorded_exit.or_else(|| {
-                    // Only our own session: a respawned pane has a different pid and must stay.
+                    // Only our own session: a respawned pane has a different generation and must stay.
                     // The guard is released before waiting on the (already closed) child.
-                    let mut active = remove_session_if_pid(&sessions, &pane_id, pid)?;
+                    let mut active = remove_session_if_generation(&sessions, &pane_id, generation)?;
+                    was_current = true;
                     active
                         .child
                         .try_wait()
@@ -461,24 +485,37 @@ impl PtyRegistry {
                         .map(|status| status.exit_code())
                         .or_else(|| active.child.wait().ok().map(|status| status.exit_code()))
                 });
-                let _ = tx.send(PtyEvent::Exited {
-                    pane_id,
-                    code: exit_code,
-                });
+                if was_current {
+                    let _ = tx.send(PtyEvent::Exited {
+                        pane_id,
+                        code: exit_code,
+                    });
+                }
             })
-            .context("spawning PTY reader thread")?;
+            .context("spawning PTY reader thread");
+
+        if let Err(err) = spawn_res {
+            if let Some(mut active) = remove_session_if_generation(&self.sessions, &pane_id_for_err, generation) {
+                kill_child_and_group(&mut *active.child, active.pid);
+            }
+            return Err(err);
+        }
 
         Ok(())
     }
 
     /// Writes raw input bytes to the PTY associated with `pane_id`.
     pub fn write(&self, pane_id: &str, data: &[u8]) -> anyhow::Result<()> {
-        let mut map = self.sessions.lock().expect("pty registry lock");
-        let Some(active) = map.get_mut(pane_id) else {
-            anyhow::bail!("no active PTY for pane '{pane_id}'");
+        let writer = {
+            let map = self.sessions.lock().expect("pty registry lock");
+            let Some(active) = map.get(pane_id) else {
+                anyhow::bail!("no active PTY for pane '{pane_id}'");
+            };
+            Arc::clone(&active.writer)
         };
-        active.writer.write_all(data)?;
-        active.writer.flush()?;
+        let mut guard = writer.lock().expect("pty writer lock");
+        guard.write_all(data)?;
+        guard.flush()?;
         Ok(())
     }
 
@@ -533,8 +570,7 @@ impl PtyRegistry {
             backlogs.remove(pane_id);
         }
         if let Some(mut active) = removed {
-            let _ = active.child.kill();
-            let _ = active.child.wait();
+            kill_child_and_group(&mut *active.child, active.pid);
             true
         } else {
             false
@@ -628,13 +664,49 @@ fn linux_pid_has_children(pid: u32) -> bool {
     };
     for entry in tasks.flatten() {
         let children_path = entry.path().join("children");
-        if let Ok(raw) = std::fs::read_to_string(children_path)
-            && !raw.trim().is_empty()
-        {
-            return true;
+        if let Ok(raw) = std::fs::read_to_string(children_path) {
+            for child_pid in raw.split_whitespace() {
+                if !linux_pid_is_zombie(child_pid) {
+                    return true;
+                }
+            }
         }
     }
     false
+}
+
+#[cfg(target_os = "linux")]
+fn linux_pid_is_zombie(pid_str: &str) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid_str}/stat")) else {
+        return true;
+    };
+    // Field 3 (after the last ')') is process state; 'Z' is zombie, 'X' is dead.
+    let Some((_, after_comm)) = stat.rsplit_once(')') else {
+        return false;
+    };
+    matches!(after_comm.split_whitespace().next(), Some("Z" | "X" | "x"))
+}
+
+/// Kills the child process and, on Unix, its entire process group (which `portable-pty` created
+/// via `setsid`, so `pgid == pid`) so orphaned descendants don't keep the slave PTY fd open.
+fn kill_child_and_group(child: &mut (dyn Child + Send + Sync), pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(p) = pid
+        && let Ok(pgid) = i32::try_from(p)
+        && pgid > 1
+    {
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SIGHUP (1) then SIGKILL (9) to the entire process group (-pgid).
+        unsafe {
+            let _ = kill(-pgid, 1);
+            let _ = kill(-pgid, 9);
+        }
+    }
+    let _ = pid;
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// ConPTY keeps its output pipe open after the child exits until the pseudo console is closed,
@@ -683,8 +755,24 @@ fn spawn_conpty_exit_watcher(
     Ok(())
 }
 
+/// Removes and returns the session of `pane_id` only when it is still the one with `generation`.
+/// The registry lock is released before returning, so callers can wait on the child freely.
+fn remove_session_if_generation(
+    sessions: &Mutex<HashMap<String, ActivePty>>,
+    pane_id: &str,
+    generation: u64,
+) -> Option<ActivePty> {
+    let mut map = sessions.lock().expect("pty registry lock");
+    if map.get(pane_id).is_some_and(|a| a.generation == generation) {
+        map.remove(pane_id)
+    } else {
+        None
+    }
+}
+
 /// Removes and returns the session of `pane_id` only when it is still the one with `pid`.
 /// The registry lock is released before returning, so callers can wait on the child freely.
+#[cfg(any(windows, test))]
 fn remove_session_if_pid(
     sessions: &Mutex<HashMap<String, ActivePty>>,
     pane_id: &str,

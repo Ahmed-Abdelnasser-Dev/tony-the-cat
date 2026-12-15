@@ -35,6 +35,7 @@ export interface TopBarProps {
   onNewWorkspace: () => void;
   onOpenPalette: () => void;
   onOpenPane: (kind: PaneKind, forceNew: boolean, title?: string | null) => void;
+  activePresetId?: LayoutPresetId | null;
   onApplyLayoutPreset?: (preset: LayoutPresetId) => void;
   onEqualizeLayout?: () => void;
   onToggleFocus?: () => void;
@@ -85,6 +86,7 @@ export function TopBar({
   onNewWorkspace,
   onOpenPalette,
   onOpenPane,
+  activePresetId = null,
   onApplyLayoutPreset,
   onEqualizeLayout,
   onToggleFocus,
@@ -496,6 +498,8 @@ export function TopBar({
         <LayoutPicker
           hasWorkspace={hasWorkspace}
           activeLayout={layoutKey}
+          activePresetId={activePresetId}
+          paneCount={activeWorkspace?.panes.length}
           isOpen={openMenu === "layout"}
           onToggleOpen={() => setOpenMenu((m) => (m === "layout" ? null : "layout"))}
           onClose={() => setOpenMenu(null)}

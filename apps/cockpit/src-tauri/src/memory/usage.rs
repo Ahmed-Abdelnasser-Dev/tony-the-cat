@@ -234,8 +234,9 @@ mod tests {
     fn fixture() -> (tempfile::TempDir, CockpitManager, String) {
         let dir = tempfile::tempdir().unwrap();
         let store = WorkspaceConfigStore::new(dir.path().join("workspaces.toml"));
-        let mgr = CockpitManager::load(store).unwrap();
-        let ws = mgr.active_workspace_id().unwrap().to_owned();
+        let mut mgr = CockpitManager::load(store).unwrap();
+        let ws = mgr.workspaces()[0].id.clone();
+        mgr.switch_workspace(&ws).unwrap();
         (dir, mgr, ws)
     }
 

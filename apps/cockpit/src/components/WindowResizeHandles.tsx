@@ -10,7 +10,7 @@ const RESIZE_ZONES: ReadonlyArray<{
   direction: WindowResizeDirection;
   className: string;
 }> = [
-  { direction: "North", className: "inset-x-2 top-0 h-1 cursor-ns-resize" },
+  { direction: "North", className: "left-[104px] right-2 top-0 h-[3px] cursor-ns-resize" },
   { direction: "South", className: "inset-x-2 bottom-0 h-1 cursor-ns-resize" },
   { direction: "West", className: "inset-y-2 left-0 w-1 cursor-ew-resize" },
   { direction: "East", className: "inset-y-2 right-0 w-1 cursor-ew-resize" },

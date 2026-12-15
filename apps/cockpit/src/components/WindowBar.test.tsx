@@ -106,11 +106,13 @@ describe("WindowBar", () => {
     const img = region.querySelector("img")!;
     expect(img).toHaveAttribute("draggable", "false");
 
-    fireEvent.mouseDown(titleSpan, { button: 0, detail: 1 });
+    fireEvent.mouseDown(titleSpan, { button: 0, detail: 1, clientX: 100, clientY: 10 });
+    expect(props.onStartDragging).not.toHaveBeenCalled();
+    fireEvent.mouseMove(window, { buttons: 1, clientX: 106, clientY: 10 });
     expect(props.onStartDragging).toHaveBeenCalledTimes(1);
   });
 
-  it("starts dragging on single primary mouseDown and toggles maximize once on double-click without double firing", async () => {
+  it("starts dragging on pointer drag and toggles maximize once on double-click without starting drag", async () => {
     const user = userEvent.setup();
     const { props } = renderWindowBar();
     const region = screen.getByRole("region", { name: "Window bar" });
@@ -127,9 +129,9 @@ describe("WindowBar", () => {
     expect(props.onStartDragging).not.toHaveBeenCalled();
     expect(props.onToggleMaximize).toHaveBeenCalledTimes(1);
 
-    // Real user double-click sequence triggers drag on click 1 and maximizes once on click 2.
+    // Real user double-click sequence maximizes without starting a Wayland drag grab on click 1.
     await user.dblClick(region);
-    expect(props.onStartDragging).toHaveBeenCalledTimes(1);
+    expect(props.onStartDragging).not.toHaveBeenCalled();
     expect(props.onToggleMaximize).toHaveBeenCalledTimes(2);
   });
 });

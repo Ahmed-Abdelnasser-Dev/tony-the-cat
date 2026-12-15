@@ -44,6 +44,10 @@ pub fn read_process_table() -> Vec<ProcRow> {
     let rows: Vec<ProcRow> = system
         .processes()
         .iter()
+        // On Linux, `sysinfo` includes OS threads (`/proc/<pid>/task/<tid>`) as separate
+        // entries with `thread_kind().is_some()` and the full process memory. Excluding
+        // threads prevents multiplying a process's RAM by its thread count (e.g. 30x).
+        .filter(|(_, p)| p.thread_kind().is_none())
         .map(|(pid, p)| ProcRow {
             pid: pid.as_u32(),
             parent: p.parent().map(sysinfo::Pid::as_u32),
@@ -73,10 +77,38 @@ fn refine_linux_pss(mut rows: Vec<ProcRow>) -> Vec<ProcRow> {
 
 #[cfg(target_os = "linux")]
 fn read_pss(pid: u32) -> Option<u64> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
-    let line = text.lines().find(|l| l.starts_with("Pss:"))?;
-    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kb * 1024)
+    if let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+        && let Some(line) = text.lines().find(|l| l.starts_with("Pss:"))
+        && let Some(kb) = line.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok())
+    {
+        return Some(kb * 1024);
+    }
+    // Sandboxed WebKitWebProcess children (bwrap / PR_SET_DUMPABLE=0) return EACCES on
+    // smaps_rollup. Fall back to `resident - shared` from world-readable `/proc/<pid>/statm`
+    // so shared libwebkit2gtk/libgtk mappings are not double-counted across processes.
+    read_statm_private(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn read_statm_private(pid: u32) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+    let mut parts = text.split_whitespace();
+    let _size: u64 = parts.next()?.parse().ok()?;
+    let resident: u64 = parts.next()?.parse().ok()?;
+    let shared: u64 = parts.next()?.parse().ok()?;
+    let page_size = linux_page_size();
+    Some(resident.saturating_sub(shared).saturating_mul(page_size))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_page_size() -> u64 {
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> isize;
+    }
+    // _SC_PAGESIZE is 30 on Linux (x86_64, aarch64, riscv64).
+    const SC_PAGESIZE: i32 = 30;
+    let sz = unsafe { sysconf(SC_PAGESIZE) };
+    if sz > 0 { sz as u64 } else { 4096 }
 }
 
 /// `root` plus every transitive child present in `table`. Cycle-safe, order-independent.
@@ -229,5 +261,19 @@ mod tests {
     fn real_table_contains_self() {
         let t = read_process_table();
         assert!(t.iter().any(|r| r.pid == std::process::id()));
+    }
+
+    #[test]
+    fn real_table_excludes_os_threads() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let _ = rx.recv();
+        });
+        let t = read_process_table();
+        let _ = tx.send(());
+        let _ = handle.join();
+        // Spawned OS threads must not appear as descendant processes of self.
+        let desc = descendants(&t, std::process::id());
+        assert_eq!(desc, vec![std::process::id()], "unexpected thread entries: {desc:?}");
     }
 }

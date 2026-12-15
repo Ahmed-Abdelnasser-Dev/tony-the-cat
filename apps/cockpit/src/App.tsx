@@ -6,6 +6,7 @@ import {
   type BootstrapSnapshot,
   type DesktopPane,
   type DesktopWorkspace,
+  type IdleBlocker,
   type LayoutNode,
   type LayoutPreset,
   type PaneKind,
@@ -30,6 +31,7 @@ import {
   AppsModal,
   CloseGuardModal,
   CommandPalette,
+  DeactivateWorkspaceModal,
   NewWorkspaceModal,
   RemoveWorkspaceModal,
   SettingsModal,
@@ -43,6 +45,19 @@ import { StatusBar } from "./components/StatusBar";
 import { TonyUsageModal } from "./components/TonyUsage";
 import { WindowBar } from "./components/WindowBar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
+import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
+import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
+import { resolveWorkspaceActivityState } from "./lib/workspaceAppearance";
+import {
+  classifyGlobalShortcut,
+  isControlReleaseEvent,
+  type BrowserShortcutPayload,
+} from "./lib/shortcuts";
+import {
+  cyclePane,
+  findAdjacentPane,
+  reconcileWorkspaceMru,
+} from "./lib/paneNavigation";
 import { appWindow } from "./lib/window";
 
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
@@ -104,11 +119,17 @@ export function App() {
   const [appsOpen, setAppsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const [customizeWorkspaceId, setCustomizeWorkspaceId] = useState<string | null>(null);
   const [asleepWorkspaceIds, setAsleepWorkspaceIds] = useState<ReadonlySet<string>>(new Set());
+  const [activePresetByWs, setActivePresetByWs] = useState<Record<string, LayoutPresetId | null>>({});
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<string | null>(null);
   const [removeCandidate, setRemoveCandidate] = useState<{
     workspace: DesktopWorkspace;
     activeProcessCount: number;
+  } | null>(null);
+  const [deactivateCandidate, setDeactivateCandidate] = useState<{
+    workspace: DesktopWorkspace;
+    blockers: IdleBlocker[];
   } | null>(null);
   const [closeCandidate, setCloseCandidate] = useState<{
     pane: DesktopPane;
@@ -118,6 +139,19 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFocused, setWindowFocused] = useState(true);
+  const [focusRequestSeq, setFocusRequestSeq] = useState(0);
+  const [workspaceMru, setWorkspaceMru] = useState<string[]>([]);
+  const [switcherState, setSwitcherState] = useState<{
+    open: boolean;
+    order: string[];
+    index: number;
+  }>({ open: false, order: [], index: 0 });
+  const switcherRef = useRef(switcherState);
+  switcherRef.current = switcherState;
+
+  const requestPaneFocus = useCallback(() => {
+    setFocusRequestSeq((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -137,6 +171,7 @@ export function App() {
   }, []);
 
   const snapRef = useRef<BootstrapSnapshot | null>(null);
+  const focusSeqRef = useRef(0);
   const lastSplitLayoutRef = useRef<Record<string, Exclude<LayoutPreset, "focus">>>({});
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const persistSeqRef = useRef(0);
@@ -176,13 +211,15 @@ export function App() {
       .catch(() => {});
 
     let unlistenTel: (() => void) | undefined;
+    let unlistenMem: (() => void) | undefined;
+    let unlistenSlept: (() => void) | undefined;
+    let memDisposed = false;
     void listen<TelemetrySnapshot>("telemetry-update", (ev) => {
       setTelemetry(ev.payload);
     }).then((fn) => {
-      unlistenTel = fn;
+      if (memDisposed) fn();
+      else unlistenTel = fn;
     });
-    let unlistenMem: (() => void) | undefined;
-    let memDisposed = false;
     void api
       .onMemoryState((p) => setAsleepWorkspaceIds(new Set(p.asleep_workspace_ids)))
       .then((fn) => {
@@ -190,10 +227,31 @@ export function App() {
         else unlistenMem = fn;
       })
       .catch(() => {});
+    void api
+      .onPaneSlept?.((p) => {
+        setSnap((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            workspaces: prev.workspaces.map((ws) => ({
+              ...ws,
+              panes: ws.panes.map((pane) =>
+                pane.id === p.pane_id ? { ...pane, running: false } : pane
+              ),
+            })),
+          };
+        });
+      })
+      ?.then((fn) => {
+        if (memDisposed) fn();
+        else unlistenSlept = fn;
+      })
+      .catch(() => {});
     return () => {
       memDisposed = true;
       unlistenMem?.();
       unlistenTel?.();
+      unlistenSlept?.();
       if (persistTimerRef.current !== null) {
         clearTimeout(persistTimerRef.current);
         persistTimerRef.current = null;
@@ -202,12 +260,8 @@ export function App() {
   }, []);
 
   const activeWs = useMemo(() => {
-    if (!snap) return null;
-    return (
-      snap.workspaces.find((w) => w.id === snap.active_workspace_id) ??
-      snap.workspaces[0] ??
-      null
-    );
+    if (!snap || !snap.active_workspace_id) return null;
+    return snap.workspaces.find((w) => w.id === snap.active_workspace_id) ?? null;
   }, [snap]);
 
   useEffect(() => {
@@ -422,13 +476,14 @@ export function App() {
       try {
         const next = await api.switchWorkspace(workspaceId);
         applyServerSnapshot(next);
+        requestPaneFocus();
       } catch (e) {
         setErrorBanner(String(e));
       } finally {
         setPendingWorkspaceId(null);
       }
     },
-    [applyServerSnapshot, flushPendingPersist]
+    [applyServerSnapshot, flushPendingPersist, requestPaneFocus]
   );
 
   const handleRenameWorkspace = useCallback(
@@ -437,6 +492,59 @@ export function App() {
       applyServerSnapshot(next);
     },
     [applyServerSnapshot]
+  );
+
+  const handleReorderWorkspaces = useCallback(
+    async (workspaceIds: string[]) => {
+      const prev = snapRef.current;
+      if (prev) {
+        const byId = new Map(prev.workspaces.map((w) => [w.id, w]));
+        const nextList: DesktopWorkspace[] = [];
+        for (const id of workspaceIds) {
+          const found = byId.get(id);
+          if (found) {
+            nextList.push(found);
+            byId.delete(id);
+          }
+        }
+        for (const rest of byId.values()) {
+          nextList.push(rest);
+        }
+        commitSnap({ ...prev, workspaces: nextList });
+      }
+      try {
+        const next = await api.reorderWorkspaces(workspaceIds);
+        if (next && Array.isArray(next.workspaces)) {
+          applyServerSnapshot(next);
+        }
+      } catch (e) {
+        setErrorBanner(String(e));
+      }
+    },
+    [applyServerSnapshot, commitSnap]
+  );
+
+  const handleUpdateWorkspaceAppearance = useCallback(
+    async (workspaceId: string, icon: string | null, color: string | null) => {
+      const prev = snapRef.current;
+      if (prev) {
+        commitSnap({
+          ...prev,
+          workspaces: prev.workspaces.map((w) =>
+            w.id === workspaceId ? { ...w, icon, color } : w
+          ),
+        });
+      }
+      try {
+        const next = await api.updateWorkspaceAppearance(workspaceId, icon, color);
+        if (next && Array.isArray(next.workspaces)) {
+          applyServerSnapshot(next);
+        }
+      } catch (e) {
+        setErrorBanner(String(e));
+      }
+    },
+    [applyServerSnapshot, commitSnap]
   );
 
   const handleRequestRemoveWorkspace = useCallback(async (workspace: DesktopWorkspace) => {
@@ -450,16 +558,70 @@ export function App() {
     setRemoveCandidate({ workspace, activeProcessCount });
   }, []);
 
-  const handleFocusPane = useCallback(
-    async (workspaceId: string, paneId: string) => {
+  const handleParkWorkspaceIdle = useCallback(
+    async (workspace: DesktopWorkspace) => {
+      flushPendingPersist();
       try {
-        const next = await api.focusPane(workspaceId, paneId);
+        const next = await api.parkWorkspaceIdle(workspace.id);
         applyServerSnapshot(next);
       } catch (e) {
         setErrorBanner(String(e));
       }
     },
-    [applyServerSnapshot]
+    [applyServerSnapshot, flushPendingPersist]
+  );
+
+  const handleDeactivateWorkspace = useCallback(
+    async (workspace: DesktopWorkspace, force = false) => {
+      flushPendingPersist();
+      try {
+        const res = await api.deactivateWorkspace(workspace.id, force);
+        if (!res.slept && res.blockers.length > 0) {
+          setDeactivateCandidate({ workspace, blockers: res.blockers });
+          return;
+        }
+        setDeactivateCandidate(null);
+        applyServerSnapshot(res.snapshot);
+      } catch (e) {
+        setErrorBanner(String(e));
+      }
+    },
+    [applyServerSnapshot, flushPendingPersist]
+  );
+
+  const handleFocusPane = useCallback(
+    async (workspaceId: string, paneId: string, transferDomFocus = false) => {
+      const currentSnap = snapRef.current;
+      const currentWs = currentSnap?.workspaces.find((w) => w.id === workspaceId);
+      if (currentWs && currentWs.focused_pane_id === paneId) {
+        if (transferDomFocus) requestPaneFocus();
+        return;
+      }
+
+      const seq = ++focusSeqRef.current;
+      if (currentSnap) {
+        commitSnap({
+          ...currentSnap,
+          workspaces: currentSnap.workspaces.map((ws) =>
+            ws.id === workspaceId ? { ...ws, focused_pane_id: paneId } : ws
+          ),
+        });
+      }
+      if (transferDomFocus) requestPaneFocus();
+
+      try {
+        const next = await api.focusPane(workspaceId, paneId);
+        if (seq === focusSeqRef.current) {
+          applyServerSnapshot(next);
+          if (transferDomFocus) requestPaneFocus();
+        }
+      } catch (e) {
+        if (seq === focusSeqRef.current) {
+          setErrorBanner(String(e));
+        }
+      }
+    },
+    [applyServerSnapshot, commitSnap, requestPaneFocus]
   );
 
   const handleDirtyChange = useCallback((paneId: string, dirty: boolean) => {
@@ -500,6 +662,7 @@ export function App() {
       const nextTree = buildPresetTree(preset, orderedIds, measureCanvasViewport());
       const nextLayout: LayoutPreset = preset === "split70_30" ? "split70_30" : "split50_50";
       const paneOrder = getVisualLeafOrder(nextTree, activeWs.panes);
+      setActivePresetByWs((prev) => ({ ...prev, [activeWs.id]: preset }));
       commitWorkspaceLayoutState(activeWs.id, nextLayout, nextTree, { paneOrder });
     },
     [activeWs, activeLayoutTree, commitWorkspaceLayoutState]
@@ -529,6 +692,7 @@ export function App() {
       if (!activeWs || !activeLayoutTree) return;
       const nextTree = updateSplitRatio(activeLayoutTree, splitPath, ratioBp);
       const nextLayout = resolveNonFocusLayout(activeWs, lastSplitLayoutRef.current);
+      setActivePresetByWs((prev) => ({ ...prev, [activeWs.id]: null }));
       commitWorkspaceLayoutState(activeWs.id, nextLayout, nextTree, { debounce: true });
     },
     [activeWs, activeLayoutTree, commitWorkspaceLayoutState]
@@ -570,34 +734,292 @@ export function App() {
     [flushPendingPersist]
   );
 
-  // Global keyboard shortcuts
+  // Keep bounded workspace MRU list synchronized with active workspace & snapshot
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        setSidebarOpen((v) => !v);
-      } else if (e.ctrlKey && e.altKey && (e.key === "[" || e.key === "]")) {
-        if (snap && snap.workspaces.length > 1 && activeWs) {
-          e.preventDefault();
-          const idx = snap.workspaces.findIndex((w) => w.id === activeWs.id);
-          const delta = e.key === "]" ? 1 : -1;
-          const nextIdx = (idx + delta + snap.workspaces.length) % snap.workspaces.length;
-          void handleSwitchWorkspace(snap.workspaces[nextIdx].id);
+    if (!snap) return;
+    setWorkspaceMru((prev) =>
+      reconcileWorkspaceMru(prev, snap.workspaces, activeWs?.id ?? null)
+    );
+  }, [snap, activeWs?.id]);
+
+  const commitWorkspaceSwitcher = useCallback(
+    (workspaceId: string) => {
+      setSwitcherState({ open: false, order: [], index: 0 });
+      if (workspaceId && workspaceId !== activeWs?.id) {
+        void handleSwitchWorkspace(workspaceId);
+      } else {
+        requestPaneFocus();
+      }
+    },
+    [activeWs?.id, handleSwitchWorkspace, requestPaneFocus]
+  );
+
+  const cancelWorkspaceSwitcher = useCallback(() => {
+    setSwitcherState({ open: false, order: [], index: 0 });
+    requestPaneFocus();
+  }, [requestPaneFocus]);
+
+  // Keep latest shortcut context in a ref so global listeners attach once with zero teardown gaps.
+  const nonPaletteModalOpen =
+    newWsOpen ||
+    usageOpen ||
+    appsOpen ||
+    settingsOpen ||
+    customizeWorkspaceId !== null ||
+    deactivateCandidate !== null ||
+    closeCandidate !== null ||
+    removeCandidate !== null;
+
+  const shortcutCtxRef = useRef({
+    activeWs,
+    activeLayoutTree,
+    snap,
+    workspaceMru,
+    paletteOpen,
+    nonPaletteModalOpen,
+    handleSwitchWorkspace,
+    handleFocusPane,
+    handleToggleFocus,
+    requestPaneFocus,
+    commitWorkspaceSwitcher,
+    cancelWorkspaceSwitcher,
+  });
+  shortcutCtxRef.current = {
+    activeWs,
+    activeLayoutTree,
+    snap,
+    workspaceMru,
+    paletteOpen,
+    nonPaletteModalOpen,
+    handleSwitchWorkspace,
+    handleFocusPane,
+    handleToggleFocus,
+    requestPaneFocus,
+    commitWorkspaceSwitcher,
+    cancelWorkspaceSwitcher,
+  };
+
+  // Global keyboard shortcuts (capture phase so Cockpit chords don't double-fire into xterm.js)
+  // plus forwarded shortcuts from native child browser webviews (`browser-shortcut`).
+  useEffect(() => {
+    type ShortcutEvent = {
+      type: string;
+      key: string;
+      code?: string;
+      ctrlKey: boolean;
+      shiftKey: boolean;
+      altKey: boolean;
+      metaKey: boolean;
+      repeat?: boolean;
+      preventDefault?: () => void;
+      stopPropagation?: () => void;
+    };
+
+    const handleKeyDown = (e: ShortcutEvent) => {
+      const ctx = shortcutCtxRef.current;
+
+      // Active deferred MRU workspace switcher intercepts navigation until Ctrl keyup / Enter / Esc
+      if (switcherRef.current.open) {
+        const current = switcherRef.current;
+        if (e.key === "Tab" || e.code === "Tab") {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const delta = e.shiftKey ? -1 : 1;
+          const nextIdx =
+            (current.index + delta + current.order.length) % current.order.length;
+          setSwitcherState({ ...current, index: nextIdx });
+          return;
         }
-      } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "r") {
-        e.preventDefault();
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const delta = e.key === "ArrowDown" ? 1 : -1;
+          const nextIdx =
+            (current.index + delta + current.order.length) % current.order.length;
+          setSwitcherState({ ...current, index: nextIdx });
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          ctx.cancelWorkspaceSwitcher();
+          return;
+        }
+        if (e.key === "Enter") {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const chosenId = current.order[current.index];
+          if (chosenId) ctx.commitWorkspaceSwitcher(chosenId);
+          else ctx.cancelWorkspaceSwitcher();
+          return;
+        }
+        // If Control keyup was missed while focus shifted, recover instead of trapping shortcuts.
+        if (!e.ctrlKey) {
+          ctx.cancelWorkspaceSwitcher();
+        } else {
+          return;
+        }
+      }
+
+      const action = classifyGlobalShortcut(e);
+      if (!action) return;
+
+      if (action.type === "toggle-palette") {
+        if (ctx.nonPaletteModalOpen) return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (e.repeat) return;
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
+      if (ctx.nonPaletteModalOpen || ctx.paletteOpen) return;
+
+      const liveSnap = snapRef.current ?? ctx.snap;
+      const liveWs = liveSnap?.active_workspace_id
+        ? (liveSnap.workspaces.find((w) => w.id === liveSnap.active_workspace_id) ?? null)
+        : null;
+
+      if (action.type === "toggle-sidebar") {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (e.repeat) return;
+        setSidebarOpen((v) => !v);
+      } else if (action.type === "workspace-switcher") {
+        if (liveSnap && liveSnap.workspaces.length > 1) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const order = reconcileWorkspaceMru(
+            ctx.workspaceMru,
+            liveSnap.workspaces,
+            liveWs?.id ?? null
+          );
+          const initialIdx = action.delta === 1 ? 1 : order.length - 1;
+          setSwitcherState({ open: true, order, index: initialIdx });
+        }
+      } else if (action.type === "workspace-jump") {
+        const target = liveSnap?.workspaces[action.index];
+        if (target) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          if (e.repeat) return;
+          if (target.id !== liveWs?.id) {
+            void ctx.handleSwitchWorkspace(target.id);
+          } else {
+            ctx.requestPaneFocus();
+          }
+        }
+      } else if (action.type === "pane-focus-dir") {
+        if (liveWs && liveWs.panes.length > 1) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const targetId =
+            liveWs.layout === "focus"
+              ? cyclePane(
+                  ctx.activeLayoutTree,
+                  liveWs.panes,
+                  liveWs.focused_pane_id,
+                  action.direction === "left" || action.direction === "up" ? -1 : 1
+                )
+              : findAdjacentPane(
+                  ctx.activeLayoutTree,
+                  liveWs.panes,
+                  liveWs.focused_pane_id,
+                  action.direction,
+                  measureCanvasViewport()
+                );
+          if (targetId) {
+            void ctx.handleFocusPane(liveWs.id, targetId, true);
+          }
+        }
+      } else if (action.type === "pane-cycle") {
+        if (liveWs && liveWs.panes.length > 1) {
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          const targetId = cyclePane(
+            ctx.activeLayoutTree,
+            liveWs.panes,
+            liveWs.focused_pane_id,
+            action.delta
+          );
+          if (targetId) {
+            void ctx.handleFocusPane(liveWs.id, targetId, true);
+          }
+        }
+      } else if (action.type === "open-usage") {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (e.repeat) return;
         setUsageOpen(true);
-      } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        handleToggleFocus();
+      } else if (action.type === "toggle-focus") {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (e.repeat) return;
+        ctx.handleToggleFocus();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeWs, snap, handleOpenPane, handleSwitchWorkspace, handleToggleFocus]);
+
+    const handleKeyUp = (e: ShortcutEvent) => {
+      if (!switcherRef.current.open) return;
+      if (isControlReleaseEvent(e)) {
+        const current = switcherRef.current;
+        const chosenId = current.order[current.index];
+        if (chosenId) shortcutCtxRef.current.commitWorkspaceSwitcher(chosenId);
+        else shortcutCtxRef.current.cancelWorkspaceSwitcher();
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (switcherRef.current.open) {
+        shortcutCtxRef.current.cancelWorkspaceSwitcher();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden && switcherRef.current.open) {
+        shortcutCtxRef.current.cancelWorkspaceSwitcher();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keyup", handleKeyUp, true);
+    window.addEventListener("blur", onWindowBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let unlistenBrowserShortcut: (() => void) | undefined;
+    let disposed = false;
+    void listen<BrowserShortcutPayload>("browser-shortcut", (ev) => {
+      const p = ev.payload;
+      if (!p) return;
+      const synthetic: ShortcutEvent = {
+        type: p.event_type,
+        key: p.key,
+        code: p.code,
+        ctrlKey: p.ctrl_key,
+        shiftKey: p.shift_key,
+        altKey: p.alt_key,
+        metaKey: p.meta_key,
+        repeat: p.repeat,
+      };
+      if (p.event_type === "keyup") {
+        handleKeyUp(synthetic);
+      } else {
+        handleKeyDown(synthetic);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenBrowserShortcut = fn;
+    });
+
+    return () => {
+      disposed = true;
+      unlistenBrowserShortcut?.();
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keyup", handleKeyUp, true);
+      window.removeEventListener("blur", onWindowBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     if (!snap) return [];
@@ -624,6 +1046,38 @@ export function App() {
         });
       });
       list.push(
+        {
+          id: "pane-next",
+          group: "Panes",
+          label: "Focus Next Pane",
+          hint: "Ctrl+Alt+]",
+          icon: "terminal",
+          run: () => {
+            const targetId = cyclePane(
+              activeLayoutTree,
+              activeWs.panes,
+              activeWs.focused_pane_id,
+              1
+            );
+            if (targetId) void handleFocusPane(activeWs.id, targetId, true);
+          },
+        },
+        {
+          id: "pane-prev",
+          group: "Panes",
+          label: "Focus Previous Pane",
+          hint: "Ctrl+Alt+[",
+          icon: "terminal",
+          run: () => {
+            const targetId = cyclePane(
+              activeLayoutTree,
+              activeWs.panes,
+              activeWs.focused_pane_id,
+              -1
+            );
+            if (targetId) void handleFocusPane(activeWs.id, targetId, true);
+          },
+        },
         {
           id: "new-term",
           group: "Panes",
@@ -713,9 +1167,11 @@ export function App() {
   }, [
     snap,
     activeWs,
+    activeLayoutTree,
     sidebarOpen,
     theme,
     handleOpenPane,
+    handleFocusPane,
     handleSwitchWorkspace,
     handleApplyLayoutPreset,
     handleEqualizeLayout,
@@ -739,8 +1195,18 @@ export function App() {
     appsOpen ||
     settingsOpen ||
     usageOpen ||
+    customizeWorkspaceId !== null ||
+    deactivateCandidate !== null ||
     closeCandidate !== null ||
     removeCandidate !== null;
+
+  const customizeWorkspace = useMemo(
+    () => snap?.workspaces.find((w) => w.id === customizeWorkspaceId) ?? null,
+    [snap, customizeWorkspaceId]
+  );
+  const customizeWsIndex = customizeWorkspace
+    ? (snap?.workspaces.findIndex((w) => w.id === customizeWorkspace.id) ?? -1)
+    : -1;
 
   return (
     <div
@@ -778,6 +1244,7 @@ export function App() {
         onNewWorkspace={() => setNewWsOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenPane={(kind, forceNew, title = null) => void handleOpenPane(kind, forceNew, title)}
+        activePresetId={activeWs ? (activePresetByWs[activeWs.id] ?? null) : null}
         onApplyLayoutPreset={handleApplyLayoutPreset}
         onEqualizeLayout={handleEqualizeLayout}
         onToggleFocus={handleToggleFocus}
@@ -795,6 +1262,10 @@ export function App() {
           onNewWorkspace={() => setNewWsOpen(true)}
           onSwitchWorkspace={handleSwitchWorkspace}
           onRenameWorkspace={handleRenameWorkspace}
+          onReorderWorkspaces={handleReorderWorkspaces}
+          onCustomizeWorkspace={(ws) => setCustomizeWorkspaceId(ws.id)}
+          onParkWorkspaceIdle={(ws) => void handleParkWorkspaceIdle(ws)}
+          onDeactivateWorkspace={(ws) => void handleDeactivateWorkspace(ws, false)}
           onRequestRemoveWorkspace={(ws) => void handleRequestRemoveWorkspace(ws)}
           onFocusPane={handleFocusPane}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
@@ -807,6 +1278,10 @@ export function App() {
         {/* COCKPIT CANVAS */}
         <CockpitCanvas
           workspace={activeWs}
+          workspaces={snap?.workspaces ?? []}
+          asleepWorkspaceIds={asleepWorkspaceIds}
+          onSelectWorkspace={handleSwitchWorkspace}
+          onOpenPalette={() => setPaletteOpen(true)}
           visiblePanes={visiblePanes}
           layoutTree={activeLayoutTree}
           onUpdateSplitRatio={handleUpdateSplitRatio}
@@ -823,6 +1298,7 @@ export function App() {
             void handleOpenPane({ type: "terminal", shell_id: null }, true)
           }
           onFocusPane={(paneId) => activeWs && void handleFocusPane(activeWs.id, paneId)}
+          focusRequestSeq={focusRequestSeq}
           onToggleFocus={handleToggleFocus}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenFile={(path) =>
@@ -846,12 +1322,27 @@ export function App() {
         open={paletteOpen}
         actions={paletteActions}
         onClose={() => setPaletteOpen(false)}
+        onFallbackFocus={requestPaneFocus}
+      />
+
+      <WorkspaceSwitcher
+        open={switcherState.open}
+        workspaces={switcherState.order
+          .map((id) => snap?.workspaces.find((w) => w.id === id))
+          .filter((w): w is DesktopWorkspace => Boolean(w))}
+        activeWorkspaceId={activeWs?.id ?? null}
+        selectedIndex={switcherState.index}
+        asleepWorkspaceIds={asleepWorkspaceIds}
+        onSelectIndex={(idx) => setSwitcherState((s) => ({ ...s, index: idx }))}
+        onCommit={commitWorkspaceSwitcher}
+        onCancel={cancelWorkspaceSwitcher}
       />
 
       <NewWorkspaceModal
         open={newWsOpen}
         suggestions={snap?.suggested_folders ?? []}
         onClose={() => setNewWsOpen(false)}
+        onFallbackFocus={requestPaneFocus}
         onBrowseFolder={() => api.pickWorkspaceFolder()}
         onCreate={async (rootDir, name) => {
           const next = await api.createWorkspace(rootDir, name);
@@ -864,6 +1355,7 @@ export function App() {
         workspace={activeWs}
         integrations={snap?.integrations ?? []}
         onClose={() => setAppsOpen(false)}
+        onFallbackFocus={requestPaneFocus}
         onLaunchTool={(toolId) =>
           void api
             .launchIntegration(toolId, activeWs?.root_dir ?? null)
@@ -876,6 +1368,7 @@ export function App() {
         targetTitle={closeCandidate?.pane.title ?? null}
         reason={closeCandidate?.reason}
         onCancel={() => setCloseCandidate(null)}
+        onFallbackFocus={requestPaneFocus}
         onConfirm={() => {
           if (activeWs && closeCandidate) {
             const { pane } = closeCandidate;
@@ -906,6 +1399,7 @@ export function App() {
         paneCount={removeCandidate?.workspace.panes.length ?? 0}
         activeProcessCount={removeCandidate?.activeProcessCount ?? 0}
         onCancel={() => setRemoveCandidate(null)}
+        onFallbackFocus={requestPaneFocus}
         onConfirm={() => {
           if (removeCandidate) {
             void api
@@ -917,9 +1411,22 @@ export function App() {
         }}
       />
 
+      <DeactivateWorkspaceModal
+        workspaceName={deactivateCandidate?.workspace.name ?? null}
+        blockers={deactivateCandidate?.blockers ?? []}
+        onCancel={() => setDeactivateCandidate(null)}
+        onFallbackFocus={requestPaneFocus}
+        onForceSleep={() => {
+          if (deactivateCandidate) {
+            void handleDeactivateWorkspace(deactivateCandidate.workspace, true);
+          }
+        }}
+      />
+
       <TonyUsageModal
         open={usageOpen}
         onClose={() => setUsageOpen(false)}
+        onFallbackFocus={requestPaneFocus}
         telemetry={telemetry}
         activeWorkspaceId={activeWs?.id ?? null}
         onSwitchWorkspace={handleSwitchWorkspace}
@@ -932,6 +1439,36 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onClose={() => setSettingsOpen(false)}
+        onFallbackFocus={requestPaneFocus}
+      />
+
+      <WorkspaceAppearanceModal
+        workspace={customizeWorkspace}
+        state={
+          customizeWorkspace
+            ? resolveWorkspaceActivityState(
+                customizeWorkspace.id,
+                activeWs?.id ?? null,
+                asleepWorkspaceIds
+              )
+            : "idle"
+        }
+        canMoveUp={customizeWsIndex > 0}
+        canMoveDown={
+          customizeWsIndex >= 0 && customizeWsIndex < (snap?.workspaces.length ?? 0) - 1
+        }
+        onMove={(delta) => {
+          if (!snap || !customizeWorkspace || customizeWsIndex < 0) return;
+          const nextIdx = customizeWsIndex + delta;
+          if (nextIdx < 0 || nextIdx >= snap.workspaces.length) return;
+          const ids = snap.workspaces.map((w) => w.id);
+          const [moved] = ids.splice(customizeWsIndex, 1);
+          ids.splice(nextIdx, 0, moved);
+          void handleReorderWorkspaces(ids);
+        }}
+        onSave={handleUpdateWorkspaceAppearance}
+        onClose={() => setCustomizeWorkspaceId(null)}
+        onFallbackFocus={requestPaneFocus}
       />
     </div>
   );

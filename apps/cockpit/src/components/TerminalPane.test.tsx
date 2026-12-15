@@ -1,32 +1,105 @@
 import { StrictMode } from "react";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalPane } from "./TerminalPane";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 
-const terminalInstances: Array<{
+interface MockTerminalRecord {
   writes: string[];
+  pasted: string[];
   disposed: boolean;
-}> = [];
+  selection: string;
+  keyHandler: ((ev: KeyboardEvent) => boolean) | null;
+  oscHandlers: Map<number, (data: string) => boolean>;
+  dataListeners: Set<(data: string) => void>;
+  modes: { bracketedPasteMode: boolean; mouseTrackingMode: string };
+  textarea: HTMLTextAreaElement;
+  selectAllCount: number;
+  clearCount: number;
+}
+
+const terminalInstances: MockTerminalRecord[] = [];
 
 vi.mock("@xterm/xterm", () => {
   class MockTerminal {
     cols = 80;
     rows = 24;
     options: Record<string, unknown> = {};
-    private instance: { writes: string[]; disposed: boolean };
+    private instance: MockTerminalRecord;
+    modes: { bracketedPasteMode: boolean; mouseTrackingMode: string };
+    textarea: HTMLTextAreaElement;
+    parser: {
+      registerOscHandler: (
+        ident: number,
+        cb: (data: string) => boolean
+      ) => { dispose: () => void };
+    };
 
     constructor() {
-      this.instance = { writes: [], disposed: false };
+      const textarea = document.createElement("textarea");
+      const modes = { bracketedPasteMode: true, mouseTrackingMode: "none" };
+      const oscHandlers = new Map<number, (data: string) => boolean>();
+      this.modes = modes;
+      this.textarea = textarea;
+      this.instance = {
+        writes: [],
+        pasted: [],
+        disposed: false,
+        selection: "",
+        keyHandler: null,
+        oscHandlers,
+        dataListeners: new Set(),
+        modes,
+        textarea,
+        selectAllCount: 0,
+        clearCount: 0,
+      };
+      this.parser = {
+        registerOscHandler: (ident, cb) => {
+          oscHandlers.set(ident, cb);
+          return {
+            dispose: () => {
+              oscHandlers.delete(ident);
+            },
+          };
+        },
+      };
       terminalInstances.push(this.instance);
     }
 
     loadAddon() {}
     open() {}
     focus() {}
-    onData() {
-      return { dispose: vi.fn() };
+    getSelection() {
+      return this.instance.selection;
+    }
+    selectAll() {
+      this.instance.selectAllCount += 1;
+    }
+    clear() {
+      this.instance.clearCount += 1;
+    }
+    attachCustomKeyEventHandler(cb: (ev: KeyboardEvent) => boolean) {
+      this.instance.keyHandler = cb;
+    }
+    paste(data: string) {
+      this.instance.pasted.push(data);
+      const normalized = data.replace(/\r?\n/g, "\r");
+      const payload = this.modes.bracketedPasteMode
+        ? `\x1b[200~${normalized}\x1b[201~`
+        : normalized;
+      for (const listener of this.instance.dataListeners) {
+        listener(payload);
+      }
+    }
+    onData(cb: (data: string) => void) {
+      this.instance.dataListeners.add(cb);
+      return {
+        dispose: vi.fn(() => {
+          this.instance.dataListeners.delete(cb);
+        }),
+      };
     }
     write(data: Uint8Array | string) {
       if (this.instance.disposed) return;
@@ -80,6 +153,8 @@ vi.mock("../types", async (importOriginal) => {
       ensurePtyStarted: vi.fn(),
       ptyWrite: vi.fn().mockResolvedValue(undefined),
       ptyResize: vi.fn().mockResolvedValue(undefined),
+      clipboardReadText: vi.fn(),
+      clipboardWriteText: vi.fn().mockResolvedValue(undefined),
     },
   };
 });
@@ -329,5 +404,134 @@ describe("TerminalPane startup and remount behavior", () => {
       cancelRafSpy.mockRestore();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
+  beforeEach(() => {
+    terminalInstances.length = 0;
+    listeners.clear();
+    vi.clearAllMocks();
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({
+      started: true,
+      backlog_b64: "",
+      restored_b64: "",
+    });
+    vi.mocked(api.clipboardWriteText).mockResolvedValue(undefined);
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  it("blocks Ctrl+Shift+C with empty selection from falling through as SIGINT", async () => {
+    render(<TerminalPane paneId="pane-copy-empty" focused={true} theme="dark" />);
+    await waitFor(() => expect(terminalInstances).toHaveLength(1));
+
+    const inst = terminalInstances[0];
+    inst.selection = "";
+    const ev = new KeyboardEvent("keydown", {
+      key: "C",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    const handled = inst.keyHandler?.(ev);
+    expect(handled).toBe(false);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(api.clipboardWriteText).not.toHaveBeenCalled();
+    expect(api.ptyWrite).not.toHaveBeenCalled();
+  });
+
+  it("copies selection via native clipboard on Ctrl+Shift+C and pastes via term.paste() with bracketed paste", async () => {
+    let osClipboard = "";
+    vi.mocked(api.clipboardWriteText).mockImplementation(async (text) => {
+      osClipboard = text;
+    });
+    vi.mocked(api.clipboardReadText).mockImplementation(async () => osClipboard);
+
+    // Cross-pane scenario: AI agent pane A -> terminal pane B
+    render(
+      <div>
+        <TerminalPane paneId="pane-agent-a" focused={true} theme="dark" />
+        <TerminalPane paneId="pane-term-b" focused={false} theme="dark" />
+      </div>
+    );
+    await waitFor(() => expect(terminalInstances).toHaveLength(2));
+
+    const agentInst = terminalInstances[0];
+    const termInst = terminalInstances[1];
+    agentInst.selection = "line one\nline two";
+
+    const copyEv = new KeyboardEvent("keydown", {
+      key: "C",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    expect(agentInst.keyHandler?.(copyEv)).toBe(false);
+    await waitFor(() => expect(osClipboard).toBe("line one\nline two"));
+
+    const pasteEv = new KeyboardEvent("keydown", {
+      key: "V",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    expect(termInst.keyHandler?.(pasteEv)).toBe(false);
+
+    await waitFor(() => expect(termInst.pasted).toEqual(["line one\nline two"]));
+    await waitFor(() => {
+      const calls = vi.mocked(api.ptyWrite).mock.calls.filter((c) => c[0] === "pane-term-b");
+      expect(calls).toHaveLength(1);
+      expect(atob(calls[0][1])).toBe("\x1b[200~line one\rline two\x1b[201~");
+    });
+
+    // Immediate native paste event on textarea must be suppressed to avoid double-paste
+    const nativePaste = new Event("paste", { cancelable: true });
+    termInst.textarea.dispatchEvent(nativePaste);
+    expect(nativePaste.defaultPrevented).toBe(true);
+  });
+
+  it("handles OSC 52 writes from AI agents and rejects OSC 52 read queries", async () => {
+    render(<TerminalPane paneId="pane-osc52" focused={true} theme="dark" />);
+    await waitFor(() => expect(terminalInstances).toHaveLength(1));
+
+    const osc52 = terminalInstances[0].oscHandlers.get(52);
+    expect(osc52).toBeDefined();
+
+    // Read query must NOT touch clipboard
+    expect(osc52?.("c;?")).toBe(true);
+    expect(api.clipboardWriteText).not.toHaveBeenCalled();
+
+    // Write payload copies to native clipboard
+    expect(osc52?.(`c;${btoa("copied-by-agent")}`)).toBe(true);
+    await waitFor(() => expect(api.clipboardWriteText).toHaveBeenCalledWith("copied-by-agent"));
+  });
+
+  it("shows a custom terminal context menu with Shift+drag hint in mouse mode", async () => {
+    vi.mocked(api.clipboardReadText).mockResolvedValue("from-menu");
+    const { container } = render(
+      <TerminalPane paneId="pane-ctx" focused={true} theme="dark" />
+    );
+    await waitFor(() => expect(terminalInstances).toHaveLength(1));
+
+    const inst = terminalInstances[0];
+    inst.selection = "";
+    inst.modes.mouseTrackingMode = "sgr";
+
+    const xtermHost = container.querySelector(".min-h-0.flex-1.w-full.overflow-hidden");
+    expect(xtermHost).not.toBeNull();
+    fireEvent.contextMenu(xtermHost!, { clientX: 40, clientY: 40 });
+
+    const menu = screen.getByRole("menu", { name: "Terminal actions" });
+    expect(menu).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Copy/i })).toBeDisabled();
+    expect(screen.getByText(/Hold Shift \+ drag to select text/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /Paste/i }));
+    await waitFor(() => expect(inst.pasted).toEqual(["from-menu"]));
+    expect(screen.queryByRole("menu", { name: "Terminal actions" })).not.toBeInTheDocument();
   });
 });

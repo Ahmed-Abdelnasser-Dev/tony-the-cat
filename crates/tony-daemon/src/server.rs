@@ -193,13 +193,23 @@ async fn handle_client<K: KittyPort + 'static>(
                     let _ = tx.send(snap);
                 }
             }
-            Ok(snap) = async {
+            recv_res = async {
                 match sub_rx.as_mut() {
                     Some(rx) => rx.recv().await,
                     None => std::future::pending().await,
                 }
             } => {
-                write_response(&mut write_half, &DaemonResponse::Snapshot(snap)).await?;
+                match recv_res {
+                    Ok(snap) => {
+                        write_response(&mut write_half, &DaemonResponse::Snapshot(snap)).await?;
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // Catch up with the latest snapshot instead of disabling the branch.
+                        let snap = engine.lock().expect("daemon engine mutex").snapshot();
+                        write_response(&mut write_half, &DaemonResponse::Snapshot(snap)).await?;
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
     }

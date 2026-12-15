@@ -34,6 +34,8 @@ pub const NEW_TAB_EVENT: &str = "browser-new-tab-requested";
 pub const FIND_RESULT_EVENT: &str = "browser-find-result";
 /// Event emitted to the `main` webview when a hidden tab's webview was destroyed to free memory.
 pub const TAB_SLEPT_EVENT: &str = "browser-tab-slept";
+/// Event emitted to the `main` webview when a global Cockpit shortcut is pressed inside a child browser webview.
+pub const SHORTCUT_EVENT: &str = "browser-shortcut";
 
 const LABEL_PREFIX: &str = "browser-";
 const TAB_SEPARATOR: &str = "__";
@@ -48,13 +50,8 @@ pub const MAX_ZOOM: f64 = 2.5;
 /// Communicates strictly over native WebView2 / WebKitGTK postMessage channels
 /// without touching Tauri IPC.
 const INITIALIZATION_SCRIPT: &str = r#"(() => {
-  if (window.top !== window.self) return;
-  let lastHref = null;
-  const send = (href) => {
-    if (!href || href === lastHref || href.length > 16384) return;
-    if (!/^(https?:|data:image\/)/i.test(href)) return;
-    lastHref = href;
-    const payload = JSON.stringify({ type: "favicon", href });
+  const postMsg = (obj) => {
+    const payload = JSON.stringify(obj);
     try {
       if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
         window.chrome.webview.postMessage(payload);
@@ -67,6 +64,86 @@ const INITIALIZATION_SCRIPT: &str = r#"(() => {
         window.webkit.messageHandlers.tonyBrowser.postMessage(payload);
       }
     } catch (_) {}
+  };
+
+  const isGlobalShortcut = (e) => {
+    const keyLower = (e.key || "").toLowerCase();
+    const code = e.code || "";
+    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || code === "Tab")) return true;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (code === "KeyK" || keyLower === "k")) return true;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (code === "KeyB" || keyLower === "b")) return true;
+    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
+      if (
+        e.key === "ArrowLeft" || code === "ArrowLeft" ||
+        e.key === "ArrowRight" || code === "ArrowRight" ||
+        e.key === "ArrowUp" || code === "ArrowUp" ||
+        e.key === "ArrowDown" || code === "ArrowDown" ||
+        e.key === "[" || code === "BracketLeft" ||
+        e.key === "]" || code === "BracketRight" ||
+        code === "KeyR" || keyLower === "r" ||
+        code === "KeyF" || keyLower === "f" ||
+        /^(?:Digit|Numpad)[1-9]$/.test(code) ||
+        /^[1-9]$/.test(e.key || "")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let forwardedCtrlTab = false;
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (!isGlobalShortcut(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || e.code === "Tab")) {
+        forwardedCtrlTab = true;
+      }
+      postMsg({
+        type: "shortcut",
+        event_type: "keydown",
+        key: String(e.key || "").slice(0, 64),
+        code: String(e.code || "").slice(0, 64),
+        ctrl_key: Boolean(e.ctrlKey),
+        shift_key: Boolean(e.shiftKey),
+        alt_key: Boolean(e.altKey),
+        meta_key: Boolean(e.metaKey),
+        repeat: Boolean(e.repeat),
+      });
+    },
+    true
+  );
+  window.addEventListener(
+    "keyup",
+    (e) => {
+      if (!forwardedCtrlTab) return;
+      if (e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight" || !e.ctrlKey) {
+        forwardedCtrlTab = false;
+        postMsg({
+          type: "shortcut",
+          event_type: "keyup",
+          key: String(e.key || "").slice(0, 64),
+          code: String(e.code || "").slice(0, 64),
+          ctrl_key: Boolean(e.ctrlKey),
+          shift_key: Boolean(e.shiftKey),
+          alt_key: Boolean(e.altKey),
+          meta_key: Boolean(e.metaKey),
+          repeat: false,
+        });
+      }
+    },
+    true
+  );
+
+  if (window.top !== window.self) return;
+  let lastHref = null;
+  const send = (href) => {
+    if (!href || href === lastHref || href.length > 16384) return;
+    if (!/^(https?:|data:image\/)/i.test(href)) return;
+    lastHref = href;
+    postMsg({ type: "favicon", href });
   };
   const readFavicon = () => {
     try {
@@ -175,6 +252,18 @@ pub struct BrowserTabSleptPayload {
     pub tab_id: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserShortcutPayload {
+    pub event_type: String,
+    pub key: String,
+    pub code: String,
+    pub ctrl_key: bool,
+    pub shift_key: bool,
+    pub alt_key: bool,
+    pub meta_key: bool,
+    pub repeat: bool,
+}
+
 #[derive(Default)]
 struct NavCaps {
     loading: AtomicBool,
@@ -222,11 +311,11 @@ fn workspace_of_pane<R: Runtime>(app: &AppHandle<R>, pane_id: &str) -> Option<St
 /// Destroys a hidden tab's webview to free its renderer, notes it `Asleep`, and
 /// tells the UI so the next show recreates it from the saved URL.
 pub fn sleep_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
-    if let Some(webview) = webview_for(app, pane_id, tab_id) {
-        if webview.close().is_err() {
-            // Still alive: leave state unchanged and tell nobody it slept.
-            return;
-        }
+    if let Some(webview) = webview_for(app, pane_id, tab_id)
+        && webview.close().is_err()
+    {
+        // Still alive: leave state unchanged and tell nobody it slept.
+        return;
     }
     if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(app, pane_id)) {
         mm.note_state(&tab_resource_id(&ws, pane_id, tab_id), LifecycleState::Asleep);
@@ -312,6 +401,28 @@ fn thaw_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
 enum WebMessage {
     Favicon { href: String },
     FindResult { active_match: u32, total_matches: u32 },
+    Shortcut {
+        event_type: String,
+        key: String,
+        #[serde(default)]
+        code: String,
+        #[serde(default)]
+        ctrl_key: bool,
+        #[serde(default)]
+        shift_key: bool,
+        #[serde(default)]
+        alt_key: bool,
+        #[serde(default)]
+        meta_key: bool,
+        #[serde(default)]
+        repeat: bool,
+    },
+}
+
+pub fn focus_main_webview<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_focus();
+    }
 }
 
 fn sanitize_label_part(raw: &str) -> String {
@@ -478,6 +589,38 @@ fn handle_web_message<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &st
                     tab_id: tab_id.to_string(),
                     active_match,
                     total_matches,
+                },
+            );
+        }
+        WebMessage::Shortcut {
+            event_type,
+            key,
+            code,
+            ctrl_key,
+            shift_key,
+            alt_key,
+            meta_key,
+            repeat,
+        } => {
+            if !matches!(event_type.as_str(), "keydown" | "keyup") {
+                return;
+            }
+            if key.len() > 64 || code.len() > 64 {
+                return;
+            }
+            focus_main_webview(app);
+            let _ = app.emit_to(
+                "main",
+                SHORTCUT_EVENT,
+                BrowserShortcutPayload {
+                    event_type,
+                    key,
+                    code,
+                    ctrl_key,
+                    shift_key,
+                    alt_key,
+                    meta_key,
+                    repeat,
                 },
             );
         }
@@ -711,6 +854,7 @@ pub async fn browser_set_bounds(
     tab_id: String,
     bounds: Bounds,
 ) -> Result<(), String> {
+    let _guard = SHOW_LOCK.lock().await;
     match webview_for(&app, &pane_id, &tab_id) {
         Some(webview) => place(&webview, sanitize_bounds(bounds)),
         None => Ok(()),
@@ -723,16 +867,19 @@ pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Re
     if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(&app, &pane_id)) {
         mm.note_hidden(&tab_resource_id(&ws, &pane_id, &tab_id), std::time::Instant::now());
     }
-    match webview_for(&app, &pane_id, &tab_id) {
+    let res = match webview_for(&app, &pane_id, &tab_id) {
         Some(webview) => webview.hide().map_err(|e| e.to_string()),
         None => Ok(()),
-    }
+    };
+    focus_main_webview(&app);
+    res
 }
 
 #[tauri::command]
 pub async fn browser_hide_pane(app: AppHandle, pane_id: String) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
     hide_pane_siblings(&app, &pane_id, None);
+    focus_main_webview(&app);
     Ok(())
 }
 
@@ -1384,8 +1531,10 @@ mod linux_hooks {
     use super::{
         BrowserFindResultPayload, BrowserLoadErrorPayload, BrowserNavPayload, ErrorCategory,
         FIND_RESULT_EVENT, LOAD_ERROR_EVENT, NAV_EVENT, NavCaps, classify_error_code,
-        handle_web_message,
+        handle_web_message, tab_resource_id, workspace_of_pane,
     };
+    use crate::memory::MemoryManager;
+    use tauri::Manager;
 
     pub fn attach<R: Runtime>(
         inner: &WebView,
@@ -1539,6 +1688,19 @@ mod linux_hooks {
             let _ = ucm.register_script_message_handler("tonyBrowser");
         }
 
+        let audio_app = app.clone();
+        let audio_pane = pane_id.clone();
+        let audio_tab = tab_id.clone();
+        inner.connect_is_playing_audio_notify(move |wv| {
+            let playing = wv.is_playing_audio();
+            if let (Some(mm), Some(ws)) = (
+                audio_app.try_state::<MemoryManager>(),
+                workspace_of_pane(&audio_app, &audio_pane),
+            ) {
+                mm.note_audio(&tab_resource_id(&ws, &audio_pane, &audio_tab), playing);
+            }
+        });
+
         if let Some(fc) = inner.find_controller() {
             let total_matches = Arc::new(AtomicU32::new(0));
 
@@ -1565,7 +1727,12 @@ mod linux_hooks {
             let fc_found_pane = pane_id.clone();
             let fc_found_tab = tab_id.clone();
             fc.connect_found_text(move |_fc, match_count| {
-                let total = fc_found_total.load(Ordering::Relaxed).max(match_count);
+                let total = if match_count > 0 {
+                    fc_found_total.store(match_count, Ordering::Relaxed);
+                    match_count
+                } else {
+                    fc_found_total.load(Ordering::Relaxed)
+                };
                 let _ = fc_found_app.emit_to(
                     "main",
                     FIND_RESULT_EVENT,
@@ -1602,7 +1769,9 @@ mod linux_hooks {
 #[cfg(target_os = "linux")]
 mod gtk_layer {
     use std::cell::RefCell;
+    use std::collections::HashMap;
 
+    use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
     use webkit2gtk::WebView;
 
@@ -1612,6 +1781,25 @@ mod gtk_layer {
         /// Overlay that holds the main webview as its main child and every
         /// browser webview as a positioned overlay child. Main thread only.
         static OVERLAY: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
+        /// Exact overlay allocation rectangles keyed by widget pointer.
+        /// Using `connect_get_child_position` avoids `set_size_request` (which
+        /// locks GTKApplicationWindow's minimum size on Wayland/X11) and avoids
+        /// RTL flipping from `set_margin_start`.
+        static CHILD_BOUNDS: RefCell<HashMap<usize, gtk::Rectangle>> = RefCell::new(HashMap::new());
+    }
+
+    fn widget_key(widget: &gtk::Widget) -> usize {
+        let ptr: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
+        ptr as usize
+    }
+
+    fn to_rect(bounds: Bounds) -> gtk::Rectangle {
+        gtk::Rectangle::new(
+            bounds.x.round() as i32,
+            bounds.y.round() as i32,
+            (bounds.width.round() as i32).max(1),
+            (bounds.height.round() as i32).max(1),
+        )
     }
 
     fn overlay_for(child: &WebView) -> Option<gtk::Overlay> {
@@ -1624,6 +1812,10 @@ mod gtk_layer {
             let child_widget = child.upcast_ref::<gtk::Widget>();
             let main = vbox.children().into_iter().find(|w| w != child_widget)?;
             let overlay = gtk::Overlay::new();
+            overlay.connect_get_child_position(|_overlay, widget| {
+                let key = widget_key(widget);
+                CHILD_BOUNDS.with(|map| map.borrow().get(&key).copied())
+            });
             vbox.remove(&main);
             overlay.add(&main);
             vbox.pack_start(&overlay, true, true, 0);
@@ -1642,17 +1834,32 @@ mod gtk_layer {
         {
             container.remove(child);
         }
-        child.set_halign(gtk::Align::Start);
-        child.set_valign(gtk::Align::Start);
+        // Keep minimum size request at 0 so the window can always be shrunk freely.
+        child.set_size_request(0, 0);
+        let key = widget_key(child.upcast_ref::<gtk::Widget>());
+        CHILD_BOUNDS.with(|map| {
+            map.borrow_mut().insert(key, to_rect(bounds));
+        });
+        child.connect_destroy(move |_| {
+            CHILD_BOUNDS.with(|map| {
+                map.borrow_mut().remove(&key);
+            });
+        });
         overlay.add_overlay(child);
-        place(child, bounds);
+        overlay.queue_allocate();
         child.show_all();
     }
 
     pub fn place(child: &WebView, bounds: Bounds) {
-        child.set_margin_start(bounds.x.round() as i32);
-        child.set_margin_top(bounds.y.round() as i32);
-        child.set_size_request(bounds.width.round() as i32, bounds.height.round() as i32);
+        let key = widget_key(child.upcast_ref::<gtk::Widget>());
+        CHILD_BOUNDS.with(|map| {
+            map.borrow_mut().insert(key, to_rect(bounds));
+        });
+        OVERLAY.with(|slot| {
+            if let Some(overlay) = slot.borrow().as_ref() {
+                overlay.queue_allocate();
+            }
+        });
     }
 }
 
@@ -1778,5 +1985,30 @@ mod tests {
         caps.failed.store(false, Ordering::Relaxed);
         caps.loading.store(true, Ordering::Relaxed);
         assert!(!caps.failed.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn shortcut_web_message_deserializes_from_child_webview() {
+        let raw = r#"{"type":"shortcut","event_type":"keydown","key":"k","code":"KeyK","ctrl_key":true,"shift_key":false,"alt_key":false,"meta_key":false,"repeat":false}"#;
+        let msg: WebMessage = serde_json::from_str(raw).expect("valid shortcut web message");
+        match msg {
+            WebMessage::Shortcut {
+                event_type,
+                key,
+                code,
+                ctrl_key,
+                shift_key,
+                alt_key,
+                meta_key,
+                repeat,
+            } => {
+                assert_eq!(event_type, "keydown");
+                assert_eq!(key, "k");
+                assert_eq!(code, "KeyK");
+                assert!(ctrl_key);
+                assert!(!shift_key && !alt_key && !meta_key && !repeat);
+            }
+            _ => panic!("expected WebMessage::Shortcut"),
+        }
     }
 }

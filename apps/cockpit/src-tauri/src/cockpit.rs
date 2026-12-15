@@ -141,6 +141,10 @@ pub struct DesktopWorkspace {
     /// Memory lifecycle: pins every resource of this Workspace awake.
     #[serde(default)]
     pub keep_awake: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub focused_pane_id: Option<String>,
     pub panes: Vec<DesktopPane>,
 }
@@ -209,6 +213,8 @@ impl CockpitManager {
                     layout: ws.layout,
                     layout_tree: ws.layout_tree.map(LayoutNode::normalized),
                     keep_awake: ws.keep_awake,
+                    icon: ws.icon,
+                    color: ws.color,
                     focused_pane_id,
                     panes,
                 }
@@ -240,6 +246,8 @@ impl CockpitManager {
                 layout: LayoutPreset::Split70_30,
                 layout_tree: None,
                 keep_awake: false,
+                icon: None,
+                color: None,
                 focused_pane_id: Some(pane_id.clone()),
                 panes: vec![DesktopPane {
                     id: pane_id,
@@ -253,10 +261,10 @@ impl CockpitManager {
             });
         }
 
-        let active_workspace_id = loaded
-            .active_workspace_id
-            .filter(|id| workspaces.iter().any(|w| &w.id == id))
-            .or_else(|| workspaces.first().map(|w| w.id.clone()));
+        // Cold launch starts in the resting "No active workspace" state so zero PTYs or
+        // browser webviews are spawned until the user explicitly opens a workspace.
+        let _ = loaded.active_workspace_id;
+        let active_workspace_id: Option<String> = None;
 
         let last_split_layout = workspaces
             .iter()
@@ -292,6 +300,8 @@ impl CockpitManager {
                 layout: ws.layout,
                 layout_tree: ws.layout_tree.clone(),
                 keep_awake: ws.keep_awake,
+                icon: ws.icon.clone(),
+                color: ws.color.clone(),
                 panes: ws
                     .panes
                     .iter()
@@ -353,6 +363,8 @@ impl CockpitManager {
             layout: LayoutPreset::Split70_30,
             layout_tree: None,
             keep_awake: false,
+            icon: None,
+            color: None,
             focused_pane_id: Some(pane_id.clone()),
             panes: vec![DesktopPane {
                 id: pane_id,
@@ -378,6 +390,44 @@ impl CockpitManager {
         }
         self.active_workspace_id = Some(workspace_id.to_string());
         self.persist()
+    }
+
+    pub fn set_active_workspace(&mut self, workspace_id: Option<&str>) -> anyhow::Result<()> {
+        if let Some(id) = workspace_id {
+            if !self.workspaces.iter().any(|w| w.id == id) {
+                anyhow::bail!("workspace not found: {id}");
+            }
+            self.active_workspace_id = Some(id.to_string());
+        } else {
+            self.active_workspace_id = None;
+        }
+        self.persist()
+    }
+
+    /// Picks the next awake (non-asleep) workspace in sidebar order after `excluding_id`,
+    /// wrapping around. Returns `None` if no other awake workspace exists.
+    #[must_use]
+    pub fn next_awake_workspace_id(
+        &self,
+        excluding_id: &str,
+        asleep_ids: &std::collections::HashSet<String>,
+    ) -> Option<String> {
+        let len = self.workspaces.len();
+        if len <= 1 {
+            return None;
+        }
+        let start = self
+            .workspaces
+            .iter()
+            .position(|w| w.id == excluding_id)
+            .unwrap_or(0);
+        for offset in 1..len {
+            let candidate = &self.workspaces[(start + offset) % len];
+            if candidate.id != excluding_id && !asleep_ids.contains(&candidate.id) {
+                return Some(candidate.id.clone());
+            }
+        }
+        None
     }
 
     /// True when `pane_id` belongs to the active Workspace. Inactive Workspaces are
@@ -428,6 +478,40 @@ impl CockpitManager {
             anyhow::bail!("workspace not found: {workspace_id}");
         };
         ws.name = trimmed.to_string();
+        self.persist()
+    }
+
+    pub fn reorder_workspaces(&mut self, ordered_ids: &[String]) -> anyhow::Result<()> {
+        let mut by_id: HashMap<String, DesktopWorkspace> = self
+            .workspaces
+            .drain(..)
+            .map(|ws| (ws.id.clone(), ws))
+            .collect();
+        let mut reordered = Vec::with_capacity(by_id.len());
+        for id in ordered_ids {
+            if let Some(ws) = by_id.remove(id) {
+                reordered.push(ws);
+            }
+        }
+        // Preserve any remaining workspaces deterministically if caller omitted them.
+        let mut leftover: Vec<DesktopWorkspace> = by_id.into_values().collect();
+        leftover.sort_by(|a, b| a.id.cmp(&b.id));
+        reordered.extend(leftover);
+        self.workspaces = reordered;
+        self.persist()
+    }
+
+    pub fn update_workspace_appearance(
+        &mut self,
+        workspace_id: &str,
+        icon: Option<String>,
+        color: Option<String>,
+    ) -> anyhow::Result<()> {
+        let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
+            anyhow::bail!("workspace not found: {workspace_id}");
+        };
+        ws.icon = sanitize_appearance_token(icon);
+        ws.color = sanitize_appearance_token(color);
         self.persist()
     }
 
@@ -858,10 +942,18 @@ pub fn agent_spawn_command(
         (SpawnPlatform::Unix, Some(bin)) => (bin.display().to_string(), extra_args.to_vec()),
         (SpawnPlatform::Unix, None) => {
             let shell_prog = default_shell.map_or_else(|| "/bin/sh".to_string(), |s| s.program.clone());
-            let msg = format!(
-                "printf '\\033[33m{display_name} CLI not found on PATH.\\033[0m\\n'; exec {shell_prog}"
-            );
-            ("/bin/sh".into(), vec!["-c".into(), msg])
+            let mut exec_args = vec![
+                "-c".to_string(),
+                format!(
+                    "printf '\\033[33m{display_name} CLI not found on PATH.\\033[0m\\n'; exec \"$@\""
+                ),
+                "--".to_string(),
+                shell_prog,
+            ];
+            if let Some(shell) = default_shell {
+                exec_args.extend(shell.args.iter().cloned());
+            }
+            ("/bin/sh".into(), exec_args)
         }
         (SpawnPlatform::Windows, Some(bin)) => {
             let path = bin.display().to_string();
@@ -939,7 +1031,9 @@ pub fn detect_integrations(resolver: &dyn ToolResolver) -> Vec<IntegrationItem> 
 pub fn list_directory(dir: &Path) -> anyhow::Result<Vec<DirEntryItem>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+        let Ok(entry) = entry else {
+            continue;
+        };
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
@@ -947,7 +1041,11 @@ pub fn list_directory(dir: &Path) -> anyhow::Result<Vec<DirEntryItem>> {
         if name == ".git" || name == "target" || name == "node_modules" {
             continue;
         }
-        let meta = entry.metadata()?;
+        // Follow symlinks with `fs::metadata` so symlinked directories open as directories;
+        // fall back to `entry.metadata()` for broken symlinks, and skip vanished entries.
+        let Ok(meta) = fs::metadata(&path).or_else(|_| entry.metadata()) else {
+            continue;
+        };
         entries.push(DirEntryItem {
             name: name.to_string(),
             path,
@@ -967,7 +1065,24 @@ pub fn list_directory(dir: &Path) -> anyhow::Result<Vec<DirEntryItem>> {
 pub fn read_git_branch(dir: &Path) -> Option<String> {
     let mut cur = Some(dir);
     while let Some(d) = cur {
-        let head = d.join(".git").join("HEAD");
+        let dot_git = d.join(".git");
+        let head = if dot_git.is_dir() {
+            dot_git.join("HEAD")
+        } else if dot_git.is_file() {
+            // Worktrees and submodules store a `.git` file containing `gitdir: <path>`.
+            let raw = fs::read_to_string(&dot_git).ok()?;
+            let gitdir = raw.trim().strip_prefix("gitdir:")?.trim();
+            let resolved = PathBuf::from(gitdir);
+            let gitdir_path = if resolved.is_absolute() {
+                resolved
+            } else {
+                d.join(resolved)
+            };
+            gitdir_path.join("HEAD")
+        } else {
+            cur = d.parent();
+            continue;
+        };
         if let Ok(raw) = fs::read_to_string(head) {
             let trimmed = raw.trim();
             if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
@@ -1088,7 +1203,9 @@ mod agent_spawn_tests {
             a,
             vec![
                 "-c".to_string(),
-                "printf '\\033[33mClaude CLI not found on PATH.\\033[0m\\n'; exec /usr/bin/zsh".to_string()
+                "printf '\\033[33mClaude CLI not found on PATH.\\033[0m\\n'; exec \"$@\"".to_string(),
+                "--".to_string(),
+                "/usr/bin/zsh".to_string(),
             ]
         );
     }
@@ -1096,7 +1213,8 @@ mod agent_spawn_tests {
     #[test]
     fn unix_missing_without_shells_uses_bin_sh() {
         let (_, a) = agent_spawn_command(None, None, "Codex", SpawnPlatform::Unix, &[]);
-        assert!(a[1].ends_with("; exec /bin/sh"), "{a:?}");
+        assert_eq!(a[2], "--", "{a:?}");
+        assert_eq!(a[3], "/bin/sh", "{a:?}");
     }
 
     #[test]
@@ -1400,5 +1518,58 @@ role = \"claude\"
             fs::write(proj.join(format!("{id}.jsonl")), "{}").unwrap();
             assert!(mgr.is_resuming_agent(&pane.id));
         });
+    }
+
+    #[test]
+    fn reorder_and_appearance_persist_across_reload() {
+        let dir = tempdir().unwrap();
+        let cfg = dir.path().join("workspaces.toml");
+        let w1 = dir.path().join("alpha");
+        let w2 = dir.path().join("beta");
+        let w3 = dir.path().join("gamma");
+        fs::create_dir_all(&w1).unwrap();
+        fs::create_dir_all(&w2).unwrap();
+        fs::create_dir_all(&w3).unwrap();
+
+        let mut mgr = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        let id1 = mgr.create_workspace(&w1, Some("Alpha")).unwrap().id;
+        let id2 = mgr.create_workspace(&w2, Some("Beta")).unwrap().id;
+        let id3 = mgr.create_workspace(&w3, Some("Gamma")).unwrap().id;
+
+        mgr.update_workspace_appearance(&id2, Some("cat".into()), Some("emerald".into()))
+            .unwrap();
+        mgr.reorder_workspaces(&[id3.clone(), id1.clone(), id2.clone()])
+            .unwrap();
+
+        let reloaded = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        assert_eq!(reloaded.active_workspace_id(), None);
+        let ids: Vec<&str> = reloaded.workspaces().iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(&ids[..3], &[id3.as_str(), id1.as_str(), id2.as_str()]);
+        let beta = reloaded.workspaces().iter().find(|w| w.id == id2).unwrap();
+        assert_eq!(beta.icon.as_deref(), Some("cat"));
+        assert_eq!(beta.color.as_deref(), Some("emerald"));
+
+        // next_awake_workspace_id skips asleep workspaces and returns None when all others are asleep
+        let mut asleep = std::collections::HashSet::new();
+        asleep.insert(id1.clone());
+        assert_eq!(reloaded.next_awake_workspace_id(&id3, &asleep), Some(id2.clone()));
+        asleep.insert(id2.clone());
+        asleep.insert("ws-1".to_string());
+        assert_eq!(reloaded.next_awake_workspace_id(&id3, &asleep), None);
+    }
+}
+
+fn sanitize_appearance_token(raw: Option<String>) -> Option<String> {
+    let trimmed = raw?.trim().to_string();
+    if trimmed.is_empty() || trimmed.len() > 40 {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '#')
+    {
+        Some(trimmed)
+    } else {
+        None
     }
 }

@@ -40,6 +40,8 @@ export interface DesktopWorkspace {
   layout: LayoutPreset;
   layout_tree?: LayoutNode | null;
   keep_awake?: boolean;
+  icon?: string | null;
+  color?: string | null;
   focused_pane_id: string | null;
   panes: DesktopPane[];
 }
@@ -287,6 +289,12 @@ export interface MakeIdleResult {
   blockers: IdleBlocker[];
 }
 
+export interface DeactivateWorkspaceResult {
+  snapshot: BootstrapSnapshot;
+  slept: boolean;
+  blockers: IdleBlocker[];
+}
+
 export type BrowserTabSleptPayload = {
   pane_id: string;
   tab_id: string;
@@ -307,6 +315,9 @@ export const api = {
     invoke<void>("pty_resize", { paneId, cols, rows }),
   ptyHasActiveChild: (paneId: string) =>
     invoke<boolean>("pty_has_active_child", { paneId }),
+  clipboardReadText: () => invoke<string>("clipboard_read_text"),
+  clipboardWriteText: (text: string) =>
+    invoke<void>("clipboard_write_text", { text }),
   pickWorkspaceFolder: () => invoke<string | null>("pick_workspace_folder"),
   createWorkspace: (rootDir: string, name: string | null) =>
     invoke<BootstrapSnapshot>("create_workspace", { rootDir, name }),
@@ -314,6 +325,18 @@ export const api = {
     invoke<BootstrapSnapshot>("switch_workspace", { workspaceId }),
   renameWorkspace: (workspaceId: string, newName: string) =>
     invoke<BootstrapSnapshot>("rename_workspace", { workspaceId, newName }),
+  reorderWorkspaces: (workspaceIds: string[]) =>
+    invoke<BootstrapSnapshot>("reorder_workspaces", { workspaceIds }),
+  updateWorkspaceAppearance: (
+    workspaceId: string,
+    icon: string | null,
+    color: string | null
+  ) =>
+    invoke<BootstrapSnapshot>("update_workspace_appearance", {
+      workspaceId,
+      icon,
+      color,
+    }),
   removeWorkspace: (workspaceId: string) =>
     invoke<BootstrapSnapshot>("remove_workspace", { workspaceId }),
   setWorkspaceLayout: (workspaceId: string, layout: LayoutPreset) =>
@@ -431,6 +454,10 @@ export const api = {
   getTonyUsage: (refresh: boolean) => invoke<TonyUsage>("get_tony_usage", { refresh }),
   makeWorkspaceIdle: (workspaceId: string, force: boolean) =>
     invoke<MakeIdleResult>("make_workspace_idle", { workspaceId, force }),
+  parkWorkspaceIdle: (workspaceId: string) =>
+    invoke<BootstrapSnapshot>("park_workspace_idle", { workspaceId }),
+  deactivateWorkspace: (workspaceId: string, force: boolean) =>
+    invoke<DeactivateWorkspaceResult>("deactivate_workspace", { workspaceId, force }),
   setWorkspaceKeepAwake: (workspaceId: string, keepAwake: boolean) =>
     invoke<BootstrapSnapshot>("set_workspace_keep_awake", { workspaceId, keepAwake }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),

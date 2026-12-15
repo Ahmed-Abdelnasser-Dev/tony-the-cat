@@ -12,15 +12,31 @@ function formatSize(bytes: number): string {
 
 export function FileExplorerView({
   rootDir,
+  focused = false,
+  focusRequestSeq = 0,
   onOpenFile,
 }: {
   rootDir: string;
+  focused?: boolean;
+  focusRequestSeq?: number;
   onOpenFile: (path: string) => void;
 }) {
   const [currentDir, setCurrentDir] = useState(rootDir);
   const [entries, setEntries] = useState<DirEntryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!focused || focusRequestSeq === 0) return;
+    const firstItem = listRef.current?.querySelector<HTMLButtonElement>("button");
+    if (firstItem) {
+      firstItem.focus();
+    } else {
+      rootRef.current?.focus();
+    }
+  }, [focused, focusRequestSeq]);
 
   useEffect(() => {
     setCurrentDir(rootDir);
@@ -51,7 +67,7 @@ export function FileExplorerView({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div ref={rootRef} tabIndex={-1} className="flex h-full flex-col overflow-hidden outline-none">
       <div
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
         style={{
@@ -121,7 +137,22 @@ export function FileExplorerView({
           Empty folder
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto p-1.5">
+        <div
+          ref={listRef}
+          className="flex-1 overflow-y-auto p-1.5"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            const buttons = Array.from(
+              e.currentTarget.querySelectorAll<HTMLButtonElement>("button")
+            );
+            if (buttons.length === 0) return;
+            const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (currentIdx < 0) return;
+            e.preventDefault();
+            const delta = e.key === "ArrowDown" ? 1 : -1;
+            buttons[(currentIdx + delta + buttons.length) % buttons.length]?.focus();
+          }}
+        >
           {entries.map((item) => (
             <button
               key={item.path}
@@ -180,10 +211,14 @@ export function markDraftDiscarded(workspaceId: string, filePath: string, discar
 export function TextEditorView({
   workspaceId,
   filePath,
+  focused = false,
+  focusRequestSeq = 0,
   onDirtyChange,
 }: {
   workspaceId: string;
   filePath: string | null;
+  focused?: boolean;
+  focusRequestSeq?: number;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [content, setContent] = useState("");
@@ -192,6 +227,17 @@ export function TextEditorView({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const emptyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!focused || focusRequestSeq === 0) return;
+    if (textareaRef.current) {
+      textareaRef.current.focus();
+    } else {
+      emptyRef.current?.focus();
+    }
+  }, [focused, focusRequestSeq]);
   // True once the file (and any draft) has been loaded; guards draft writes/clears before that.
   const [loaded, setLoaded] = useState(false);
   // A draft may exist on disk (restored, or editing started) and must be cleared when clean.
@@ -274,10 +320,22 @@ export function TextEditorView({
     };
   }, [filePath, workspaceId]);
 
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
+    onDirtyChangeRef.current?.(dirty);
+  }, [dirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   const save = async () => {
     if (!filePath || saving) return;
@@ -287,7 +345,8 @@ export function TextEditorView({
       await api.writeTextFile(filePath, content);
       setSavedContent(content);
       setStatus("Changes saved");
-      setTimeout(() => setStatus(null), 1800);
+      if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => setStatus(null), 1800);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -298,7 +357,9 @@ export function TextEditorView({
   if (!filePath) {
     return (
       <div
-        className="flex h-full items-center justify-center p-6 text-center text-[13px]"
+        ref={emptyRef}
+        tabIndex={-1}
+        className="flex h-full items-center justify-center p-6 text-center text-[13px] outline-none"
         style={{ color: "var(--color-text-muted)" }}
       >
         Select a file from File Explorer to edit.
@@ -384,6 +445,7 @@ export function TextEditorView({
           ))}
         </div>
         <textarea
+          ref={textareaRef}
           aria-label="File editor"
           value={content}
           onChange={(e) => setContent(e.target.value)}
@@ -393,7 +455,8 @@ export function TextEditorView({
             }
           }}
           spellCheck={false}
-          className="font-mono-code flex-1 resize-none overflow-y-auto border-none bg-transparent py-3 pr-4 pl-2 text-[12.5px] leading-[1.55] outline-none select-text"
+          wrap="off"
+          className="font-mono-code flex-1 resize-none overflow-auto whitespace-pre border-none bg-transparent py-3 pr-4 pl-2 text-[12.5px] leading-[1.55] outline-none select-text"
           style={{ color: "var(--color-text-primary)" }}
         />
       </div>
@@ -406,14 +469,24 @@ const SYSTEM_POLL_MS = 3000;
 export function SystemView({
   workspaceId,
   telemetry,
+  focused = false,
+  focusRequestSeq = 0,
   onOpenUsage,
 }: {
   workspaceId: string;
   telemetry: TelemetrySnapshot | null;
+  focused?: boolean;
+  focusRequestSeq?: number;
   onOpenUsage: () => void;
 }) {
   const [usage, setUsage] = useState<TonyUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!focused || focusRequestSeq === 0) return;
+    rootRef.current?.focus();
+  }, [focused, focusRequestSeq]);
 
   // Chained timeout (never overlapping requests); `cancelled` drops late responses.
   useEffect(() => {
@@ -441,7 +514,7 @@ export function SystemView({
   const mine = usage?.workspaces.filter((w) => w.id === workspaceId) ?? [];
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
+    <div ref={rootRef} tabIndex={-1} className="flex h-full flex-col gap-3 overflow-y-auto p-4 outline-none">
       <PcStrip telemetry={telemetry} />
       {error && (
         <div role="alert" className="text-[12px]" style={{ color: "var(--color-status-danger)" }}>
@@ -457,7 +530,7 @@ export function SystemView({
           No usage data for this Workspace.
         </div>
       ) : (
-        <UsageTree workspaces={mine} />
+        <UsageTree key={workspaceId} workspaces={mine} defaultExpandedIds={[workspaceId]} />
       )}
       <div>
         <button

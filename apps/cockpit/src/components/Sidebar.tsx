@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Cpu,
   FileCode2,
   Folder,
@@ -7,7 +10,13 @@ import {
   GitBranch,
   Globe,
   Grid2X2,
+  GripVertical,
+  Moon,
+  MoreHorizontal,
+  Palette,
+  PauseCircle,
   Pencil,
+  Play,
   Plus,
   Search,
   Settings,
@@ -17,6 +26,15 @@ import {
 } from "lucide-react";
 import type { DesktopPane, DesktopWorkspace, PaneKind } from "../types";
 import { AgentBrandIcon } from "./BrandIcons";
+import {
+  getWorkspaceColorSwatch,
+  moveWorkspaceId,
+  resolveWorkspaceActivityState,
+  sortWorkspaceIds,
+  WorkspaceIconBadge,
+  WorkspaceStatusDot,
+  type WorkspaceSortMode,
+} from "../lib/workspaceAppearance";
 
 export function PaneKindIcon({ kind }: { kind: PaneKind }) {
   if (kind.type === "agent") return <AgentBrandIcon agent={kind.agent} size={14} />;
@@ -36,6 +54,10 @@ export interface SidebarProps {
   onNewWorkspace: () => void;
   onSwitchWorkspace: (workspaceId: string) => Promise<void> | void;
   onRenameWorkspace: (workspaceId: string, newName: string) => Promise<void>;
+  onReorderWorkspaces?: (workspaceIds: string[]) => Promise<void> | void;
+  onCustomizeWorkspace?: (workspace: DesktopWorkspace) => void;
+  onParkWorkspaceIdle?: (workspace: DesktopWorkspace) => Promise<void> | void;
+  onDeactivateWorkspace?: (workspace: DesktopWorkspace) => Promise<void> | void;
   onRequestRemoveWorkspace: (workspace: DesktopWorkspace) => void;
   onFocusPane: (workspaceId: string, paneId: string) => Promise<void> | void;
   onClosePane: (pane: DesktopPane) => void;
@@ -55,6 +77,10 @@ export function Sidebar({
   onNewWorkspace,
   onSwitchWorkspace,
   onRenameWorkspace,
+  onReorderWorkspaces,
+  onCustomizeWorkspace,
+  onParkWorkspaceIdle,
+  onDeactivateWorkspace,
   onRequestRemoveWorkspace,
   onFocusPane,
   onClosePane,
@@ -69,7 +95,78 @@ export function Sidebar({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
+  const [actionMenuOpenUp, setActionMenuOpenUp] = useState(false);
+  const [dragSourceId, setDragSourceId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    position: "before" | "after";
+  } | null>(null);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const actionMenuRef = useRef<HTMLDivElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!openActionMenuId) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+        setOpenActionMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setOpenActionMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openActionMenuId]);
+
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSortMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sortMenuOpen]);
+
+  const handleSort = (mode: WorkspaceSortMode, label: string) => {
+    setSortMenuOpen(false);
+    const nextIds = sortWorkspaceIds(workspaces, mode, activeWorkspaceId, asleepWorkspaceIds);
+    void onReorderWorkspaces?.(nextIds);
+    setAnnouncement(`Sorted workspaces by ${label}`);
+  };
+
+  const handleMoveByDelta = (wsId: string, wsName: string, delta: -1 | 1) => {
+    const ids = workspaces.map((w) => w.id);
+    const idx = ids.indexOf(wsId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
+    const nextIds = [...ids];
+    const [moved] = nextIds.splice(idx, 1);
+    nextIds.splice(nextIdx, 0, moved);
+    void onReorderWorkspaces?.(nextIds);
+    setAnnouncement(`Moved ${wsName} ${delta < 0 ? "up" : "down"}`);
+  };
 
   useEffect(() => {
     if (editingId) {
@@ -163,16 +260,79 @@ export function Sidebar({
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={onNewWorkspace}
-              aria-label="New Workspace"
-              title="New Workspace"
-              className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.97]"
-              style={{ color: "var(--color-text-secondary)" }}
-            >
-              <Plus size={14} aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              {workspaces.length > 1 && onReorderWorkspaces && (
+                <div ref={sortMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setSortMenuOpen((v) => !v)}
+                    aria-label="Sort workspaces"
+                    aria-haspopup="menu"
+                    aria-expanded={sortMenuOpen}
+                    title="Sort workspaces"
+                    className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.97]"
+                    style={{
+                      color: sortMenuOpen
+                        ? "var(--color-text-primary)"
+                        : "var(--color-text-secondary)",
+                      background: sortMenuOpen ? "var(--color-bg-hover)" : undefined,
+                    }}
+                  >
+                    <ArrowUpDown size={13} aria-hidden="true" />
+                  </button>
+                  {sortMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Sort workspaces"
+                      data-cockpit-overlay="true"
+                      className="menu-enter absolute right-0 top-[30px] z-40 w-[176px] rounded-[8px] p-1 shadow-xl"
+                      style={{
+                        background: "var(--color-bg-surface)",
+                        border: "1px solid var(--color-border-strong)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleSort("name-asc", "name A to Z")}
+                        className="flex w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                        style={{ color: "var(--color-text-primary)" }}
+                      >
+                        Name (A to Z)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleSort("name-desc", "name Z to A")}
+                        className="flex w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                        style={{ color: "var(--color-text-primary)" }}
+                      >
+                        Name (Z to A)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleSort("status", "activity status")}
+                        className="flex w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                        style={{ color: "var(--color-text-primary)" }}
+                      >
+                        Status (Active first)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onNewWorkspace}
+                aria-label="New Workspace"
+                title="New Workspace"
+                className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.97]"
+                style={{ color: "var(--color-text-secondary)" }}
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {showFilter && (
@@ -267,13 +427,86 @@ export function Sidebar({
               </div>
             ) : (
               <ul className="flex flex-col gap-1">
-                {visibleWorkspaces.map((ws) => {
+                {visibleWorkspaces.map((ws, wsIdx) => {
                   const isActive = ws.id === activeWorkspaceId;
                   const isEditing = editingId === ws.id;
                   const isPending = pendingWorkspaceId === ws.id;
+                  const menuOpen = openActionMenuId === ws.id;
+                  const wsState = resolveWorkspaceActivityState(
+                    ws.id,
+                    activeWorkspaceId,
+                    asleepWorkspaceIds
+                  );
+                  const swatch = getWorkspaceColorSwatch(ws.color);
+                  const canDrag =
+                    Boolean(onReorderWorkspaces) &&
+                    workspaces.length > 1 &&
+                    !normalizedQuery &&
+                    !isEditing;
+                  const canMoveUp = canDrag && wsIdx > 0;
+                  const canMoveDown = canDrag && wsIdx < visibleWorkspaces.length - 1;
+                  const isDragging = dragSourceId === ws.id;
+                  const isDropBefore =
+                    dropTarget?.id === ws.id && dropTarget.position === "before";
+                  const isDropAfter =
+                    dropTarget?.id === ws.id && dropTarget.position === "after";
 
                   return (
-                    <li key={ws.id} className="flex flex-col gap-0.5">
+                    <li
+                      key={ws.id}
+                      data-workspace-id={ws.id}
+                      className="relative flex flex-col gap-0.5"
+                      onDragOver={(e) => {
+                        if (!canDrag || !dragSourceId || dragSourceId === ws.id) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position =
+                          e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                        setDropTarget((prev) =>
+                          prev?.id === ws.id && prev.position === position
+                            ? prev
+                            : { id: ws.id, position }
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDropTarget((prev) => (prev?.id === ws.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!canDrag || !dragSourceId) return;
+                        e.preventDefault();
+                        const targetPos = dropTarget?.position ?? "before";
+                        const nextIds = moveWorkspaceId(
+                          workspaces.map((w) => w.id),
+                          dragSourceId,
+                          ws.id,
+                          targetPos
+                        );
+                        setDragSourceId(null);
+                        setDropTarget(null);
+                        void onReorderWorkspaces?.(nextIds);
+                        const movedWs = workspaces.find((w) => w.id === dragSourceId);
+                        if (movedWs) {
+                          setAnnouncement(`Reordered ${movedWs.name}`);
+                        }
+                      }}
+                    >
+                      {isDropBefore && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-0.5 right-1 left-1 z-10 h-[2px] rounded-full"
+                          style={{ background: "var(--color-accent)" }}
+                        />
+                      )}
+                      {isDropAfter && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-1 -bottom-0.5 left-1 z-10 h-[2px] rounded-full"
+                          style={{ background: "var(--color-accent)" }}
+                        />
+                      )}
                       {isEditing ? (
                         <form
                           onSubmit={(e) => {
@@ -340,14 +573,38 @@ export function Sidebar({
                         </form>
                       ) : (
                         <div
-                          className="group relative flex items-center gap-1 rounded-[7px] px-2 py-1 transition-colors hover:bg-[var(--color-bg-hover)]"
+                          draggable={canDrag}
+                          onDragStart={(e) => {
+                            if (!canDrag) return;
+                            setDragSourceId(ws.id);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", ws.id);
+                          }}
+                          onDragEnd={() => {
+                            setDragSourceId(null);
+                            setDropTarget(null);
+                          }}
+                          className={`group relative flex items-center gap-1 rounded-[7px] px-1.5 py-1 transition-colors hover:bg-[var(--color-bg-hover)] ${
+                            canDrag ? "cursor-grab active:cursor-grabbing" : ""
+                          }`}
                           style={{
                             background: isActive ? "var(--color-bg-active)" : undefined,
                             borderLeft: isActive
-                              ? "2px solid var(--color-accent)"
+                              ? `2px solid ${swatch?.darkFg ?? "var(--color-accent)"}`
                               : "2px solid transparent",
+                            opacity: isDragging ? 0.45 : 1,
                           }}
                         >
+                          {canDrag && (
+                            <span
+                              aria-hidden="true"
+                              title="Drag to reorder (or Alt+Up / Alt+Down)"
+                              className="flex w-[10px] shrink-0 items-center justify-center opacity-0 transition-opacity group-hover:opacity-65 group-focus-within:opacity-65"
+                              style={{ color: "var(--color-text-muted)" }}
+                            >
+                              <GripVertical size={11} />
+                            </span>
+                          )}
                           <button
                             type="button"
                             disabled={isPending}
@@ -364,49 +621,36 @@ export function Sidebar({
                               if (e.key === "F2") {
                                 e.preventDefault();
                                 beginRename(ws);
+                              } else if (canDrag && e.altKey && e.key === "ArrowUp") {
+                                e.preventDefault();
+                                handleMoveByDelta(ws.id, ws.name, -1);
+                              } else if (canDrag && e.altKey && e.key === "ArrowDown") {
+                                e.preventDefault();
+                                handleMoveByDelta(ws.id, ws.name, 1);
                               }
                             }}
                             className="flex min-h-[26px] min-w-0 flex-1 items-center gap-2 rounded-[5px] text-left active:scale-[0.99] disabled:opacity-60"
                           >
-                            <Folder
-                              size={14}
-                              aria-hidden="true"
-                              className="shrink-0"
-                              style={{
-                                color: isActive
-                                  ? "var(--color-text-primary)"
-                                  : "var(--color-text-muted)",
-                              }}
+                            <WorkspaceIconBadge
+                              icon={ws.icon}
+                              color={ws.color}
+                              state={wsState}
+                              size="sm"
                             />
                             <div className="min-w-0 flex-1">
                               <div
-                                className="truncate text-[13px] leading-tight"
+                                className="flex items-center gap-1.5 truncate text-[13px] leading-tight"
                                 style={{
                                   fontWeight: isActive ? 500 : 400,
                                   color: isActive
                                     ? "var(--color-text-primary)"
-                                    : "var(--color-text-secondary)",
+                                    : wsState === "inactive"
+                                      ? "var(--color-text-muted)"
+                                      : "var(--color-text-secondary)",
                                 }}
                               >
-                                {asleepWorkspaceIds?.has(ws.id) && !isActive ? (
-                                  <span
-                                    role="img"
-                                    aria-label="asleep"
-                                    className="mr-1.5"
-                                    style={{ color: "var(--color-text-muted)" }}
-                                  >
-                                    ○
-                                  </span>
-                                ) : (
-                                  <span
-                                    aria-hidden="true"
-                                    className="mr-1.5"
-                                    style={{ color: "var(--color-text-muted)" }}
-                                  >
-                                    ●
-                                  </span>
-                                )}
-                                {ws.name}
+                                <WorkspaceStatusDot state={wsState} />
+                                <span className="truncate">{ws.name}</span>
                               </div>
                               {isActive && ws.git_branch && (
                                 <div
@@ -429,32 +673,203 @@ export function Sidebar({
                           </button>
 
                           <div
-                            className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
-                              isActive
-                                ? "opacity-80 group-hover:opacity-100 group-focus-within:opacity-100"
+                            ref={menuOpen ? actionMenuRef : undefined}
+                            className={`relative flex shrink-0 items-center transition-opacity ${
+                              isActive || menuOpen
+                                ? "opacity-90 group-hover:opacity-100 group-focus-within:opacity-100"
                                 : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100"
                             }`}
                           >
                             <button
                               type="button"
-                              onClick={() => beginRename(ws)}
-                              aria-label={`Rename ${ws.name}`}
-                              title={`Rename ${ws.name} (F2)`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (menuOpen) {
+                                  setOpenActionMenuId(null);
+                                  return;
+                                }
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const spaceBelow =
+                                  typeof window !== "undefined"
+                                    ? window.innerHeight - rect.bottom
+                                    : 400;
+                                setActionMenuOpenUp(spaceBelow < 240);
+                                setOpenActionMenuId(ws.id);
+                              }}
+                              aria-label={`Workspace actions for ${ws.name}`}
+                              aria-haspopup="menu"
+                              aria-expanded={menuOpen}
+                              title={`Actions for ${ws.name}`}
                               className="flex min-h-[24px] min-w-[24px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-surface)]"
-                              style={{ color: "var(--color-text-secondary)" }}
+                              style={{
+                                color: menuOpen
+                                  ? "var(--color-text-primary)"
+                                  : "var(--color-text-secondary)",
+                                background: menuOpen ? "var(--color-bg-surface)" : undefined,
+                              }}
                             >
-                              <Pencil size={12} aria-hidden="true" />
+                              <MoreHorizontal size={14} aria-hidden="true" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => onRequestRemoveWorkspace(ws)}
-                              aria-label={`Remove ${ws.name}`}
-                              title={`Remove ${ws.name}`}
-                              className="flex min-h-[24px] min-w-[24px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-surface)]"
-                              style={{ color: "var(--color-text-secondary)" }}
-                            >
-                              <Trash2 size={12} aria-hidden="true" />
-                            </button>
+
+                            {menuOpen && (
+                              <div
+                                role="menu"
+                                aria-label={`Actions for ${ws.name}`}
+                                data-cockpit-overlay="true"
+                                className={`menu-enter absolute right-0 z-40 w-[196px] rounded-[8px] p-1 shadow-xl ${
+                                  actionMenuOpenUp ? "bottom-[28px]" : "top-[28px]"
+                                }`}
+                                style={{
+                                  background: "var(--color-bg-surface)",
+                                  border: "1px solid var(--color-border-strong)",
+                                }}
+                                onMouseDown={(e) => e.stopPropagation()}
+                              >
+                                {wsState !== "active" && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      void Promise.resolve(onSwitchWorkspace(ws.id)).then(() => {
+                                        setAnnouncement(`Opened ${ws.name}`);
+                                      });
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                    style={{ color: "var(--color-text-primary)" }}
+                                  >
+                                    <Play size={12} aria-hidden="true" style={{ color: "var(--color-ws-active)" }} />
+                                    <span>Open workspace</span>
+                                  </button>
+                                )}
+
+                                {wsState === "active" && onParkWorkspaceIdle && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      void onParkWorkspaceIdle(ws);
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                    style={{ color: "var(--color-text-primary)" }}
+                                  >
+                                    <PauseCircle size={12} aria-hidden="true" style={{ color: "var(--color-ws-idle)" }} />
+                                    <span>Make idle</span>
+                                  </button>
+                                )}
+
+                                {wsState !== "inactive" && onDeactivateWorkspace && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      void onDeactivateWorkspace(ws);
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                    style={{ color: "var(--color-text-primary)" }}
+                                  >
+                                    <Moon size={12} aria-hidden="true" style={{ color: "var(--color-ws-inactive)" }} />
+                                    <span>Make inactive (sleep)</span>
+                                  </button>
+                                )}
+
+                                <div
+                                  className="my-1 h-px"
+                                  style={{ background: "var(--color-border-subtle)" }}
+                                />
+
+                                {onCustomizeWorkspace && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      onCustomizeWorkspace(ws);
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                    style={{ color: "var(--color-text-primary)" }}
+                                  >
+                                    <Palette size={12} aria-hidden="true" style={{ color: "var(--color-text-secondary)" }} />
+                                    <span>Customize icon & color</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenActionMenuId(null);
+                                    beginRename(ws);
+                                  }}
+                                  className="flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                  style={{ color: "var(--color-text-primary)" }}
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <Pencil size={12} aria-hidden="true" style={{ color: "var(--color-text-secondary)" }} />
+                                    <span>Rename</span>
+                                  </span>
+                                  <span className="text-[10px]" style={{ color: "var(--color-text-muted)" }}>
+                                    F2
+                                  </span>
+                                </button>
+
+                                {(canMoveUp || canMoveDown) && (
+                                  <>
+                                    {canMoveUp && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenActionMenuId(null);
+                                          handleMoveByDelta(ws.id, ws.name, -1);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                        style={{ color: "var(--color-text-primary)" }}
+                                      >
+                                        <ArrowUp size={12} aria-hidden="true" style={{ color: "var(--color-text-secondary)" }} />
+                                        <span>Move up</span>
+                                      </button>
+                                    )}
+                                    {canMoveDown && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenActionMenuId(null);
+                                          handleMoveByDelta(ws.id, ws.name, 1);
+                                        }}
+                                        className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                        style={{ color: "var(--color-text-primary)" }}
+                                      >
+                                        <ArrowDown size={12} aria-hidden="true" style={{ color: "var(--color-text-secondary)" }} />
+                                        <span>Move down</span>
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+
+                                <div
+                                  className="my-1 h-px"
+                                  style={{ background: "var(--color-border-subtle)" }}
+                                />
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenActionMenuId(null);
+                                    onRequestRemoveWorkspace(ws);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                                  style={{ color: "var(--color-status-danger)" }}
+                                >
+                                  <Trash2 size={12} aria-hidden="true" />
+                                  <span>Remove workspace</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}

@@ -28,6 +28,8 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             layout: LayoutPreset::Split70_30,
             layout_tree: None,
             keep_awake: false,
+            icon: None,
+            color: None,
             panes: vec![
                 Pane {
                     id: "pane-1".into(),
@@ -55,6 +57,8 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             layout: LayoutPreset::Focus,
             layout_tree: None,
             keep_awake: false,
+            icon: None,
+            color: None,
             panes: vec![Pane {
                 id: "pane-3".into(),
                 title: "Shell".into(),
@@ -192,6 +196,8 @@ role = "shell"
         layout: LayoutPreset::Split50_50,
         layout_tree: Some(tree.clone()),
         keep_awake: false,
+            icon: None,
+            color: None,
         panes: vec![
             Pane {
                 id: "pane-1".into(),

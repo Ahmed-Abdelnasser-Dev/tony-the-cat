@@ -114,6 +114,12 @@ pub struct Workspace {
     /// Memory lifecycle: every resource of this Workspace is pinned awake.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_awake: bool,
+    /// Optional Lucide icon identifier chosen by the user for the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Optional color swatch identifier chosen by the user for the sidebar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub panes: Vec<Pane>,
 }
 

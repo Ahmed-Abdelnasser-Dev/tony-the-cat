@@ -90,7 +90,28 @@ export function WindowBar({
       return;
     }
     if (e.detail === 1) {
-      onStartDragging();
+      // Wait for a small pointer move before invoking xdg_toplevel.move / startDragging
+      // so double-clicking to maximize on Wayland/KWin isn't hijacked by a drag grab.
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
+      };
+      const onMove = (ev: globalThis.MouseEvent) => {
+        if ((ev.buttons & 1) === 0) {
+          cleanup();
+          return;
+        }
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 4) {
+          cleanup();
+          onStartDragging();
+        }
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
     }
   };
 

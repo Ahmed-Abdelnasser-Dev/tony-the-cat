@@ -196,7 +196,20 @@ describe("TopBar", () => {
 
   it("exposes all layout presets and actions with >= 24px targets and dispatches callbacks", async () => {
     const user = userEvent.setup();
-    const { props } = renderTopBar();
+    const ws3 = makeWorkspace({
+      panes: [
+        ...makeWorkspace().panes,
+        {
+          id: "pane-3",
+          title: "Gemini",
+          kind: { type: "agent", agent: "gemini" },
+          cwd: "/home/dev/tony-the-cat",
+          running: true,
+          needs_attention: false,
+        },
+      ],
+    });
+    const { props } = renderTopBar({ activeWorkspace: ws3, workspaces: [ws3] });
 
     const layoutBtn = screen.getByRole("button", { name: "Layout: 70/30 Split" });
     expect(layoutBtn.className).toMatch(/min-h-\[(2[89]|3\d)px\]/);

@@ -26,6 +26,7 @@ use tony_daemon::persistence::{WorkspaceConfigStore, default_workspaces_config_p
 use tony_pty::{PtyEvent, PtyRegistry};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{mpsc, oneshot};
@@ -52,6 +53,7 @@ impl HostAdapters for FallbackHostAdapters {
 
 pub struct AppState {
     manager: Mutex<CockpitManager>,
+    pty_spawn_lock: Mutex<()>,
     pty: PtyRegistry,
     adapters: Arc<dyn HostAdapters>,
 }
@@ -76,10 +78,17 @@ pub struct OpenPaneResult {
 }
 
 #[tauri::command]
-fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
-    let mgr = state.manager.lock().map_err(|e| e.to_string())?;
-    let resolver = system_tool_resolver();
-    Ok(mgr.snapshot(&resolver))
+fn get_bootstrap_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BootstrapSnapshot, String> {
+    let snapshot = {
+        let mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        let resolver = system_tool_resolver();
+        mgr.snapshot(&resolver)
+    };
+    emit_memory_state(&app);
+    Ok(snapshot)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,6 +106,10 @@ fn ensure_pty_started(
     state: State<'_, AppState>,
     mem: State<'_, memory::MemoryManager>,
 ) -> Result<EnsurePtyResult, String> {
+    let _spawn_guard = state
+        .pty_spawn_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.pty.is_running(&pane_id) {
         let _ = state.pty.resize(&pane_id, cols, rows);
         let backlog = state.pty.backlog(&pane_id);
@@ -185,6 +198,24 @@ fn pty_has_active_child(pane_id: String, state: State<'_, AppState>) -> Result<b
 }
 
 #[tauri::command]
+async fn clipboard_read_text(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.clipboard().read_text().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clipboard_write_text(text: String, app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.clipboard().write_text(text).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = oneshot::channel();
     let mut dialog = app.dialog().file().set_title("Choose Workspace Folder");
@@ -241,6 +272,32 @@ fn rename_workspace(
 ) -> Result<BootstrapSnapshot, String> {
     let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
     mgr.rename_workspace(&workspace_id, &new_name)
+        .map_err(|e| e.to_string())?;
+    let resolver = system_tool_resolver();
+    Ok(mgr.snapshot(&resolver))
+}
+
+#[tauri::command]
+fn reorder_workspaces(
+    workspace_ids: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<BootstrapSnapshot, String> {
+    let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+    mgr.reorder_workspaces(&workspace_ids)
+        .map_err(|e| e.to_string())?;
+    let resolver = system_tool_resolver();
+    Ok(mgr.snapshot(&resolver))
+}
+
+#[tauri::command]
+fn update_workspace_appearance(
+    workspace_id: String,
+    icon: Option<String>,
+    color: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<BootstrapSnapshot, String> {
+    let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+    mgr.update_workspace_appearance(&workspace_id, icon, color)
         .map_err(|e| e.to_string())?;
     let resolver = system_tool_resolver();
     Ok(mgr.snapshot(&resolver))
@@ -328,15 +385,28 @@ fn open_pane(
 
 #[tauri::command]
 fn focus_pane(
+    app: AppHandle,
     workspace_id: String,
     pane_id: String,
     state: State<'_, AppState>,
 ) -> Result<BootstrapSnapshot, String> {
-    let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-    mgr.focus_pane(&workspace_id, &pane_id)
-        .map_err(|e| e.to_string())?;
-    let resolver = system_tool_resolver();
-    Ok(mgr.snapshot(&resolver))
+    let (snapshot, is_webpage) = {
+        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        mgr.focus_pane(&workspace_id, &pane_id)
+            .map_err(|e| e.to_string())?;
+        let is_webpage = mgr
+            .workspaces()
+            .iter()
+            .find(|w| w.id == workspace_id)
+            .and_then(|w| w.panes.iter().find(|p| p.id == pane_id))
+            .is_some_and(|p| matches!(p.kind, PaneKind::Webpage { .. }));
+        let resolver = system_tool_resolver();
+        (mgr.snapshot(&resolver), is_webpage)
+    };
+    if !is_webpage {
+        browser::focus_main_webview(&app);
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -348,18 +418,21 @@ fn close_pane(
     browser_store: State<'_, Mutex<BrowserStore>>,
     mem: State<'_, memory::MemoryManager>,
 ) -> Result<BootstrapSnapshot, String> {
+    let snapshot = {
+        let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
+        mgr.close_pane(&workspace_id, &pane_id)
+            .map_err(|e| e.to_string())?;
+        let resolver = system_tool_resolver();
+        mgr.snapshot(&resolver)
+    };
     state.pty.close(&pane_id);
     state.pty.forget_history(&pane_id);
-    let mut mgr = state.manager.lock().map_err(|e| e.to_string())?;
-    mgr.close_pane(&workspace_id, &pane_id)
-        .map_err(|e| e.to_string())?;
     browser::close_for_panes(&app, vec![pane_id.clone()]);
     mem.forget_panes(std::slice::from_ref(&pane_id));
     if let Ok(mut store) = browser_store.lock() {
         let _ = store.prune_pane(&pane_id);
     }
-    let resolver = system_tool_resolver();
-    Ok(mgr.snapshot(&resolver))
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -431,14 +504,63 @@ fn list_dir_entries(path: String) -> Result<Vec<DirEntryItem>, String> {
     list_directory(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
+const MAX_TEXT_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+    use std::io::Read as _;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("cannot open non-regular file (device, pipe, socket, or directory)".into());
+    }
+    if meta.len() > MAX_TEXT_FILE_BYTES {
+        return Err(format!(
+            "file exceeds {} MiB editor limit",
+            MAX_TEXT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len().min(MAX_TEXT_FILE_BYTES) as usize);
+    file.take(MAX_TEXT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return Err(format!(
+            "file exceeds {} MiB editor limit",
+            MAX_TEXT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".into())
 }
 
 #[tauri::command]
 fn write_text_file(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content).map_err(|e| e.to_string())
+    use std::io::Write as _;
+    let target = PathBuf::from(&path);
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = parent.join(format!(".{file_name}.tony-{pid}-{nanos}.tmp"));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &target)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -469,7 +591,13 @@ fn launch_integration(tool_id: String, cwd: Option<String>) -> Result<(), String
         }
         cmd.current_dir(dir);
     }
-    cmd.spawn().map_err(|e| e.to_string())?;
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // Reap exited integration processes on a background thread so they don't stay <defunct>.
+    let _ = std::thread::Builder::new()
+        .name(format!("reap-{tool_id}"))
+        .spawn(move || {
+            let _ = child.wait();
+        });
     Ok(())
 }
 
@@ -545,6 +673,186 @@ async fn get_tony_usage(
         mem.saved_bytes(),
         now,
     ))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeactivateWorkspaceResult {
+    pub snapshot: BootstrapSnapshot,
+    pub slept: bool,
+    pub blockers: Vec<memory::usage::IdleBlocker>,
+}
+
+/// Moves an active Workspace into the background (Idle / awake) and switches to the
+/// next awake Workspace, or to the resting "No active workspace" state if none are awake.
+#[tauri::command]
+async fn park_workspace_idle(
+    app: AppHandle,
+    workspace_id: String,
+    state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
+) -> Result<BootstrapSnapshot, String> {
+    let _guard = browser::lock_native().await;
+    let now = std::time::Instant::now();
+    let (snapshot, panes_to_hide) = {
+        let mut m = state.manager.lock().map_err(|e| e.to_string())?;
+        let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
+            return Err(format!("workspace not found: {workspace_id}"));
+        };
+        let panes_to_hide: Vec<String> = ws.panes.iter().map(|p| p.id.clone()).collect();
+        if m.active_workspace_id() == Some(workspace_id.as_str()) {
+            let snaps = mem.snapshot(m.active_workspace_id(), now);
+            let asleep: std::collections::HashSet<String> =
+                memory::usage::asleep_workspace_ids(&m, &snaps)
+                    .into_iter()
+                    .collect();
+            let next_id = m.next_awake_workspace_id(&workspace_id, &asleep);
+            m.set_active_workspace(next_id.as_deref())
+                .map_err(|e| e.to_string())?;
+            if let Some(next) = &next_id {
+                mem.note_workspace_switch(next, now);
+            }
+        }
+        let resolver = system_tool_resolver();
+        (m.snapshot(&resolver), panes_to_hide)
+    };
+    drop(_guard);
+    for pane_id in panes_to_hide {
+        let _ = browser::browser_hide_pane(app.clone(), pane_id).await;
+    }
+    browser::focus_main_webview(&app);
+    emit_memory_state(&app);
+    Ok(snapshot)
+}
+
+/// Sleeps a Workspace (even if currently active). When active and cleared to sleep,
+/// switches to the next awake Workspace or to the resting "No active workspace" state
+/// if all other Workspaces are inactive. Without `force`, returns blockers so the UI
+/// can ask for confirmation first.
+#[tauri::command]
+async fn deactivate_workspace(
+    app: AppHandle,
+    workspace_id: String,
+    force: bool,
+) -> Result<DeactivateWorkspaceResult, String> {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return Err("app state unavailable".into());
+    };
+
+    let (titles, ws_name, panes_to_hide) = {
+        let m = state.manager.lock().map_err(|e| e.to_string())?;
+        let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
+            return Err(format!("workspace not found: {workspace_id}"));
+        };
+        (
+            ws.panes
+                .iter()
+                .map(|p| (p.id.clone(), p.title.clone()))
+                .collect::<std::collections::HashMap<_, _>>(),
+            ws.name.clone(),
+            ws.panes.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+        )
+    };
+
+    let _guard = browser::lock_native().await;
+    let now = std::time::Instant::now();
+    let active = {
+        let m = state.manager.lock().map_err(|e| e.to_string())?;
+        m.active_workspace_id().map(str::to_owned)
+    };
+
+    if !force && mem.keep_awake_workspaces().contains(&workspace_id) {
+        let snapshot = {
+            let m = state.manager.lock().map_err(|e| e.to_string())?;
+            m.snapshot(&system_tool_resolver())
+        };
+        return Ok(DeactivateWorkspaceResult {
+            snapshot,
+            slept: false,
+            blockers: vec![memory::usage::keep_awake_blocker(&ws_name)],
+        });
+    }
+
+    let ws_snaps: Vec<memory::ResourceSnapshot> = mem
+        .snapshot(active.as_deref(), now)
+        .into_iter()
+        .filter(|s| s.id.workspace_id == workspace_id)
+        .collect();
+
+    if !force {
+        let probe_app = app.clone();
+        let probe_snaps = ws_snaps.clone();
+        let blockers = tauri::async_runtime::spawn_blocking(move || {
+            let Some(state) = probe_app.try_state::<AppState>() else {
+                return Vec::new();
+            };
+            memory::usage::idle_blockers(
+                &probe_snaps,
+                |id| titles.get(id).cloned().unwrap_or_default(),
+                |id| state.pty.has_active_child(id),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if !blockers.is_empty() {
+            let snapshot = {
+                let m = state.manager.lock().map_err(|e| e.to_string())?;
+                m.snapshot(&system_tool_resolver())
+            };
+            return Ok(DeactivateWorkspaceResult {
+                snapshot,
+                slept: false,
+                blockers,
+            });
+        }
+    }
+
+    // Switch away first if this workspace is currently active.
+    {
+        let mut m = state.manager.lock().map_err(|e| e.to_string())?;
+        if m.active_workspace_id() == Some(workspace_id.as_str()) {
+            let all_snaps = mem.snapshot(m.active_workspace_id(), now);
+            let asleep: std::collections::HashSet<String> =
+                memory::usage::asleep_workspace_ids(&m, &all_snaps)
+                    .into_iter()
+                    .collect();
+            let next_id = m.next_awake_workspace_id(&workspace_id, &asleep);
+            m.set_active_workspace(next_id.as_deref())
+                .map_err(|e| e.to_string())?;
+            if let Some(next) = &next_id {
+                mem.note_workspace_switch(next, now);
+            }
+        }
+    }
+
+    for snap in ws_snaps.iter().filter(|s| s.state != memory::LifecycleState::Asleep) {
+        let known_child = if force { None } else { Some(false) };
+        memory::manager::execute_with(
+            &app,
+            snap,
+            &memory::Action::Sleep(snap.id.clone()),
+            force,
+            known_child,
+        );
+    }
+
+    let snapshot = {
+        let m = state.manager.lock().map_err(|e| e.to_string())?;
+        m.snapshot(&system_tool_resolver())
+    };
+    drop(_guard);
+    for pane_id in panes_to_hide {
+        let _ = browser::browser_hide_pane(app.clone(), pane_id).await;
+    }
+    browser::focus_main_webview(&app);
+    emit_memory_state(&app);
+    Ok(DeactivateWorkspaceResult {
+        snapshot,
+        slept: true,
+        blockers: Vec::new(),
+    })
 }
 
 /// Sleeps every Awake/Frozen resource of an inactive Workspace. Without `force` it refuses
@@ -862,8 +1170,17 @@ fn migrate_legacy_config(target: &std::path::Path) {
 pub fn run() {
     let config_path = default_workspaces_config_path(None);
     migrate_legacy_config(&config_path);
-    let store = WorkspaceConfigStore::new(config_path);
-    let manager = CockpitManager::load(store).expect("loading workspaces.toml");
+    let store = WorkspaceConfigStore::new(config_path.clone());
+    let manager = match CockpitManager::load(store) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("tony-the-cat: failed to load {}: {err}; backing up and resetting", config_path.display());
+            let backup = config_path.with_extension("toml.corrupt");
+            let _ = std::fs::rename(&config_path, &backup);
+            CockpitManager::load(WorkspaceConfigStore::new(config_path))
+                .expect("creating fresh workspaces.toml")
+        }
+    };
     let draft_store = drafts::DraftStore::new(default_drafts_dir(None));
     let known_ids: Vec<String> = manager.workspaces().iter().map(|w| w.id.clone()).collect();
     let _ = draft_store.retain_workspaces(&known_ids);
@@ -884,10 +1201,12 @@ pub fn run() {
     let adapters: Arc<dyn HostAdapters> = Arc::new(FallbackHostAdapters);
     let bg_adapters = Arc::clone(&adapters);
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             manager: Mutex::new(manager),
+            pty_spawn_lock: Mutex::new(()),
             pty,
             adapters,
         })
@@ -921,10 +1240,14 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_has_active_child,
+            clipboard_read_text,
+            clipboard_write_text,
             pick_workspace_folder,
             create_workspace,
             switch_workspace,
             rename_workspace,
+            reorder_workspaces,
+            update_workspace_appearance,
             remove_workspace,
             set_workspace_layout,
             set_workspace_layout_tree,
@@ -967,6 +1290,8 @@ pub fn run() {
             launch_integration,
             get_tony_usage,
             make_workspace_idle,
+            park_workspace_idle,
+            deactivate_workspace,
             set_workspace_keep_awake,
         ])
         .run(tauri::generate_context!())

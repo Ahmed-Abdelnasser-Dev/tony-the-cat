@@ -12,19 +12,25 @@ export const LAYOUT_META: Record<LayoutPreset, { label: string; short: string }>
 interface PresetItem {
   id: LayoutPresetId;
   label: string;
+  short: string;
+  minPanes: number;
   legacyPreset?: LayoutPreset;
 }
 
 const PRESET_ITEMS: readonly PresetItem[] = [
-  { id: "auto", label: "Auto Balance" },
-  { id: "one_plus_two", label: "1+2 Split" },
-  { id: "two_plus_one", label: "2+1 (Wide Bottom)" },
-  { id: "grid_2x2", label: "2x2 Grid" },
-  { id: "columns", label: "Columns" },
-  { id: "rows", label: "Rows" },
-  { id: "split70_30", label: "70/30 Split", legacyPreset: "split70_30" },
-  { id: "split50_50", label: "50/50 Split", legacyPreset: "split50_50" },
+  { id: "auto", label: "Auto Balance", short: "Auto", minPanes: 2 },
+  { id: "one_plus_two", label: "1+2 Split", short: "1+2", minPanes: 3 },
+  { id: "two_plus_one", label: "2+1 (Wide Bottom)", short: "2+1", minPanes: 3 },
+  { id: "grid_2x2", label: "2x2 Grid", short: "2x2", minPanes: 3 },
+  { id: "columns", label: "Columns", short: "Columns", minPanes: 2 },
+  { id: "rows", label: "Rows", short: "Rows", minPanes: 2 },
+  { id: "split70_30", label: "70/30 Split", short: "70/30", minPanes: 2, legacyPreset: "split70_30" },
+  { id: "split50_50", label: "50/50 Split", short: "50/50", minPanes: 2, legacyPreset: "split50_50" },
 ];
+
+const PRESET_BY_ID: Record<LayoutPresetId, PresetItem> = Object.fromEntries(
+  PRESET_ITEMS.map((item) => [item.id, item])
+) as Record<LayoutPresetId, PresetItem>;
 
 type DiagramKind = LayoutPresetId | "equalize" | "focus";
 
@@ -136,6 +142,8 @@ function PresetDiagram({ kind }: { kind: DiagramKind }) {
 export interface LayoutPickerProps {
   hasWorkspace: boolean;
   activeLayout: LayoutPreset;
+  activePresetId?: LayoutPresetId | null;
+  paneCount?: number;
   isOpen: boolean;
   onToggleOpen: () => void;
   onClose: () => void;
@@ -150,6 +158,8 @@ export interface LayoutPickerProps {
 export function LayoutPicker({
   hasWorkspace,
   activeLayout,
+  activePresetId = null,
+  paneCount,
   isOpen,
   onToggleOpen,
   onClose,
@@ -161,8 +171,12 @@ export function LayoutPicker({
   triggerRef,
 }: LayoutPickerProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const layoutMeta = LAYOUT_META[activeLayout];
   const isFocusActive = activeLayout === "focus";
+  const layoutMeta =
+    !isFocusActive && activePresetId && PRESET_BY_ID[activePresetId]
+      ? { label: PRESET_BY_ID[activePresetId].label, short: PRESET_BY_ID[activePresetId].short }
+      : LAYOUT_META[activeLayout];
+  const needsMoreForSplit = typeof paneCount === "number" && paneCount < 2;
 
   return (
     <div ref={containerRef} className="relative">
@@ -211,32 +225,42 @@ export function LayoutPicker({
           }}
         >
           {PRESET_ITEMS.map((preset) => {
-            const isCurrent = preset.legacyPreset === activeLayout;
+            const isCurrent =
+              !isFocusActive &&
+              (activePresetId ? preset.id === activePresetId : preset.legacyPreset === activeLayout);
+            const disabled = typeof paneCount === "number" && paneCount < preset.minPanes;
             return (
               <button
                 key={preset.id}
                 type="button"
                 role="menuitem"
+                aria-label={preset.label}
+                disabled={disabled}
                 aria-current={isCurrent ? "true" : undefined}
+                title={disabled ? `Requires ${preset.minPanes}+ panes` : undefined}
                 onClick={() => {
                   onApplyLayoutPreset?.(preset.id);
                   onClose();
                 }}
-                className="flex min-h-[30px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"
+                className="flex min-h-[30px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 style={{
                   background: isCurrent ? "var(--color-bg-hover)" : "transparent",
                 }}
               >
                 <PresetDiagram kind={preset.id} />
                 <span className="min-w-0 flex-1 truncate">{preset.label}</span>
-                {isCurrent && (
+                {disabled ? (
+                  <span className="shrink-0 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
+                    {preset.minPanes}+ panes
+                  </span>
+                ) : isCurrent ? (
                   <Check
                     size={13}
                     aria-hidden="true"
                     className="shrink-0"
                     style={{ color: "var(--color-accent)" }}
                   />
-                )}
+                ) : null}
               </button>
             );
           })}
@@ -249,11 +273,13 @@ export function LayoutPicker({
           <button
             type="button"
             role="menuitem"
+            disabled={needsMoreForSplit}
+            title={needsMoreForSplit ? "Requires 2+ panes" : undefined}
             onClick={() => {
               onEqualizeLayout?.();
               onClose();
             }}
-            className="flex min-h-[30px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"
+            className="flex min-h-[30px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <PresetDiagram kind="equalize" />
             <span className="min-w-0 flex-1 truncate">Equalize Sizes</span>

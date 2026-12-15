@@ -1,6 +1,6 @@
 [package]
 name = "tony-the-cat-desktop"
-version = "0.2.1"
+version.workspace = true
 edition = "2024"
 license = "MIT"
 
@@ -23,6 +23,7 @@ serde_json = "1.0"
 # `unstable` enables multiwebview (`Window::add_child`) for Webpage Panes;
 # `devtools` enables DevTools toggling in packaged builds as well as dev mode.
 tauri = { version = "2", features = ["unstable", "devtools"] }
+tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "=2.7.3"
 url.workspace = true

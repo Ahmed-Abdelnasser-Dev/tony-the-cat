@@ -66,14 +66,17 @@ describe("Sidebar-triggered Overlays", () => {
       />
     );
 
-    const dialog = screen.getByRole("dialog", { name: /Remove "tony-the-cat"\?/i });
+    const dialog = screen.getByRole("alertdialog", { name: /Remove "tony-the-cat"\?/i });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(screen.getByText(/2 active processes/i)).toBeInTheDocument();
+    // Confirm-first autofocus: Remove Workspace is focused by default
+    const removeBtn = screen.getByRole("button", { name: "Remove Workspace" });
+    expect(document.activeElement).toBe(removeBtn);
 
     await user.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: "Remove Workspace" }));
+    await user.click(removeBtn);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
@@ -89,8 +92,10 @@ describe("Sidebar-triggered Overlays", () => {
       />
     );
 
-    expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Discard & Close" }));
+    expect(screen.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeInTheDocument();
+    const discardBtn = screen.getByRole("button", { name: "Discard & Close" });
+    expect(document.activeElement).toBe(discardBtn);
+    await user.keyboard("{Enter}");
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 

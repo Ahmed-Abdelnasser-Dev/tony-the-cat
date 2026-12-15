@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Sidebar, type SidebarProps } from "./Sidebar";
@@ -121,13 +121,15 @@ describe("Sidebar", () => {
     const { props } = renderSidebar();
 
     expect(screen.getByRole("button", { name: "New Workspace" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Rename tony-the-cat" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove tony-the-cat" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Workspace actions for tony-the-cat" })
+    ).toBeInTheDocument();
 
     expect(screen.getByLabelText("Running")).toBeInTheDocument();
     expect(screen.getByLabelText("Needs attention")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Remove tony-the-cat" }));
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove workspace" }));
     expect(props.onRequestRemoveWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ id: "ws-1" })
     );
@@ -148,9 +150,10 @@ describe("Sidebar", () => {
       onNewWorkspace,
     });
 
-    const removeBtn = screen.getByRole("button", { name: "Remove tony-the-cat" });
-    expect(removeBtn).toBeEnabled();
-    await user.click(removeBtn);
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    const removeItem = screen.getByRole("menuitem", { name: "Remove workspace" });
+    expect(removeItem).toBeEnabled();
+    await user.click(removeItem);
     expect(onRequestRemoveWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ id: "ws-1" })
     );
@@ -166,7 +169,8 @@ describe("Sidebar", () => {
     const onRenameWorkspace = vi.fn().mockResolvedValue(undefined);
     renderSidebar({ onRenameWorkspace });
 
-    await user.click(screen.getByRole("button", { name: "Rename tony-the-cat" }));
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: /Rename/i }));
     const input = screen.getByRole("textbox", { name: "Workspace name" });
     expect(input).toHaveValue("tony-the-cat");
 
@@ -207,5 +211,43 @@ describe("Sidebar", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(screen.getByRole("button", { name: /^project-1/i })).toBeInTheDocument();
+  });
+
+  it("sorts workspaces from the sort menu, reorders with Alt+ArrowDown, and exposes 3-dots actions", async () => {
+    const user = userEvent.setup();
+    const onReorderWorkspaces = vi.fn();
+    const onCustomizeWorkspace = vi.fn();
+    const onParkWorkspaceIdle = vi.fn();
+    const onDeactivateWorkspace = vi.fn();
+    renderSidebar({
+      onReorderWorkspaces,
+      onCustomizeWorkspace,
+      onParkWorkspaceIdle,
+      onDeactivateWorkspace,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sort workspaces" }));
+    await user.click(screen.getByRole("menuitem", { name: "Name (Z to A)" }));
+    expect(onReorderWorkspaces).toHaveBeenCalledWith(["ws-2", "ws-1"]);
+
+    // Keyboard reorder (WCAG 2.2 AA alternative to drag)
+    const firstWsBtn = screen.getByRole("button", { name: /^tony-the-cat/i });
+    fireEvent.keyDown(firstWsBtn, { key: "ArrowDown", altKey: true });
+    expect(onReorderWorkspaces).toHaveBeenLastCalledWith(["ws-2", "ws-1"]);
+
+    // 3-dots menu: Customize icon & color
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Customize icon & color" }));
+    expect(onCustomizeWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: "ws-1" }));
+
+    // 3-dots menu: Make idle
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make idle" }));
+    expect(onParkWorkspaceIdle).toHaveBeenCalledWith(expect.objectContaining({ id: "ws-1" }));
+
+    // 3-dots menu: Make inactive (sleep)
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make inactive (sleep)" }));
+    expect(onDeactivateWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: "ws-1" }));
   });
 });

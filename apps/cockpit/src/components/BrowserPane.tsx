@@ -25,6 +25,7 @@ import {
   isSearchUrl,
   parseBrowserInput,
 } from "../lib/browserUrl";
+import { writeClipboardText } from "../lib/clipboard";
 import {
   api,
   type BrowserFindResultPayload,
@@ -37,7 +38,7 @@ import { BrowserErrorCard, type BrowserErrorInfo } from "./BrowserErrorCard";
 import { BrowserHistoryMenu, filterHistoryEntries } from "./BrowserHistoryMenu";
 
 /** Native webviews draw above all HTML, so hide them while these are open. */
-const OVERLAY_SELECTOR = '[aria-modal="true"], [role="menu"]';
+const OVERLAY_SELECTOR = '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
 const LAYOUT_INTERACTING_SELECTOR = '[data-layout-interacting="true"]';
 
 const MIN_ZOOM = 0.5;
@@ -241,6 +242,8 @@ export interface WebpageViewProps {
   workspaceId?: string;
   paneId: string;
   initialUrl: string;
+  focused?: boolean;
+  focusRequestSeq?: number;
   onNavigate?: (url: string) => void;
   onTabMetaChange?: (meta: { title: string; faviconUrl: string | null }) => void;
 }
@@ -249,6 +252,8 @@ export function WebpageView({
   workspaceId = "default",
   paneId,
   initialUrl,
+  focused = false,
+  focusRequestSeq = 0,
   onNavigate,
   onTabMetaChange,
 }: WebpageViewProps) {
@@ -283,6 +288,11 @@ export function WebpageView({
   const addressBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!focused || focusRequestSeq === 0) return;
+    inputRef.current?.focus();
+  }, [focused, focusRequestSeq]);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -693,6 +703,10 @@ export function WebpageView({
         if (payload.pane_id !== paneId) return;
         createdTabsRef.current.delete(payload.tab_id);
         setAsleepTabs((prev) => new Set(prev).add(payload.tab_id));
+        setRuntimes((prev) => {
+          if (!(payload.tab_id in prev)) return prev;
+          return { ...prev, [payload.tab_id]: { ...DEFAULT_RUNTIME } };
+        });
       })
     );
 
@@ -717,12 +731,33 @@ export function WebpageView({
     let lastCoveringKind: "layout" | "overlay" | null = null;
 
     const handleVisibilityError = (err: unknown) => {
+      shown = false;
+      lastKey = "";
       if (!disposed) setCommandError(String(err));
     };
+
+    const viewport = host.closest<HTMLElement>('[data-cockpit-viewport="true"]');
 
     const syncVisibility = () => {
       if (disposed || !hydrated || closedTabsRef.current.has(tabId)) return;
       const r = host.getBoundingClientRect();
+      // Clip to the visible canvas viewport so scrolled browser panes never paint over
+      // WindowBar, TopBar, Sidebar, or StatusBar on Linux/WebKitGTK.
+      let left = r.left;
+      let top = r.top;
+      let right = r.right;
+      let bottom = r.bottom;
+      if (viewport) {
+        const vr = viewport.getBoundingClientRect();
+        if (vr.width > 0 && vr.height > 0) {
+          left = Math.max(left, vr.left);
+          top = Math.max(top, vr.top);
+          right = Math.min(right, vr.right);
+          bottom = Math.min(bottom, vr.bottom);
+        }
+      }
+      const clippedWidth = Math.max(0, right - left);
+      const clippedHeight = Math.max(0, bottom - top);
       const layoutInteracting = document.querySelector(LAYOUT_INTERACTING_SELECTOR) !== null;
       const overlayCovered = document.querySelector(OVERLAY_SELECTOR) !== null;
       const nextCoveringKind: "layout" | "overlay" | null = layoutInteracting
@@ -737,7 +772,8 @@ export function WebpageView({
       const covered = nextCoveringKind !== null;
       const targetUrl = activeUrlRef.current;
       const hasErr = activeErrorRef.current !== null;
-      const visible = targetUrl !== null && !hasErr && !covered && r.width >= 2 && r.height >= 2;
+      const visible =
+        targetUrl !== null && !hasErr && !covered && clippedWidth >= 2 && clippedHeight >= 2;
 
       if (!visible) {
         if (shown) {
@@ -752,7 +788,7 @@ export function WebpageView({
           );
         }
       } else {
-        const bounds = { x: r.left, y: r.top, width: r.width, height: r.height };
+        const bounds = { x: left, y: top, width: clippedWidth, height: clippedHeight };
         const key = `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
         if (!shown) {
           shown = true;
@@ -784,18 +820,53 @@ export function WebpageView({
       }
     };
 
-    syncRef.current = syncVisibility;
-    const tick = () => {
-      if (disposed) return;
-      syncVisibility();
-      frame = requestAnimationFrame(tick);
+    const scheduleSync = () => {
+      if (disposed || frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        syncVisibility();
+      });
     };
-    tick();
+
+    syncRef.current = syncVisibility;
+    syncVisibility();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function") {
+      try {
+        ro = new ResizeObserver(scheduleSync);
+        ro.observe(host);
+        if (viewport) ro.observe(viewport);
+      } catch {
+        ro = null;
+      }
+    }
+
+    const mo =
+      typeof MutationObserver === "function" ? new MutationObserver(scheduleSync) : null;
+    if (mo && document.body) {
+      mo.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-modal", "role", "data-layout-interacting", "data-cockpit-overlay", "style", "class"],
+      });
+    }
+
+    const onScrollOrResize = () => scheduleSync();
+    window.addEventListener("resize", onScrollOrResize);
+    window.addEventListener("transitionend", onScrollOrResize, true);
+    viewport?.addEventListener("scroll", onScrollOrResize, { passive: true });
 
     return () => {
       disposed = true;
       syncRef.current = null;
-      cancelAnimationFrame(frame);
+      if (frame !== 0) cancelAnimationFrame(frame);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("resize", onScrollOrResize);
+      window.removeEventListener("transitionend", onScrollOrResize, true);
+      viewport?.removeEventListener("scroll", onScrollOrResize);
       if (createdTabsRef.current.has(tabId) && !closedTabsRef.current.has(tabId)) {
         void enqueueNative(() => {
           if (closedTabsRef.current.has(tabId)) return;
@@ -1177,9 +1248,7 @@ export function WebpageView({
 
   const handleCopyUrl = useCallback(() => {
     if (!activeTab.url) return;
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(activeTab.url).catch(() => {});
-    }
+    void writeClipboardText(activeTab.url).catch(() => {});
     setCopied(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
@@ -1201,7 +1270,7 @@ export function WebpageView({
   }, [activeError?.url, activeTab.id, activeTab.url, retryTabNavigation]);
 
   const handlePaneKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     if (key === "l") {
       e.preventDefault();
@@ -1288,7 +1357,11 @@ export function WebpageView({
                     role="tab"
                     aria-selected={isSelected}
                     tabIndex={tabsVisible ? 0 : -1}
-                    onClick={() => setActiveTabId(tab.id)}
+                    onClick={() => {
+                      activeTabIdRef.current = tab.id;
+                      setActiveTabId(tab.id);
+                      persistPaneState(tabsRef.current, tab.id, tabsVisibleRef.current);
+                    }}
                     onMouseDown={(e) => {
                       if (e.button === 1) {
                         e.preventDefault();
@@ -1369,9 +1442,10 @@ export function WebpageView({
               if (!cur?.error) return prev;
               return { ...prev, [tabId]: { ...cur, error: null } };
             });
-            void api
-              .browserGoBack(paneId, tabId)
-              .catch((err) => setCommandError(String(err)));
+            void enqueueNative(
+              () => api.browserGoBack(paneId, tabId),
+              (err) => setCommandError(String(err))
+            );
           }}
           disabled={!activeRuntime.canGoBack || activeTab.url === null}
           aria-label="Back"
@@ -1392,9 +1466,10 @@ export function WebpageView({
               if (!cur?.error) return prev;
               return { ...prev, [tabId]: { ...cur, error: null } };
             });
-            void api
-              .browserGoForward(paneId, tabId)
-              .catch((err) => setCommandError(String(err)));
+            void enqueueNative(
+              () => api.browserGoForward(paneId, tabId),
+              (err) => setCommandError(String(err))
+            );
           }}
           disabled={!activeRuntime.canGoForward || activeTab.url === null}
           aria-label="Forward"
@@ -1409,9 +1484,10 @@ export function WebpageView({
           <button
             type="button"
             onClick={() =>
-              void api
-                .browserStop(paneId, activeTab.id)
-                .catch((err) => setCommandError(String(err)))
+              void enqueueNative(
+                () => api.browserStop(paneId, activeTab.id),
+                (err) => setCommandError(String(err))
+              )
             }
             aria-label="Stop loading"
             title="Stop loading"
@@ -1435,9 +1511,10 @@ export function WebpageView({
                   progress: 0.1,
                 },
               }));
-              void api
-                .browserReload(paneId, tabId)
-                .catch((err) => setCommandError(String(err)));
+              void enqueueNative(
+                () => api.browserReload(paneId, tabId),
+                (err) => setCommandError(String(err))
+              );
             }}
             disabled={activeTab.url === null}
             aria-label="Reload page"

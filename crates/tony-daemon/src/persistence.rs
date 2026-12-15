@@ -47,6 +47,10 @@ struct PersistedWorkspace {
     layout_tree: Option<LayoutNode>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     keep_awake: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
     #[serde(default)]
     panes: Vec<PersistedPane>,
 }
@@ -75,6 +79,8 @@ impl From<&Workspace> for PersistedWorkspace {
             layout: ws.layout,
             layout_tree: ws.layout_tree.clone().map(LayoutNode::normalized),
             keep_awake: ws.keep_awake,
+            icon: ws.icon.clone(),
+            color: ws.color.clone(),
             panes: ws.panes.iter().map(PersistedPane::from).collect(),
         }
     }
@@ -90,6 +96,8 @@ impl From<PersistedWorkspace> for Workspace {
             layout: ws.layout,
             layout_tree: ws.layout_tree.map(LayoutNode::normalized),
             keep_awake: ws.keep_awake,
+            icon: ws.icon,
+            color: ws.color,
             panes: ws.panes.into_iter().map(Pane::from).collect(),
         }
     }

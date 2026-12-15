@@ -171,6 +171,10 @@ impl MemoryManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|id, _| !pane_ids.contains(&id.pane_id));
+        self.child_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|pane_id, _| !pane_ids.contains(pane_id));
     }
 
     /// Registers a started PTY Pane as Awake. A restart after sleep sets `woken_at`.
@@ -457,9 +461,9 @@ fn sleep_pty<R: Runtime>(
     let has_child = !force
         && snapshot.kind == ResourceKind::Shell
         && known_child.unwrap_or_else(|| state.pty.has_active_child(pane_id));
-    // Re-check and close under the cockpit lock: switch_workspace needs the same lock, so a
-    // switch-back happens strictly before (we abort) or after (the mount respawns the PTY).
-    let closed = {
+    // Re-check under the cockpit lock and mark not running, then release the lock BEFORE
+    // calling blocking `state.pty.close(pane_id)` so we never hold `state.manager` across wait().
+    let should_close = {
         let Ok(mut m) = state.manager.lock() else {
             return;
         };
@@ -468,9 +472,13 @@ fn sleep_pty<R: Runtime>(
         }
         // Record what sleeping frees while the process tree is still alive.
         mem.note_slept_bytes(&snapshot.id);
-        let closed = state.pty.close(pane_id);
         m.set_pane_running(pane_id, false);
-        closed
+        true
+    };
+    let closed = if should_close {
+        state.pty.close(pane_id)
+    } else {
+        false
     };
     mem.note_state(&snapshot.id, LifecycleState::Asleep);
     // A process that had already exited is marked Asleep silently: nothing was slept.

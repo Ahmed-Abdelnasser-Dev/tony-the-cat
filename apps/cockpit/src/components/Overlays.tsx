@@ -1,46 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import pkg from "../../package.json";
 import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import { Folder, FolderOpen, Search, Settings, Terminal, X } from "lucide-react";
 import type {
   AgentKind,
   DesktopWorkspace,
   FolderSuggestion,
+  IdleBlocker,
   IntegrationItem,
   PaneKind,
 } from "../types";
 import { AgentBrandIcon } from "./BrandIcons";
 import { basename } from "../lib/paths";
+import { useDialogFocus } from "../lib/dialogFocus";
 
-export function useDialogEscapeAndRestore(open: boolean, onClose: () => void) {
-  const openerRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  if (open && !wasOpenRef.current && typeof document !== "undefined") {
-    openerRef.current = document.activeElement as HTMLElement | null;
-  }
-
-  useEffect(() => {
-    wasOpenRef.current = open;
-    if (!open) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      wasOpenRef.current = false;
-      if (openerRef.current && typeof openerRef.current.focus === "function") {
-        openerRef.current.focus();
-      }
-    };
-  }, [open]);
-}
+export const useDialogEscapeAndRestore = useDialogFocus;
 
 export interface PaletteAction {
   id: string;
@@ -55,18 +30,21 @@ export function CommandPalette({
   open,
   actions,
   onClose,
+  onFallbackFocus,
 }: {
   open: boolean;
   actions: PaletteAction[];
   onClose: () => void;
+  onFallbackFocus?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const listboxId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  useDialogEscapeAndRestore(open, onClose);
+  useDialogFocus(open, onClose, { containerRef: dialogRef, onFallbackFocus });
 
   useEffect(() => {
     if (open) {
@@ -124,6 +102,7 @@ export function CommandPalette({
       onMouseDown={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
@@ -292,12 +271,14 @@ export function NewWorkspaceModal({
   open,
   suggestions,
   onClose,
+  onFallbackFocus,
   onBrowseFolder,
   onCreate,
 }: {
   open: boolean;
   suggestions: FolderSuggestion[];
   onClose: () => void;
+  onFallbackFocus?: () => void;
   onBrowseFolder?: () => Promise<string | null>;
   onCreate: (rootDir: string, name: string | null) => Promise<void>;
 }) {
@@ -307,13 +288,14 @@ export function NewWorkspaceModal({
   const [browsing, setBrowsing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const wasOpenRef = useRef(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const pathInputRef = useRef<HTMLInputElement | null>(null);
   const headingId = useId();
   const pathInputId = useId();
   const nameInputId = useId();
   const errorId = useId();
 
-  useDialogEscapeAndRestore(open, onClose);
+  useDialogFocus(open, onClose, { containerRef: formRef, onFallbackFocus });
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -373,6 +355,7 @@ export function NewWorkspaceModal({
       onMouseDown={onClose}
     >
       <form
+        ref={formRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -543,14 +526,21 @@ export function CloseGuardModal({
   reason = "process",
   onCancel,
   onConfirm,
+  onFallbackFocus,
 }: {
   targetTitle: string | null;
   reason?: "process" | "unsaved";
   onCancel: () => void;
   onConfirm: () => void;
+  onFallbackFocus?: () => void;
 }) {
   const headingId = useId();
-  useDialogEscapeAndRestore(Boolean(targetTitle), onCancel);
+  const descId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(Boolean(targetTitle), onCancel, {
+    containerRef: dialogRef,
+    onFallbackFocus,
+  });
 
   if (!targetTitle) return null;
 
@@ -563,9 +553,11 @@ export function CloseGuardModal({
       onMouseDown={onCancel}
     >
       <div
-        role="dialog"
+        ref={dialogRef}
+        role="alertdialog"
         aria-modal="true"
         aria-labelledby={headingId}
+        aria-describedby={descId}
         onMouseDown={(e) => e.stopPropagation()}
         className="modal-enter w-[400px] max-w-[92vw] rounded-[12px] p-5 shadow-2xl"
         style={{
@@ -576,31 +568,45 @@ export function CloseGuardModal({
         <h3 id={headingId} className="mb-2 text-[15px] font-semibold">
           {isUnsaved ? "Discard unsaved changes?" : "Close active process?"}
         </h3>
-        <p className="mb-4 text-[13px]" style={{ color: "var(--color-text-secondary)" }}>
+        <p id={descId} className="mb-4 text-[13px]" style={{ color: "var(--color-text-secondary)" }}>
           {isUnsaved
             ? `"${targetTitle}" has unsaved edits. Closing it will discard your changes.`
             : `"${targetTitle}" still has a running process. Closing it will terminate the session.`}
         </p>
-        <div className="flex justify-end gap-2">
+        <div data-dialog-actions="true" className="flex justify-end gap-2">
           <button
             type="button"
-            autoFocus
             onClick={onCancel}
-            className="min-h-[30px] rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium"
+            className="flex min-h-[30px] items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium"
             style={{
               background: "var(--color-bg-hover)",
               color: "var(--color-text-primary)",
             }}
           >
-            {isUnsaved ? "Keep Editing" : "Cancel"}
+            <span>{isUnsaved ? "Keep Editing" : "Cancel"}</span>
+            <kbd
+              aria-hidden="true"
+              className="rounded px-1 py-0.5 text-[10px] font-normal opacity-70"
+              style={{ border: "1px solid var(--color-border-strong)" }}
+            >
+              Esc
+            </kbd>
           </button>
           <button
             type="button"
+            autoFocus
+            data-dialog-danger="true"
             onClick={onConfirm}
-            className="min-h-[30px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium text-white"
+            className="flex min-h-[30px] items-center gap-1.5 rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium text-white"
             style={{ background: "var(--color-status-danger)" }}
           >
-            {isUnsaved ? "Discard & Close" : "Close Pane"}
+            <span>{isUnsaved ? "Discard & Close" : "Close Pane"}</span>
+            <kbd
+              aria-hidden="true"
+              className="rounded border border-white/35 px-1 py-0.5 text-[10px] font-normal opacity-90"
+            >
+              Enter
+            </kbd>
           </button>
         </div>
       </div>
@@ -614,15 +620,22 @@ export function RemoveWorkspaceModal({
   activeProcessCount,
   onCancel,
   onConfirm,
+  onFallbackFocus,
 }: {
   workspaceName: string | null;
   paneCount: number;
   activeProcessCount: number;
   onCancel: () => void;
   onConfirm: () => void;
+  onFallbackFocus?: () => void;
 }) {
   const headingId = useId();
-  useDialogEscapeAndRestore(Boolean(workspaceName), onCancel);
+  const descId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(Boolean(workspaceName), onCancel, {
+    containerRef: dialogRef,
+    onFallbackFocus,
+  });
 
   if (!workspaceName) return null;
 
@@ -633,9 +646,11 @@ export function RemoveWorkspaceModal({
       onMouseDown={onCancel}
     >
       <div
-        role="dialog"
+        ref={dialogRef}
+        role="alertdialog"
         aria-modal="true"
         aria-labelledby={headingId}
+        aria-describedby={descId}
         onMouseDown={(e) => e.stopPropagation()}
         className="modal-enter w-[410px] max-w-[92vw] rounded-[12px] p-5 shadow-2xl"
         style={{
@@ -646,7 +661,7 @@ export function RemoveWorkspaceModal({
         <h3 id={headingId} className="mb-2 text-[15px] font-semibold">
           Remove "{workspaceName}"?
         </h3>
-        <p className="mb-4 text-[13px]" style={{ color: "var(--color-text-secondary)" }}>
+        <p id={descId} className="mb-4 text-[13px]" style={{ color: "var(--color-text-secondary)" }}>
           {activeProcessCount > 0
             ? `This workspace has ${activeProcessCount} active ${
                 activeProcessCount === 1 ? "process" : "processes"
@@ -655,26 +670,40 @@ export function RemoveWorkspaceModal({
                 paneCount === 1 ? "pane" : "panes"
               }. Files on disk are not deleted.`}
         </p>
-        <div className="flex justify-end gap-2">
+        <div data-dialog-actions="true" className="flex justify-end gap-2">
           <button
             type="button"
-            autoFocus
             onClick={onCancel}
-            className="min-h-[30px] rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium"
+            className="flex min-h-[30px] items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium"
             style={{
               background: "var(--color-bg-hover)",
               color: "var(--color-text-primary)",
             }}
           >
-            Keep Workspace
+            <span>Keep Workspace</span>
+            <kbd
+              aria-hidden="true"
+              className="rounded px-1 py-0.5 text-[10px] font-normal opacity-70"
+              style={{ border: "1px solid var(--color-border-strong)" }}
+            >
+              Esc
+            </kbd>
           </button>
           <button
             type="button"
+            autoFocus
+            data-dialog-danger="true"
             onClick={onConfirm}
-            className="min-h-[30px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium text-white"
+            className="flex min-h-[30px] items-center gap-1.5 rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium text-white"
             style={{ background: "var(--color-status-danger)" }}
           >
-            Remove Workspace
+            <span>Remove Workspace</span>
+            <kbd
+              aria-hidden="true"
+              className="rounded border border-white/35 px-1 py-0.5 text-[10px] font-normal opacity-90"
+            >
+              Enter
+            </kbd>
           </button>
         </div>
       </div>
@@ -687,6 +716,7 @@ export function AppsModal({
   workspace,
   integrations,
   onClose,
+  onFallbackFocus,
   onLaunchTool,
   onOpenSurface,
 }: {
@@ -694,11 +724,14 @@ export function AppsModal({
   workspace: DesktopWorkspace | null;
   integrations: IntegrationItem[];
   onClose: () => void;
+  onFallbackFocus?: () => void;
   onLaunchTool: (toolId: string) => void;
   onOpenSurface: (kind: PaneKind) => void;
 }) {
   const headingId = useId();
-  useDialogEscapeAndRestore(open, onClose);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const firstAvailableId = integrations.find((tool) => tool.available)?.id ?? null;
+  useDialogFocus(open, onClose, { containerRef: dialogRef, onFallbackFocus });
 
   if (!open) return null;
 
@@ -709,6 +742,7 @@ export function AppsModal({
       onMouseDown={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -725,7 +759,7 @@ export function AppsModal({
           </h3>
           <button
             type="button"
-            autoFocus
+            autoFocus={firstAvailableId === null}
             onClick={onClose}
             aria-label="Close dialog"
             className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded hover:bg-[var(--color-bg-hover)]"
@@ -742,6 +776,7 @@ export function AppsModal({
             <button
               key={tool.id}
               type="button"
+              autoFocus={tool.id === firstAvailableId}
               disabled={!tool.available}
               onClick={() => {
                 onLaunchTool(tool.id);
@@ -783,14 +818,31 @@ export function SettingsModal({
   theme,
   onToggleTheme,
   onClose,
+  onFallbackFocus,
 }: {
   open: boolean;
   theme: "dark" | "light";
   onToggleTheme: () => void;
   onClose: () => void;
+  onFallbackFocus?: () => void;
 }) {
   const headingId = useId();
-  useDialogEscapeAndRestore(open, onClose);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const [appVersion, setAppVersion] = useState<string>(pkg.version);
+  useDialogFocus(open, onClose, { containerRef: dialogRef, onFallbackFocus });
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void getVersion()
+      .then((v) => {
+        if (active && v) setAppVersion(v);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -801,6 +853,7 @@ export function SettingsModal({
       onMouseDown={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -829,6 +882,7 @@ export function SettingsModal({
           <span className="text-[13px]">Appearance</span>
           <button
             type="button"
+            autoFocus
             onClick={onToggleTheme}
             className="min-h-[28px] rounded-[7px] px-3 py-1 text-[12px] font-medium transition-colors hover:brightness-110"
             style={{
@@ -839,8 +893,129 @@ export function SettingsModal({
             {theme === "dark" ? "Dark" : "Light"}
           </button>
         </div>
+        <div
+          className="flex items-center justify-between py-2"
+          style={{ borderTop: "1px solid var(--color-border-subtle)" }}
+        >
+          <span className="text-[13px]">Version</span>
+          <span
+            className="rounded-[6px] px-2 py-0.5 font-mono text-[12px] font-medium tabular-nums"
+            style={{
+              background: "var(--color-bg-canvas)",
+              border: "1px solid var(--color-border-subtle)",
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            v{appVersion}
+          </span>
+        </div>
         <div className="mt-2 text-[12px]" style={{ color: "var(--color-text-muted)" }}>
           Workspaces are saved to workspaces.toml in the tony-the-cat config folder (~/.config on Linux, %APPDATA% on Windows).
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const BLOCKER_REASON_COPY: Record<IdleBlocker["reason"], string> = {
+  agent_working: "Agent is actively working",
+  process_running: "Running a command or process",
+  agent_not_resumable: "Agent session cannot resume after sleep",
+  audio_playing: "Playing audio",
+  keep_awake: "Pinned to keep awake",
+};
+
+export function DeactivateWorkspaceModal({
+  workspaceName,
+  blockers,
+  onCancel,
+  onForceSleep,
+  onFallbackFocus,
+}: {
+  workspaceName: string | null;
+  blockers: IdleBlocker[];
+  onCancel: () => void;
+  onForceSleep: () => void;
+  onFallbackFocus?: () => void;
+}) {
+  const headingId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(workspaceName !== null, onCancel, {
+    containerRef: dialogRef,
+    onFallbackFocus,
+  });
+
+  if (!workspaceName) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center"
+      style={{ background: "rgba(0,0,0,0.55)" }}
+      onMouseDown={onCancel}
+    >
+      <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        data-cockpit-overlay="true"
+        onMouseDown={(e) => e.stopPropagation()}
+        className="modal-enter w-[430px] max-w-[92vw] rounded-[12px] p-5 shadow-2xl"
+        style={{
+          background: "var(--color-bg-surface)",
+          border: "1px solid var(--color-border-strong)",
+        }}
+      >
+        <h3 id={headingId} className="text-[15px] font-semibold">
+          Make {workspaceName} inactive?
+        </h3>
+        <p className="mt-1.5 text-[12.5px] leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
+          This workspace has active work that will be interrupted if you put it to sleep now:
+        </p>
+        <ul
+          className="mt-3 flex flex-col gap-1.5 rounded-[8px] p-2.5 text-[12px]"
+          style={{
+            background: "var(--color-bg-canvas)",
+            border: "1px solid var(--color-border-subtle)",
+          }}
+        >
+          {blockers.map((b, i) => (
+            <li key={`${b.pane_id}-${i}`} className="flex items-start gap-2">
+              <span
+                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ background: "var(--color-status-warn)" }}
+              />
+              <span style={{ color: "var(--color-text-primary)" }}>
+                <strong className="font-medium">{b.title}:</strong>{" "}
+                <span style={{ color: "var(--color-text-secondary)" }}>
+                  {BLOCKER_REASON_COPY[b.reason] ?? b.reason}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div data-dialog-actions="true" className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            autoFocus
+            onClick={onCancel}
+            className="min-h-[32px] rounded-[7px] px-3 py-1.5 text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"
+            style={{ color: "var(--color-text-secondary)" }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-dialog-danger="true"
+            onClick={onForceSleep}
+            className="min-h-[32px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90"
+            style={{
+              background: "var(--color-status-danger)",
+              color: "#ffffff",
+            }}
+          >
+            Sleep anyway
+          </button>
         </div>
       </div>
     </div>

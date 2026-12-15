@@ -39,26 +39,83 @@ const cardStyle = {
   border: "1px solid var(--color-border-subtle)",
 } as const;
 
+function meterColor(percent: number): string {
+  if (percent >= 90) return "var(--color-status-danger)";
+  if (percent >= 75) return "var(--color-status-warn)";
+  return "var(--color-bg-primary)";
+}
+
+function MeterBar({ percent }: { percent: number | null }) {
+  const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  return (
+    <div
+      className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
+      style={{ background: "var(--color-border-subtle)" }}
+    >
+      {percent !== null && (
+        <div
+          className="h-full rounded-full transition-[width] duration-300"
+          style={{ width: `${clamped}%`, background: meterColor(clamped) }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function PcStrip({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
   if (!telemetry) {
     return (
-      <div className="text-[12px]" style={mutedStyle}>
+      <div className="rounded-[8px] px-3 py-2 text-[12px]" style={{ ...cardStyle, ...mutedStyle }}>
         PC: sampling...
       </div>
     );
   }
-  const cpu = telemetry.cpu_percent === null ? "--" : `${telemetry.cpu_percent.toFixed(0)}%`;
-  const gpu =
+  const cpuPct = telemetry.cpu_percent;
+  const cpu = cpuPct === null ? "--" : `${cpuPct.toFixed(0)}%`;
+  const ramPct =
+    telemetry.ram_total_bytes > 0
+      ? (telemetry.ram_used_bytes / telemetry.ram_total_bytes) * 100
+      : null;
+  const gpuPct =
     telemetry.gpu.status === "available" && telemetry.gpu.util_percent !== null
-      ? `${telemetry.gpu.util_percent.toFixed(0)}%`
-      : "n/a";
+      ? telemetry.gpu.util_percent
+      : null;
+  const gpu = gpuPct !== null ? `${gpuPct.toFixed(0)}%` : "n/a";
+
   return (
-    <div className="text-[12px] tabular-nums" aria-label="Whole PC usage">
-      <span style={mutedStyle}>PC </span>
-      <span>
-        CPU {cpu} · RAM {formatBytes(telemetry.ram_used_bytes)} / {formatBytes(telemetry.ram_total_bytes)} · GPU{" "}
-        {gpu}
-      </span>
+    <div
+      className="grid grid-cols-3 gap-2 tabular-nums"
+      aria-label="Whole PC usage"
+    >
+      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
+            PC CPU
+          </span>
+          <span className="text-[13px] font-semibold">{cpu}</span>
+        </div>
+        <MeterBar percent={cpuPct} />
+      </div>
+      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
+            RAM
+          </span>
+          <span className="truncate text-[12px] font-semibold">
+            {formatBytes(telemetry.ram_used_bytes)} / {formatBytes(telemetry.ram_total_bytes)}
+          </span>
+        </div>
+        <MeterBar percent={ramPct} />
+      </div>
+      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
+            GPU
+          </span>
+          <span className="text-[13px] font-semibold">{gpu}</span>
+        </div>
+        <MeterBar percent={gpuPct} />
+      </div>
     </div>
   );
 }
@@ -170,6 +227,16 @@ function DockerSection({
   );
 }
 
+function stateBadgeStyle(state: string): { color: string; background: string } {
+  if (state === "working") {
+    return { color: "var(--color-status-warn)", background: "rgba(245, 158, 11, 0.12)" };
+  }
+  if (state === "waiting" || state === "live") {
+    return { color: "var(--color-status-ok, #22c55e)", background: "rgba(34, 197, 94, 0.12)" };
+  }
+  return { color: "var(--color-text-muted)", background: "var(--color-bg-hover)" };
+}
+
 function PaneRow({ pane }: { pane: PaneUsage }) {
   const [open, setOpen] = useState(false);
   const hasProcs = pane.processes.length > 0;
@@ -180,11 +247,32 @@ function PaneRow({ pane }: { pane: PaneUsage }) {
   const asleep = pane.state === "asleep";
   const head = (
     <>
-      <span className="min-w-0 flex-1 truncate">{pane.title}</span>
-      <span style={mutedStyle}>{pane.kind}</span>
-      <span style={mutedStyle}>{pane.state}</span>
-      {tabs && <span style={mutedStyle}>{tabs}</span>}
-      <span className="w-16 text-right tabular-nums">{asleep ? "—" : formatBytes(pane.bytes)}</span>
+      <span className="flex w-3.5 shrink-0 items-center justify-center" style={mutedStyle}>
+        {hasProcs ? (
+          open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />
+        ) : null}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium">{pane.title}</span>
+      <span
+        className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px]"
+        style={{ background: "var(--color-bg-surface)", color: "var(--color-text-muted)" }}
+      >
+        {pane.kind}
+      </span>
+      <span
+        className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium"
+        style={stateBadgeStyle(pane.state)}
+      >
+        {pane.state}
+      </span>
+      {tabs && (
+        <span className="shrink-0 text-[11px]" style={mutedStyle}>
+          {tabs}
+        </span>
+      )}
+      <span className="w-16 shrink-0 text-right font-medium tabular-nums">
+        {asleep ? "—" : formatBytes(pane.bytes)}
+      </span>
     </>
   );
   return (
@@ -194,20 +282,25 @@ function PaneRow({ pane }: { pane: PaneUsage }) {
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="flex min-h-[24px] w-full items-center gap-2 rounded px-1 text-left hover:bg-[var(--color-bg-hover)]"
+          className="flex min-h-[28px] w-full items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-[var(--color-bg-hover)]"
         >
           {head}
         </button>
       ) : (
-        <div className="flex min-h-[24px] w-full items-center gap-2 px-1">{head}</div>
+        <div className="flex min-h-[28px] w-full items-center gap-2 px-1.5">{head}</div>
       )}
       {open && hasProcs && (
-        <ul className="ml-4 mb-1">
+        <ul
+          className="mt-0.5 mb-1.5 ml-5 flex flex-col gap-0.5 pl-2.5"
+          style={{ borderLeft: "1px solid var(--color-border-subtle)" }}
+        >
           {pane.processes.map((p) => (
-            <li key={p.pid} className="flex items-center gap-2 px-1 text-[11.5px]" style={mutedStyle}>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="tabular-nums">{p.pid}</span>
-              <span className="w-16 text-right tabular-nums">{formatBytes(p.bytes)}</span>
+            <li key={p.pid} className="flex items-center gap-2 py-0.5 text-[11.5px]" style={mutedStyle}>
+              <span className="min-w-0 flex-1 truncate font-mono">{p.name}</span>
+              <span className="shrink-0 font-mono text-[10.5px] tabular-nums opacity-75">
+                PID {p.pid}
+              </span>
+              <span className="w-16 shrink-0 text-right tabular-nums">{formatBytes(p.bytes)}</span>
             </li>
           ))}
         </ul>
@@ -219,14 +312,16 @@ function PaneRow({ pane }: { pane: PaneUsage }) {
 /** Expandable Workspace rows (active first). `renderActions` adds per-Workspace controls. */
 export function UsageTree({
   workspaces,
+  defaultExpandedIds,
   renderActions,
   renderExtra,
 }: {
   workspaces: WorkspaceUsage[];
+  defaultExpandedIds?: string[];
   renderActions?: (ws: WorkspaceUsage) => ReactNode;
   renderExtra?: (ws: WorkspaceUsage) => ReactNode;
 }) {
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(defaultExpandedIds ?? []));
   const sorted = [...workspaces].sort((a, b) => Number(b.active) - Number(a.active));
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -235,36 +330,51 @@ export function UsageTree({
       return next;
     });
   return (
-    <ul className="flex flex-col gap-1.5">
+    <ul className="flex flex-col gap-2">
       {sorted.map((ws) => {
         const isOpen = expanded.has(ws.id);
+        const statusStyle = ws.active
+          ? { color: "var(--color-status-ok, #22c55e)", background: "rgba(34, 197, 94, 0.12)" }
+          : ws.asleep
+            ? { color: "var(--color-text-muted)", background: "var(--color-bg-hover)" }
+            : { color: "var(--color-text-secondary)", background: "var(--color-bg-surface)" };
         return (
-          <li key={ws.id} className="rounded-[8px] px-2 py-1.5" style={cardStyle}>
-            <div className="flex items-center gap-2 text-[12.5px]">
+          <li key={ws.id} className="rounded-[8px] px-3 py-2" style={cardStyle}>
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
               <button
                 type="button"
                 aria-expanded={isOpen}
                 onClick={() => toggle(ws.id)}
-                className="flex min-h-[26px] min-w-0 flex-1 items-center gap-1.5 rounded text-left hover:bg-[var(--color-bg-hover)]"
+                className="flex min-h-[28px] min-w-[140px] flex-1 items-center gap-1.5 rounded-[6px] px-1 text-left hover:bg-[var(--color-bg-hover)]"
               >
                 {isOpen ? (
-                  <ChevronDown size={13} aria-hidden="true" />
+                  <ChevronDown size={14} aria-hidden="true" className="shrink-0" style={mutedStyle} />
                 ) : (
-                  <ChevronRight size={13} aria-hidden="true" />
+                  <ChevronRight size={14} aria-hidden="true" className="shrink-0" style={mutedStyle} />
                 )}
-                <span className="min-w-0 flex-1 truncate font-medium">{ws.name}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{ws.name}</span>
               </button>
-              <span className="tabular-nums">{ws.asleep ? "—" : formatBytes(ws.bytes)}</span>
-              <span className="w-[64px]" style={mutedStyle}>
-                {ws.asleep ? "○ asleep" : ws.active ? "● active" : "○ awake"}
-              </span>
-              {renderActions?.(ws)}
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                  style={statusStyle}
+                >
+                  {ws.asleep ? "○ asleep" : ws.active ? "● active" : "○ awake"}
+                </span>
+                <span className="w-16 text-right font-semibold tabular-nums">
+                  {ws.asleep ? "—" : formatBytes(ws.bytes)}
+                </span>
+                {renderActions?.(ws)}
+              </div>
             </div>
             {renderExtra?.(ws)}
             {isOpen && (
-              <ul className="mt-1 ml-5 flex flex-col">
+              <ul
+                className="mt-2 flex flex-col gap-0.5 pt-2"
+                style={{ borderTop: "1px solid var(--color-border-subtle)" }}
+              >
                 {ws.panes.length === 0 ? (
-                  <li className="text-[12px]" style={mutedStyle}>
+                  <li className="px-2 py-1 text-[12px]" style={mutedStyle}>
                     No panes.
                   </li>
                 ) : (
@@ -289,6 +399,7 @@ const smallBtnStyle = {
 export interface TonyUsageModalProps {
   open: boolean;
   onClose: () => void;
+  onFallbackFocus?: () => void;
   telemetry: TelemetrySnapshot | null;
   activeWorkspaceId: string | null;
   onSwitchWorkspace: (id: string) => void | Promise<unknown>;
@@ -300,17 +411,26 @@ export interface TonyUsageModalProps {
 export function TonyUsageModal({
   open,
   onClose,
+  onFallbackFocus,
   telemetry,
   onSwitchWorkspace,
   onSnapshot,
   onTelemetryUpdate,
 }: TonyUsageModalProps) {
-  useDialogEscapeAndRestore(open, onClose);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogEscapeAndRestore(open, onClose, { containerRef: dialogRef, onFallbackFocus });
+
+  useEffect(() => {
+    if (open) {
+      dialogRef.current?.focus();
+    }
+  }, [open]);
   const [usage, setUsage] = useState<TonyUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ wsId: string; blockers: IdleBlocker[] } | null>(null);
   const [busyWs, setBusyWs] = useState<string | null>(null);
   const [keepBusy, setKeepBusy] = useState<Set<string>>(new Set());
+  const [appCoreOpen, setAppCoreOpen] = useState(false);
   const runRef = useRef<{ cancelled: boolean } | null>(null);
 
   const fetchUsage = useCallback(async (refresh: boolean, run: { cancelled: boolean }) => {
@@ -357,34 +477,40 @@ export function TonyUsageModal({
   if (!open) return null;
 
   const makeIdle = async (wsId: string, force: boolean) => {
+    const run = runRef.current;
     setBusyWs(wsId);
     setError(null);
     try {
       const res = await api.makeWorkspaceIdle(wsId, force);
+      if (run?.cancelled) return;
       setConfirm(res.slept || res.blockers.length === 0 ? null : { wsId, blockers: res.blockers });
       await refreshNow();
     } catch (e) {
-      setError(String(e));
+      if (!run?.cancelled) setError(String(e));
     } finally {
-      setBusyWs(null);
+      if (!run?.cancelled) setBusyWs(null);
     }
   };
 
   const setKeepAwake = async (wsId: string, keepAwake: boolean) => {
+    const run = runRef.current;
     setError(null);
     setKeepBusy((prev) => new Set(prev).add(wsId));
     try {
       const snap = await api.setWorkspaceKeepAwake(wsId, keepAwake);
+      if (run?.cancelled) return;
       onSnapshot?.(snap);
       await refreshNow();
     } catch (e) {
-      setError(String(e));
+      if (!run?.cancelled) setError(String(e));
     } finally {
-      setKeepBusy((prev) => {
-        const next = new Set(prev);
-        next.delete(wsId);
-        return next;
-      });
+      if (!run?.cancelled) {
+        setKeepBusy((prev) => {
+          const next = new Set(prev);
+          next.delete(wsId);
+          return next;
+        });
+      }
     }
   };
 
@@ -395,11 +521,13 @@ export function TonyUsageModal({
       onMouseDown={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Tony usage"
         onMouseDown={(e) => e.stopPropagation()}
-        className="modal-enter flex max-h-[85vh] w-[640px] max-w-[94vw] flex-col gap-3 overflow-y-auto rounded-[12px] p-5 shadow-2xl"
+        className="modal-enter flex max-h-[85vh] w-[640px] max-w-[94vw] flex-col gap-3 overflow-y-auto rounded-[12px] p-5 shadow-2xl outline-none"
         style={{
           background: "var(--color-bg-surface)",
           border: "1px solid var(--color-border-strong)",
@@ -409,7 +537,6 @@ export function TonyUsageModal({
           <h3 className="text-[15px] font-semibold">Tony usage</h3>
           <button
             type="button"
-            autoFocus
             onClick={onClose}
             aria-label="Close dialog"
             className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded hover:bg-[var(--color-bg-hover)]"
@@ -423,12 +550,25 @@ export function TonyUsageModal({
         <DockerSection telemetry={telemetry} onTelemetryUpdate={onTelemetryUpdate} />
 
         <div
-          className="pt-3 text-[13px] font-medium tabular-nums"
-          style={{ borderTop: "1px solid var(--color-border-subtle)" }}
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] px-3 py-2.5 text-[13px] tabular-nums"
+          style={cardStyle}
         >
-          {usage
-            ? `Tony ${formatBytes(usage.total_bytes)} · saved by sleeping ${formatBytes(usage.saved_bytes)}`
-            : "Measuring Tony..."}
+          {usage ? (
+            <>
+              <span className="font-semibold">Tony {formatBytes(usage.total_bytes)}</span>
+              <span
+                className="rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+                style={{
+                  background: "rgba(34, 197, 94, 0.12)",
+                  color: "var(--color-status-ok, #22c55e)",
+                }}
+              >
+                saved by sleeping {formatBytes(usage.saved_bytes)}
+              </span>
+            </>
+          ) : (
+            <span style={mutedStyle}>Measuring Tony...</span>
+          )}
         </div>
 
         {error && (
@@ -517,13 +657,54 @@ export function TonyUsageModal({
                 ) : null
               }
             />
-            <div
-              className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-[12.5px]"
-              style={cardStyle}
-            >
-              <span className="min-w-0 flex-1 font-medium">App core</span>
-              <span style={mutedStyle}>UI + browser engine</span>
-              <span className="tabular-nums">{formatBytes(usage.app_core_bytes)}</span>
+            <div className="rounded-[8px] px-3 py-2 text-[12.5px]" style={cardStyle}>
+              {usage.app_core.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={appCoreOpen}
+                  onClick={() => setAppCoreOpen((v) => !v)}
+                  className="flex min-h-[26px] w-full items-center gap-2 rounded-[6px] px-1 text-left hover:bg-[var(--color-bg-hover)]"
+                >
+                  {appCoreOpen ? (
+                    <ChevronDown size={14} aria-hidden="true" className="shrink-0" style={mutedStyle} />
+                  ) : (
+                    <ChevronRight size={14} aria-hidden="true" className="shrink-0" style={mutedStyle} />
+                  )}
+                  <span className="min-w-0 flex-1 font-semibold">App core</span>
+                  <span className="text-[11.5px]" style={mutedStyle}>
+                    UI + browser engine ({usage.app_core.length})
+                  </span>
+                  <span className="w-16 text-right font-semibold tabular-nums">
+                    {formatBytes(usage.app_core_bytes)}
+                  </span>
+                </button>
+              ) : (
+                <div className="flex min-h-[26px] items-center gap-2 px-1">
+                  <span className="min-w-0 flex-1 font-semibold">App core</span>
+                  <span className="text-[11.5px]" style={mutedStyle}>
+                    UI + browser engine
+                  </span>
+                  <span className="w-16 text-right font-semibold tabular-nums">
+                    {formatBytes(usage.app_core_bytes)}
+                  </span>
+                </div>
+              )}
+              {appCoreOpen && usage.app_core.length > 0 && (
+                <ul
+                  className="mt-2 flex flex-col gap-0.5 pt-2 pl-5"
+                  style={{ borderTop: "1px solid var(--color-border-subtle)" }}
+                >
+                  {usage.app_core.map((p) => (
+                    <li key={p.pid} className="flex items-center gap-2 py-0.5 text-[11.5px]" style={mutedStyle}>
+                      <span className="min-w-0 flex-1 truncate font-mono">{p.name}</span>
+                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums opacity-75">
+                        PID {p.pid}
+                      </span>
+                      <span className="w-16 shrink-0 text-right tabular-nums">{formatBytes(p.bytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </>
         )}

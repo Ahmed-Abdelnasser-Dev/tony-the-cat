@@ -30,6 +30,10 @@ vi.mock("./types", async (importOriginal) => {
       focusPane: vi.fn(),
       closePane: vi.fn(),
       switchWorkspace: vi.fn(),
+      parkWorkspaceIdle: vi.fn(),
+      deactivateWorkspace: vi.fn(),
+      reorderWorkspaces: vi.fn(),
+      updateWorkspaceAppearance: vi.fn(),
       browserGetState: vi.fn().mockResolvedValue({ panes: {}, history_by_workspace: {} }),
       browserSavePaneState: vi.fn().mockResolvedValue(undefined),
       browserShow: vi.fn().mockResolvedValue(undefined),
@@ -473,7 +477,7 @@ describe("App dynamic layout wiring", () => {
     // Real IPC errors surface an error banner
     vi.mocked(api.setWorkspaceLayoutTree).mockRejectedValueOnce(new Error("Disk full"));
     await user.click(screen.getByRole("button", { name: /Layout:/i }));
-    await user.click(screen.getByRole("menuitem", { name: "Rows" }));
+    await user.click(screen.getByRole("menuitem", { name: "Focus" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Disk full");
   });
 
@@ -647,5 +651,351 @@ describe("App dynamic layout wiring", () => {
     const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(api.openPane).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+Tab cycles workspaces in MRU overlay without waking intermediate workspaces until Ctrl release", async () => {
+    const base = makeSnapshot();
+    const multiSnap: BootstrapSnapshot = {
+      ...base,
+      active_workspace_id: "ws-1",
+      workspaces: [
+        base.workspaces[0],
+        {
+          ...base.workspaces[0],
+          id: "ws-2",
+          name: "beta",
+          root_dir: "/tmp/beta",
+          panes: [
+            {
+              id: "p-beta",
+              title: "Files",
+              kind: { type: "files" },
+              cwd: null,
+              running: false,
+              needs_attention: false,
+            },
+          ],
+          focused_pane_id: "p-beta",
+          layout_tree: null,
+        },
+        {
+          ...base.workspaces[0],
+          id: "ws-3",
+          name: "gamma",
+          root_dir: "/tmp/gamma",
+          panes: [
+            {
+              id: "p-gamma",
+              title: "Files",
+              kind: { type: "files" },
+              cwd: null,
+              running: false,
+              needs_attention: false,
+            },
+          ],
+          focused_pane_id: "p-gamma",
+          layout_tree: null,
+        },
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(multiSnap);
+    vi.mocked(api.switchWorkspace).mockResolvedValueOnce({
+      ...multiSnap,
+      active_workspace_id: "ws-3",
+    });
+
+    render(<App />);
+    await screen.findByText("beta");
+
+    // Hold Ctrl + Tab: opens switcher highlighting ws-2 (index 1), does NOT wake ws-2
+    fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
+    const switcher = await screen.findByRole("dialog", { name: "Switch workspace" });
+    expect(switcher).toHaveAttribute("data-cockpit-overlay", "true");
+    expect(api.switchWorkspace).not.toHaveBeenCalled();
+
+    // Tap Tab again while holding Ctrl: highlights ws-3 (index 2), still 0 backend calls
+    fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
+    const options = screen.getAllByRole("option");
+    expect(options[2]).toHaveAttribute("aria-selected", "true");
+    expect(api.switchWorkspace).not.toHaveBeenCalled();
+
+    // Release Control: commits ws-3 once
+    fireEvent.keyUp(window, { key: "Control" });
+    await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledTimes(1));
+    expect(api.switchWorkspace).toHaveBeenCalledWith("ws-3");
+
+    // Re-open with Ctrl+Tab and cancel with Escape: zero additional switchWorkspace calls
+    fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
+    await screen.findByRole("dialog", { name: "Switch workspace" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Switch workspace" })).not.toBeInTheDocument();
+    expect(api.switchWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("Ctrl+Alt+2 jumps directly to the second workspace", async () => {
+    const base = makeSnapshot();
+    const multiSnap: BootstrapSnapshot = {
+      ...base,
+      active_workspace_id: "ws-1",
+      workspaces: [
+        base.workspaces[0],
+        {
+          ...base.workspaces[0],
+          id: "ws-2",
+          name: "beta",
+          root_dir: "/tmp/beta",
+          panes: [
+            {
+              id: "p-beta",
+              title: "Files",
+              kind: { type: "files" },
+              cwd: null,
+              running: false,
+              needs_attention: false,
+            },
+          ],
+          focused_pane_id: "p-beta",
+          layout_tree: null,
+        },
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(multiSnap);
+    vi.mocked(api.switchWorkspace).mockResolvedValueOnce({
+      ...multiSnap,
+      active_workspace_id: "ws-2",
+    });
+
+    render(<App />);
+    await screen.findByText("beta");
+
+    fireEvent.keyDown(window, { key: "2", code: "Digit2", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-2"));
+  });
+
+  it("Ctrl+Alt+ArrowRight and Ctrl+Alt+] navigate between panes and transfer real DOM focus", async () => {
+    const base = makeSnapshot();
+    const editorSnap: BootstrapSnapshot = {
+      ...base,
+      workspaces: [
+        {
+          ...base.workspaces[0],
+          focused_pane_id: "p1",
+          panes: [
+            {
+              id: "p1",
+              title: "Files",
+              kind: { type: "files" },
+              cwd: null,
+              running: false,
+              needs_attention: false,
+            },
+            {
+              id: "p2",
+              title: "README.md",
+              kind: { type: "editor", file_path: "/tmp/alpha/README.md" },
+              cwd: null,
+              running: false,
+              needs_attention: false,
+            },
+          ],
+          layout_tree: {
+            type: "split",
+            axis: "col",
+            ratio_bp: 500,
+            first: { type: "leaf", pane_id: "p1" },
+            second: { type: "leaf", pane_id: "p2" },
+          },
+        },
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(editorSnap);
+    vi.mocked(api.focusPane).mockResolvedValueOnce({
+      ...editorSnap,
+      workspaces: [{ ...editorSnap.workspaces[0], focused_pane_id: "p2" }],
+    });
+
+    render(<App />);
+    const editorTextarea = await screen.findByRole("textbox", { name: "File editor" });
+    expect(document.activeElement).not.toBe(editorTextarea);
+
+    fireEvent.keyDown(window, { key: "ArrowRight", ctrlKey: true, altKey: true });
+    await waitFor(() => expect(api.focusPane).toHaveBeenCalledWith("ws-1", "p2"));
+    await waitFor(() => expect(document.activeElement).toBe(editorTextarea));
+  });
+
+  it("ignores key-repeat on toggle shortcuts so holding Ctrl+K or Ctrl+Alt+F does not double-toggle", async () => {
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
+    render(<App />);
+    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true, repeat: false });
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+
+    // Key repeat while still holding Ctrl+K must NOT close the palette
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true, repeat: true });
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  });
+
+  it("advances across multiple panes on rapid Ctrl+Alt+] presses before focusPane IPC resolves", async () => {
+    const base = makeSnapshot();
+    const threePaneSnap: BootstrapSnapshot = {
+      ...base,
+      workspaces: [
+        {
+          ...base.workspaces[0],
+          focused_pane_id: "p1",
+          panes: [
+            makePane("p1", "Files", { type: "files" }),
+            makePane("p2", "System", { type: "system" }),
+            makePane("p3", "Editor", { type: "editor", file_path: "/tmp/a.txt" }),
+          ],
+          layout_tree: {
+            type: "split",
+            axis: "col",
+            ratio_bp: 500,
+            first: { type: "leaf", pane_id: "p1" },
+            second: {
+              type: "split",
+              axis: "row",
+              ratio_bp: 500,
+              first: { type: "leaf", pane_id: "p2" },
+              second: { type: "leaf", pane_id: "p3" },
+            },
+          },
+        },
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(threePaneSnap);
+    // Keep IPC pending to simulate rapid consecutive shortcuts
+    vi.mocked(api.focusPane).mockImplementation(() => new Promise(() => {}));
+
+    render(<App />);
+    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+
+    fireEvent.keyDown(window, { key: "]", code: "BracketRight", ctrlKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: "]", code: "BracketRight", ctrlKey: true, altKey: true });
+
+    expect(api.focusPane).toHaveBeenNthCalledWith(1, "ws-1", "p2");
+    expect(api.focusPane).toHaveBeenNthCalledWith(2, "ws-1", "p3");
+  });
+
+  it("commits WorkspaceSwitcher on ControlLeft keyup even when e.key is Unidentified", async () => {
+    const base = makeSnapshot();
+    const multiSnap: BootstrapSnapshot = {
+      ...base,
+      active_workspace_id: "ws-1",
+      workspaces: [
+        base.workspaces[0],
+        {
+          ...base.workspaces[0],
+          id: "ws-2",
+          name: "beta",
+          root_dir: "/tmp/beta",
+          panes: [makePane("p-beta", "Files", { type: "files" })],
+          focused_pane_id: "p-beta",
+          layout_tree: null,
+        },
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(multiSnap);
+    vi.mocked(api.switchWorkspace).mockResolvedValueOnce({
+      ...multiSnap,
+      active_workspace_id: "ws-2",
+    });
+
+    render(<App />);
+    await screen.findByText("beta");
+
+    fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
+    await screen.findByRole("dialog", { name: "Switch workspace" });
+
+    fireEvent.keyUp(window, { key: "Unidentified", code: "ControlLeft", ctrlKey: false });
+    await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-2"));
+  });
+
+  it("handles global shortcuts forwarded from child browser webviews via browser-shortcut event", async () => {
+    const { listen } = await import("@tauri-apps/api/event");
+    const listeners = new Map<string, (ev: { payload: unknown }) => void>();
+    vi.mocked(listen).mockImplementation(async (eventName, handler) => {
+      listeners.set(eventName, handler as (ev: { payload: unknown }) => void);
+      return () => {
+        listeners.delete(eventName);
+      };
+    });
+
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
+    render(<App />);
+    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+
+    const handler = listeners.get("browser-shortcut");
+    expect(handler).toBeDefined();
+
+    act(() => {
+      handler?.({
+        payload: {
+          event_type: "keydown",
+          key: "k",
+          code: "KeyK",
+          ctrl_key: true,
+          shift_key: false,
+          alt_key: false,
+          meta_key: false,
+          repeat: false,
+        },
+      });
+    });
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+  });
+
+  it("renders the No active workspace resting screen on startup and activates on click", async () => {
+    const restingSnap: BootstrapSnapshot = {
+      ...makeSnapshot(),
+      active_workspace_id: null,
+    };
+    const activeSnap: BootstrapSnapshot = {
+      ...restingSnap,
+      active_workspace_id: "ws-1",
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(restingSnap);
+    vi.mocked(api.switchWorkspace).mockResolvedValueOnce(activeSnap);
+
+    render(<App />);
+    expect(await screen.findByText("No active workspace")).toBeInTheDocument();
+
+    const list = screen.getByRole("list", { name: "Inactive workspaces" });
+    fireEvent.click(within(list).getByRole("listitem"));
+    await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-1"));
+  });
+
+  it("asks for confirmation before forcing sleep when deactivateWorkspace reports blockers", async () => {
+    const user = userEvent.setup();
+    const activeSnap = makeSnapshot();
+    const restingSnap: BootstrapSnapshot = { ...activeSnap, active_workspace_id: null };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(activeSnap);
+    vi.mocked(api.deactivateWorkspace)
+      .mockResolvedValueOnce({
+        snapshot: activeSnap,
+        slept: false,
+        blockers: [{ pane_id: "p1", title: "Main Shell", reason: "process_running" }],
+      })
+      .mockResolvedValueOnce({
+        snapshot: restingSnap,
+        slept: true,
+        blockers: [],
+      });
+
+    render(<App />);
+    await screen.findByRole("button", { name: "Workspace actions for tony-the-cat" });
+
+    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make inactive (sleep)" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Make tony-the-cat inactive?" });
+    expect(dialog).toHaveTextContent("Running a command or process");
+
+    await user.click(screen.getByRole("button", { name: "Sleep anyway" }));
+    await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
+    expect(await screen.findByText("No active workspace")).toBeInTheDocument();
   });
 });
