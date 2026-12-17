@@ -8,6 +8,12 @@ pub trait ToolResolver: Send + Sync + Debug {
     /// Returns the first executable binary path matching `candidates` in priority order.
     fn resolve_binary(&self, candidates: &[&str]) -> Option<PathBuf>;
 
+    /// Search directories inherited by new terminal processes so their PATH can include
+    /// user-level tool locations even when the desktop app was started before installation.
+    fn search_path_dirs(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// Reads an environment command override (e.g. `EDITOR` or `BROWSER`), or falls back to `candidates`.
     fn resolve_env_command(&self, env_var: &str, candidates: &[&str]) -> Option<Vec<String>>;
 }
@@ -79,6 +85,9 @@ impl SystemToolResolver {
             home.join(".bun").join("bin"),
             home.join(".cargo").join("bin"),
             home.join(".local").join("share").join("pnpm"),
+            home.join(".npm").join("bin"),
+            home.join(".opencode").join("bin"),
+            home.join(".volta").join("bin"),
         ];
         let nvm_dir = home.join(".nvm").join("versions").join("node");
         if let Ok(entries) = fs::read_dir(&nvm_dir) {
@@ -102,11 +111,21 @@ impl SystemToolResolver {
             extra.push(PathBuf::from(appdata).join("npm"));
         }
         if let Some(local) = nonempty("LOCALAPPDATA") {
-            extra.push(PathBuf::from(local).join("pnpm"));
+            extra.push(PathBuf::from(&local).join("pnpm"));
+            extra.push(PathBuf::from(&local).join("Programs").join("Ollama"));
+            extra.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+            );
         }
         if let Some(home) = self.home_dir() {
             extra.push(home.join(".bun").join("bin"));
             extra.push(home.join(".cargo").join("bin"));
+            extra.push(home.join(".opencode").join("bin"));
+            extra.push(home.join(".volta").join("bin"));
         }
         extra
     }
@@ -156,6 +175,10 @@ impl SystemToolResolver {
 }
 
 impl ToolResolver for SystemToolResolver {
+    fn search_path_dirs(&self) -> Vec<PathBuf> {
+        self.search_paths()
+    }
+
     fn resolve_binary(&self, candidates: &[&str]) -> Option<PathBuf> {
         let dirs = self.search_paths();
         for candidate in candidates {

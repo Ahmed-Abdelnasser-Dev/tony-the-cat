@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type AgentKind = "claude" | "gemini" | "codex";
+export type AgentKind = "claude" | "gemini" | "codex" | "ollama" | "opencode";
 export type LayoutPreset = "split70_30" | "split50_50" | "focus";
 export type SplitAxis = "row" | "col";
 export type LayoutNode =

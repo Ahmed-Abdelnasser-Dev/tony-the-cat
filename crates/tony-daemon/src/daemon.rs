@@ -1201,6 +1201,8 @@ impl<K: KittyPort> DaemonEngine<K> {
             PaneRole::Claude => ("Claude".into(), self.resolve_binary_or_fallback(&["claude"])),
             PaneRole::Gemini => ("Gemini".into(), self.resolve_binary_or_fallback(&["gemini"])),
             PaneRole::Codex => ("Codex".into(), self.resolve_binary_or_fallback(&["codex"])),
+            PaneRole::Ollama => ("Ollama".into(), self.resolve_binary_or_fallback(&["ollama"])),
+            PaneRole::OpenCode => ("OpenCode".into(), self.resolve_binary_or_fallback(&["opencode"])),
             PaneRole::Browser => (
                 "Browser".into(),
                 self.resolve_env_or_fallback("BROWSER", &["kb"]),

@@ -19,6 +19,8 @@ pub enum AgentKind {
     Claude,
     Gemini,
     Codex,
+    Ollama,
+    OpenCode,
 }
 
 impl AgentKind {
@@ -28,6 +30,8 @@ impl AgentKind {
             Self::Claude => "Claude",
             Self::Gemini => "Gemini",
             Self::Codex => "Codex",
+            Self::Ollama => "Ollama",
+            Self::OpenCode => "OpenCode",
         }
     }
 
@@ -37,6 +41,8 @@ impl AgentKind {
             Self::Claude => &["claude"],
             Self::Gemini => &["gemini", "agy"],
             Self::Codex => &["codex"],
+            Self::Ollama => &["ollama"],
+            Self::OpenCode => &["opencode"],
         }
     }
 }
@@ -86,6 +92,12 @@ impl PaneKind {
             Self::Agent {
                 agent: AgentKind::Codex,
             } => PaneRole::Codex,
+            Self::Agent {
+                agent: AgentKind::Ollama,
+            } => PaneRole::Ollama,
+            Self::Agent {
+                agent: AgentKind::OpenCode,
+            } => PaneRole::OpenCode,
             Self::Files => PaneRole::Custom("files".into()),
             Self::Editor { .. } => PaneRole::Editor,
             Self::System => PaneRole::Resources,
@@ -104,6 +116,12 @@ impl PaneKind {
             },
             PaneRole::Codex => Self::Agent {
                 agent: AgentKind::Codex,
+            },
+            PaneRole::Ollama => Self::Agent {
+                agent: AgentKind::Ollama,
+            },
+            PaneRole::OpenCode => Self::Agent {
+                agent: AgentKind::OpenCode,
             },
             PaneRole::Editor => Self::Editor { file_path: None },
             PaneRole::Resources => Self::System,
@@ -830,7 +848,7 @@ impl CockpitManager {
                     cwd,
                     program,
                     args,
-                    env: vec![],
+                    env: terminal_path_env(resolver),
                     cols,
                     rows,
                 })
@@ -856,7 +874,7 @@ impl CockpitManager {
                     cwd,
                     program,
                     args,
-                    env: vec![],
+                    env: terminal_path_env(resolver),
                     cols,
                     rows,
                 })
@@ -938,6 +956,7 @@ pub fn agent_spawn_command(
     platform: SpawnPlatform,
     extra_args: &[String],
 ) -> (String, Vec<String>) {
+    let install_command = agent_install_command(display_name, platform);
     match (platform, bin) {
         (SpawnPlatform::Unix, Some(bin)) => (bin.display().to_string(), extra_args.to_vec()),
         (SpawnPlatform::Unix, None) => {
@@ -945,7 +964,7 @@ pub fn agent_spawn_command(
             let mut exec_args = vec![
                 "-c".to_string(),
                 format!(
-                    "printf '\\033[33m{display_name} CLI not found on PATH.\\033[0m\\n'; exec \"$@\""
+                    "printf '\\033[33m{display_name} CLI not found. Install it with: {install_command}\\nThen restart Tony The Cat so it can refresh PATH.\\033[0m\\n'; exec \"$@\""
                 ),
                 "--".to_string(),
                 shell_prog,
@@ -976,10 +995,34 @@ pub fn agent_spawn_command(
             }
         }
         (SpawnPlatform::Windows, None) => {
-            let msg = format!("{display_name} CLI not found on PATH.");
+            let msg = format!("{display_name} CLI not found. Install it with: {install_command} then restart Tony The Cat to refresh PATH.");
             windows_notice(default_shell, &msg, &msg)
         }
     }
+}
+
+fn agent_install_command(agent: &str, platform: SpawnPlatform) -> &'static str {
+    match (agent, platform) {
+        ("Codex", _) => "npm install -g @openai/codex",
+        ("OpenCode", _) => "npm install -g @opencode/cli",
+        ("Ollama", SpawnPlatform::Windows) => "winget install Ollama.Ollama",
+        ("Ollama", SpawnPlatform::Unix) => "curl -fsSL https://ollama.com/install.sh | sh",
+        ("Claude", _) => "npm install -g @anthropic-ai/claude-code",
+        ("Gemini", _) => "npm install -g @google/gemini-cli",
+        _ => "install the CLI from its official website",
+    }
+}
+
+fn terminal_path_env(resolver: &dyn ToolResolver) -> Vec<(String, String)> {
+    let paths = resolver.search_path_dirs();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    std::env::join_paths(paths)
+        .ok()
+        .and_then(|path| path.into_string().ok())
+        .map(|path| vec![("PATH".to_string(), path)])
+        .unwrap_or_default()
 }
 
 /// Characters `cmd.exe /C` would strip, split on, or interpret inside a shim path.
@@ -1183,6 +1226,19 @@ mod agent_spawn_tests {
     }
 
     #[test]
+    fn terminal_path_contains_resolver_discovery_directories() {
+        let discovered = PathBuf::from(r"C:\Users\Jane\.opencode\bin");
+        let resolver = SystemToolResolver::with_paths_and_env(
+            vec![discovered.clone()],
+            HashMap::new(),
+        );
+        assert_eq!(
+            terminal_path_env(&resolver),
+            vec![("PATH".to_string(), discovered.to_string_lossy().into_owned())]
+        );
+    }
+
+    #[test]
     fn unix_found_runs_binary_directly() {
         let (p, a) = agent_spawn_command(
             Some(Path::new("/usr/bin/claude")),
@@ -1203,7 +1259,7 @@ mod agent_spawn_tests {
             a,
             vec![
                 "-c".to_string(),
-                "printf '\\033[33mClaude CLI not found on PATH.\\033[0m\\n'; exec \"$@\"".to_string(),
+                "printf '\\033[33mClaude CLI not found. Install it with: npm install -g @anthropic-ai/claude-code\\nThen restart Tony The Cat so it can refresh PATH.\\033[0m\\n'; exec \"$@\"".to_string(),
                 "--".to_string(),
                 "/usr/bin/zsh".to_string(),
             ]
@@ -1259,7 +1315,7 @@ mod agent_spawn_tests {
                 "-NoLogo".to_string(),
                 "-NoExit".to_string(),
                 "-Command".to_string(),
-                "Write-Host 'Claude CLI not found on PATH.' -ForegroundColor Yellow".to_string()
+                "Write-Host 'Claude CLI not found. Install it with: npm install -g @anthropic-ai/claude-code then restart Tony The Cat to refresh PATH.' -ForegroundColor Yellow".to_string()
             ]
         );
     }
@@ -1275,12 +1331,12 @@ mod agent_spawn_tests {
         );
         assert_eq!(p, "powershell.exe");
         assert_eq!(a[0], "-NoLogo");
-        assert_eq!(a[3], "Write-Host 'Codex CLI not found on PATH.' -ForegroundColor Yellow");
+        assert_eq!(a[3], "Write-Host 'Codex CLI not found. Install it with: npm install -g @openai/codex then restart Tony The Cat to refresh PATH.' -ForegroundColor Yellow");
     }
 
     #[test]
     fn windows_missing_with_cmd_default_or_no_shells() {
-        let expected = vec!["/K".to_string(), "echo Claude CLI not found on PATH.".to_string()];
+        let expected = vec!["/K".to_string(), "echo Claude CLI not found. Install it with: npm install -g @anthropic-ai/claude-code then restart Tony The Cat to refresh PATH.".to_string()];
         let (p, a) = agent_spawn_command(None, Some(&shell("cmd", "cmd.exe")), "Claude", SpawnPlatform::Windows, &[]);
         assert_eq!((p.as_str(), &a), ("cmd.exe", &expected));
         let (p, a) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Windows, &[]);
@@ -1388,6 +1444,11 @@ mod agent_spawn_tests {
         let (_, with) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Unix, &extra);
         let (_, without) = agent_spawn_command(None, None, "Claude", SpawnPlatform::Unix, &[]);
         assert_eq!(with, without);
+        let (_, opencode) = agent_spawn_command(None, None, "OpenCode", SpawnPlatform::Unix, &[]);
+        assert!(opencode[1].contains("npm install -g @opencode/cli"));
+        assert!(opencode[1].contains("restart Tony The Cat"));
+        let (_, ollama) = agent_spawn_command(None, None, "Ollama", SpawnPlatform::Unix, &[]);
+        assert!(ollama[1].contains("curl -fsSL https://ollama.com/install.sh | sh"));
     }
 }
 

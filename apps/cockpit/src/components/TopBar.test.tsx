@@ -64,7 +64,7 @@ function renderTopBar(overrides: Partial<TopBarProps> = {}) {
 }
 
 describe("TopBar", () => {
-  it("exposes accessible names, human layout copy, and keyboard shortcut metadata", () => {
+  it("exposes accessible names, human layout copy, and keyboard shortcut metadata", async () => {
     renderTopBar();
 
     expect(screen.getByRole("button", { name: "Toggle sidebar" })).toHaveAttribute(
@@ -79,8 +79,10 @@ describe("TopBar", () => {
     const paletteBtn = screen.getByRole("button", { name: /Open command palette/i });
     expect(paletteBtn).toHaveAttribute("aria-keyshortcuts", "Control+K");
 
-    expect(screen.getByRole("button", { name: /Claude/i })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /Gemini/i })).toHaveAttribute("aria-pressed", "false");
+    await userEvent.setup().click(screen.getByRole("button", { name: "New Pane" }));
+    for (const label of ["Claude", "Gemini", "Codex", "Ollama", "OpenCode"]) {
+      expect(screen.getByRole("menuitem", { name: new RegExp(label) })).toBeInTheDocument();
+    }
 
     const layoutBtn = screen.getByRole("button", { name: "Layout: 70/30 Split" });
     expect(layoutBtn).toHaveAttribute("title", "Layout: 70/30 Split (Ctrl+Alt+F)");
@@ -135,24 +137,25 @@ describe("TopBar", () => {
     renderTopBar({ workspaces: [], activeWorkspace: null });
 
     expect(screen.getByRole("button", { name: /Switch workspace: No Workspace/i })).toBeInTheDocument();
-    for (const label of ["Claude", "Gemini", "Codex", "New Pane", "Layout: 70/30 Split"]) {
+    for (const label of ["New Pane", "Layout: 70/30 Split"]) {
       const btn = screen.getByRole("button", { name: new RegExp(label, "i") });
       expect(btn).toBeDisabled();
       expect(btn).toHaveAttribute("title", "Create a workspace first");
     }
+    expect(screen.queryByRole("button", { name: "Codex" })).not.toBeInTheDocument();
   });
 
-  it("supports Shift+Click on agent buttons to spawn a new terminal", async () => {
+  it("opens every agent from New without adding agent buttons to the top bar", async () => {
     const user = userEvent.setup();
     const { props } = renderTopBar();
 
-    await user.click(screen.getByRole("button", { name: /Gemini/i }));
-    expect(props.onOpenPane).toHaveBeenLastCalledWith({ type: "agent", agent: "gemini" }, false);
-
-    await user.keyboard("{Shift>}");
-    await user.click(screen.getByRole("button", { name: /Gemini/i }));
-    await user.keyboard("{/Shift}");
-    expect(props.onOpenPane).toHaveBeenLastCalledWith({ type: "agent", agent: "gemini" }, true);
+    expect(screen.queryByRole("button", { name: "Gemini" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "New Pane" }));
+    for (const label of ["Claude", "Gemini", "Codex", "Ollama", "OpenCode"]) {
+      expect(screen.getByRole("menuitem", { name: new RegExp(label) })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole("menuitem", { name: /Ollama/ }));
+    expect(props.onOpenPane).toHaveBeenLastCalledWith({ type: "agent", agent: "ollama" }, true);
   });
 
   it("opens LayoutPicker menu mutually exclusively and closes on Escape or outside click", async () => {

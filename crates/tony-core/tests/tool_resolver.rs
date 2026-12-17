@@ -94,6 +94,29 @@ fn system_tool_resolver_scans_path_requires_executable_bit_and_respects_env() {
     assert_eq!(resolver.resolve_binary(&["codex"]), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn finds_late_installed_opencode_and_adds_it_to_terminal_path() {
+    let temp = TempDir::new().expect("tempdir");
+    let opencode_bin = temp.path().join(".opencode").join("bin");
+    fs::create_dir_all(&opencode_bin).expect("mkdir opencode bin");
+    let opencode = opencode_bin.join("opencode");
+    fs::write(&opencode, "#!/bin/sh\n").expect("write opencode");
+    fs::set_permissions(&opencode, fs::Permissions::from_mode(0o755)).expect("chmod opencode");
+    let resolver = SystemToolResolver::with_paths_and_env(
+        Vec::new(),
+        [(
+            "HOME".to_string(),
+            temp.path().to_str().expect("utf8").to_string(),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    assert_eq!(resolver.resolve_binary(&["opencode"]), Some(opencode));
+    assert!(resolver.search_path_dirs().contains(&opencode_bin));
+}
+
 #[cfg(windows)]
 mod windows {
     use std::collections::HashMap;
@@ -183,5 +206,42 @@ mod windows {
         );
         let found = resolver.resolve_binary(&["claude"]).expect("found");
         assert!(found.ends_with("claude.cmd"), "{found:?}");
+    }
+
+    #[test]
+    fn finds_late_installed_opencode_binary_in_user_home() {
+        let temp = TempDir::new().expect("tempdir");
+        touch(&temp.path().join(".opencode").join("bin").join("opencode.exe"));
+        let resolver = SystemToolResolver::with_paths_and_env(
+            Vec::new(),
+            env(&[
+                ("PATHEXT", PATHEXT),
+                ("USERPROFILE", temp.path().to_str().expect("utf8")),
+            ]),
+        );
+        let found = resolver.resolve_binary(&["opencode"]).expect("found");
+        assert!(found.ends_with(".opencode/bin/opencode.exe"), "{found:?}");
+        assert!(resolver.search_path_dirs().contains(&temp.path().join(".opencode").join("bin")));
+    }
+
+    #[test]
+    fn finds_late_installed_codex_standalone_in_localappdata() {
+        let temp = TempDir::new().expect("tempdir");
+        let codex_bin = temp
+            .path()
+            .join("Programs")
+            .join("OpenAI")
+            .join("Codex")
+            .join("bin");
+        touch(&codex_bin.join("codex.exe"));
+        let resolver = SystemToolResolver::with_paths_and_env(
+            Vec::new(),
+            env(&[
+                ("PATHEXT", PATHEXT),
+                ("LOCALAPPDATA", temp.path().to_str().expect("utf8")),
+            ]),
+        );
+        let found = resolver.resolve_binary(&["codex"]).expect("found");
+        assert_eq!(found, codex_bin.join("codex.exe"));
     }
 }

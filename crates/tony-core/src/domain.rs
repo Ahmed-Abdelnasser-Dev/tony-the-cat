@@ -11,6 +11,8 @@ pub enum PaneRole {
     Claude,
     Gemini,
     Codex,
+    Ollama,
+    OpenCode,
     Browser,
     Editor,
     Resources,

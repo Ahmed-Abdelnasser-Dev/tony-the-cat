@@ -147,11 +147,6 @@ export function TopBar({
     };
   }, [openMenu]);
 
-  const activeAgentRunning = (agent: AgentKind): boolean =>
-    Boolean(
-      activeWorkspace?.panes.some((p) => p.kind.type === "agent" && p.kind.agent === agent)
-    );
-
   const hasWorkspace = activeWorkspace !== null;
   const layoutKey: LayoutPreset = activeWorkspace?.layout ?? "split70_30";
   const themeLabel = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
@@ -321,42 +316,8 @@ export function TopBar({
         </span>
       </button>
 
-      {/* Right: Agents + New Pane + Layout + Theme */}
+      {/* Right: New Pane + Layout + Theme */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {(["claude", "gemini", "codex"] as AgentKind[]).map((agent) => {
-          const active = activeAgentRunning(agent);
-          const brand = AGENT_BRAND[agent];
-          return (
-            <button
-              key={agent}
-              type="button"
-              disabled={!hasWorkspace}
-              aria-label={brand.label}
-              aria-pressed={active}
-              title={
-                hasWorkspace
-                  ? `Focus ${brand.label} (Shift+Click for new terminal)`
-                  : "Create a workspace first"
-              }
-              onClick={(e) => onOpenPane({ type: "agent", agent }, e.shiftKey)}
-              className="flex min-h-[28px] min-w-[28px] items-center justify-center gap-1.5 rounded-[7px] px-2 lg:px-2.5 py-1 text-[12px] font-medium transition-colors hover:brightness-110 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
-              style={{
-                background: active ? brand.softBg : "var(--color-bg-surface)",
-                border: `1px solid ${active ? brand.color : "var(--color-border-subtle)"}`,
-                color: active ? "var(--color-text-primary)" : "var(--color-text-secondary)",
-              }}
-            >
-              <AgentBrandIcon agent={agent} size={14} />
-              <span className="hidden lg:inline">{brand.label}</span>
-            </button>
-          );
-        })}
-
-        <div
-          className="mx-0.5 h-[18px] w-[1px]"
-          style={{ background: "var(--color-border-subtle)" }}
-        />
-
         <div ref={newContainerRef} className="relative">
           <button
             ref={newTriggerRef}
@@ -421,7 +382,7 @@ export function TopBar({
                 className="my-1 h-[1px]"
                 style={{ background: "var(--color-border-subtle)" }}
               />
-              {(["claude", "gemini", "codex"] as AgentKind[]).map((agent) => (
+              {(["claude", "gemini", "codex", "ollama", "opencode"] as AgentKind[]).map((agent) => (
                 <button
                   key={agent}
                   type="button"

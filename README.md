@@ -6,7 +6,7 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 
 - **Workspace Sidebar**: Create, filter, inline-rename (`F2` or double-click), switch, and remove **Workspaces** (including 0-workspace state) backed by `~/.config/tony-the-cat/workspaces.toml`, with expanded **Pane** trees showing running and attention indicators.
 - **Native Folder Picker**: Browse and pick any project folder via the system file dialog inside the New Workspace modal, alongside auto-detected project suggestions.
-- **Top Bar & Command Palette (`Ctrl+K`)**: Workspace switcher, fuzzy command palette, one-click AI CLI launchers (`Claude`, `Gemini`, `Codex`; `Shift+Click` for a duplicate terminal), `New Pane` menu, `70/30 Split`, `50/50 Split`, and `Focus` layout presets, plus Dark/Light theme toggle.
+- **Top Bar & Command Palette (`Ctrl+K`)**: Workspace switcher, fuzzy command palette, `New` menu with terminal, file explorer, and AI CLI panes (`Claude`, `Gemini`, `Codex`, `Ollama`, `OpenCode`), `70/30 Split`, `50/50 Split`, and `Focus` layout presets, plus Dark/Light theme toggle.
 - **Cockpit Canvas & Panes**:
   - **Terminal & Agent Panes**: Embedded `xterm.js` backed by `portable-pty` (`tony-pty`), with active child-process close guards and inline restart controls on exit.
   - **File Explorer & Text Editor**: Project directory browser paired with a scroll-synchronized editor (`Ctrl+S` save and unsaved-changes close protection).

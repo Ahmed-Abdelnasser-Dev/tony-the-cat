@@ -1,4 +1,5 @@
 import type { AgentKind } from "../types";
+import { Code2, Cpu } from "lucide-react";
 
 export function ClaudeIcon({ size = 15 }: { size?: number }) {
   return (
@@ -40,7 +41,9 @@ export function CodexIcon({ size = 15 }: { size?: number }) {
 export function AgentBrandIcon({ agent, size = 15 }: { agent: AgentKind; size?: number }) {
   if (agent === "claude") return <ClaudeIcon size={size} />;
   if (agent === "gemini") return <GeminiIcon size={size} />;
-  return <CodexIcon size={size} />;
+  if (agent === "codex") return <CodexIcon size={size} />;
+  if (agent === "ollama") return <Cpu size={size} color="#f5f5f5" aria-hidden="true" />;
+  return <Code2 size={size} color="#4ade80" aria-hidden="true" />;
 }
 
 export const AGENT_BRAND: Record<
@@ -61,5 +64,15 @@ export const AGENT_BRAND: Record<
     label: "Codex",
     color: "var(--color-brand-codex)",
     softBg: "var(--color-brand-codex-soft)",
+  },
+  ollama: {
+    label: "Ollama",
+    color: "#f5f5f5",
+    softBg: "rgba(245, 245, 245, 0.10)",
+  },
+  opencode: {
+    label: "OpenCode",
+    color: "#4ade80",
+    softBg: "rgba(74, 222, 128, 0.10)",
   },
 };
