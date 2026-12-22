@@ -3,7 +3,7 @@ import sys
 import time
 
 import screen
-from long_session import click, serve, type_address
+from long_session import Page, click, serve, type_address
 
 COLORS = {"rose": (192, 48, 96), "teal": (32, 144, 144), "gold": (208, 160, 32),
           "moss": (96, 144, 48), "plum": (112, 64, 160), "rust": (176, 80, 32)}
@@ -51,6 +51,38 @@ def close_palette(app):
 def maximize(app):
     app.run("""[...document.querySelectorAll('button')]
         .find((b) => /^(maximi[sz]e|restore)/i.test(b.ariaLabel ?? '')).click()""")
+
+
+def tabs(app):
+    """How many browser tabs are loaded, and how many sleep."""
+    panes = [p for w in app.invoke("get_tony_usage", refresh=False)["workspaces"] for p in w["panes"]]
+    return sum(p["tabs_live"] for p in panes), sum(p["tabs_asleep"] for p in panes)
+
+
+def run_sleep(app, port):
+    """Opens a page with typed text and five more. Three hidden ones may stay, plus the typed one."""
+    serve(port)
+    app.open_workspace(4)
+    for name in ("typed", "one", "two", "three", "four", "five"):
+        click(app, "New tab")
+        time.sleep(0.2)
+        type_address(app, f"http://127.0.0.1:{port}/{name}")
+        app.wait_for("return !!document.querySelector(`[aria-label='Close tab /${arguments[0]}']`)", name)
+        time.sleep(0.5)
+    open_tabs = len(app.run("return [...document.querySelectorAll('[role=tab]')].map((t) => t.innerText)"))
+    end = time.monotonic() + 25
+    while tabs(app)[0] > 5 and time.monotonic() < end:
+        time.sleep(1)
+    time.sleep(6)  # long enough for one more pass, which must change nothing
+    live, asleep = tabs(app)
+    before = Page.loads.count("typed"), Page.loads.count("one")
+    for name in ("typed", "one"):
+        app.run("""[...document.querySelectorAll('[role="tab"]')]
+            .find((t) => t.innerText.includes('/' + arguments[0])).click()""", name)
+        time.sleep(2)
+    after = Page.loads.count("typed"), Page.loads.count("one")
+    return {"tabs": open_tabs, "loaded": live, "asleep": asleep,
+            "typed_text_kept": before[0] == after[0], "slept_tab_reloaded": after[1] == before[1] + 1}
 
 
 def run(app, port, minutes):

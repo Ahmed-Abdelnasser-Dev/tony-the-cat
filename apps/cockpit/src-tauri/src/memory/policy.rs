@@ -99,7 +99,8 @@ pub fn loss_class(kind: ResourceKind, s: &Signals) -> LossClass {
     }
     match kind {
         ResourceKind::BrowserTab => {
-            if s.audio {
+            // `dirty`: the page holds text the user typed.
+            if s.audio || s.dirty {
                 LossClass::NeverAuto
             } else {
                 LossClass::Cheap
@@ -458,6 +459,16 @@ mod tests {
         }
         let mut res = three_hidden(n);
         res.push(tab("d", LifecycleState::Asleep, hidden(n, 9 * MIN)));
+        assert_eq!(run(&res, n), vec![]);
+    }
+
+    #[test]
+    fn a_tab_holding_typed_text_never_sleeps_and_is_not_counted() {
+        let n = now();
+        let typed = Signals { dirty: true, ..hidden(n, 10 * 3600) };
+        assert_eq!(loss_class(ResourceKind::BrowserTab, &typed), LossClass::NeverAuto);
+        let mut res = three_hidden(n);
+        res.push(tab("typed", LifecycleState::Awake, typed));
         assert_eq!(run(&res, n), vec![]);
     }
 

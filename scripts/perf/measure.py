@@ -158,6 +158,8 @@ def inside(args):
                 .find((b) => /^maximi[sz]e/i.test(b.ariaLabel ?? '')).click()""")
         if args.scenario == "long":
             result = long_session.run(app, args.port, memory, summary, args.only, args.rounds)
+        elif args.scenario == "sleep":
+            result = stability.run_sleep(app, args.port)
         elif args.scenario == "stable":
             result = stability.run(app, args.port, args.minutes)
         else:
@@ -176,7 +178,7 @@ def inside(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", required=True)
-    p.add_argument("--scenario", choices=["idle", "busy", "long", "stable"], required=True)
+    p.add_argument("--scenario", choices=["idle", "busy", "long", "stable", "sleep"], required=True)
     p.add_argument("--graphics", choices=["on", "off", "auto"], default="auto")
     p.add_argument("--size", default="1600x900", help="size of the hidden display")
     p.add_argument("--scale", default="1", help="its scale; the window is maximized when this is given")

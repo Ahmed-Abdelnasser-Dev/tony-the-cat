@@ -28,6 +28,8 @@ struct Tracked {
     hidden_since: Option<Instant>,
     woken_at: Option<Instant>,
     audio: bool,
+    /// A page that holds typed text, or did not say that it holds none.
+    unsaved: bool,
     pinned: bool,
     last_output: Option<Instant>,
     last_interaction: Option<Instant>,
@@ -96,6 +98,7 @@ impl MemoryManager {
             hidden_since: None,
             woken_at: None,
             audio: false,
+            unsaved: false,
             pinned: false,
             last_output: None,
             last_interaction: None,
@@ -107,6 +110,8 @@ impl MemoryManager {
         }
         t.visible = true;
         t.hidden_since = None;
+        // The user may change the text now: ask the page again the next time.
+        t.unsaved = false;
         t.supports_freeze = supports_freeze;
         prev
     }
@@ -157,6 +162,16 @@ impl MemoryManager {
         }
     }
 
+    pub fn note_unsaved(&self, id: &ResourceId, unsaved: bool) {
+        if let Some(t) = self.lock().get_mut(id) {
+            // An answer that comes after the tab is shown again is out of date.
+            t.unsaved = unsaved && !t.visible;
+            if t.unsaved && t.state == LifecycleState::Frozen {
+                t.state = LifecycleState::Awake; // it was thawed to answer
+            }
+        }
+    }
+
     pub fn forget(&self, id: &ResourceId) {
         self.lock().remove(id);
         self.clear_saved(id);
@@ -198,6 +213,7 @@ impl MemoryManager {
             hidden_since: None,
             woken_at: None,
             audio: false,
+            unsaved: false,
             pinned,
             last_output: None,
             last_interaction: None,
@@ -365,6 +381,7 @@ impl MemoryManager {
                     visible: t.visible,
                     hidden_since: t.hidden_since,
                     audio: t.audio,
+                    dirty: t.unsaved,
                     workspace_active,
                     woken_at: t.woken_at,
                     supports_freeze: t.supports_freeze,
@@ -528,6 +545,28 @@ mod tests {
         assert_eq!(s.len(), 1);
         assert!(!s[0].signals.visible);
         assert_eq!(s[0].signals.hidden_since, Some(t));
+    }
+
+    #[test]
+    fn typed_text_keeps_a_tab_awake_until_it_is_shown_and_emptied() {
+        use super::super::policy::{decide, Policy};
+        let m = MemoryManager::new();
+        let id = rid("a", "p", "t");
+        let t0 = Instant::now();
+        let hours = |n: u64| t0 + Duration::from_secs(n * 3600);
+        let next = |now| decide(&Policy::default(), &m.snapshot(None, now), now);
+        show(&m, &id, t0);
+        m.note_hidden(&id, t0);
+        m.note_unsaved(&id, true);
+        assert_eq!(next(hours(10)), vec![]);
+
+        show(&m, &id, hours(10));
+        m.note_hidden(&id, hours(10));
+        assert_eq!(next(hours(11)), vec![Action::Sleep(id.clone())], "asked again after being shown");
+        m.note_unsaved(&id, false);
+        assert_eq!(next(hours(11)), vec![Action::Sleep(id.clone())]);
+        m.note_state(&id, LifecycleState::Asleep);
+        assert_eq!(show(&m, &id, hours(12)), LifecycleState::Asleep, "wakes as a tab to load again");
     }
 
     #[test]

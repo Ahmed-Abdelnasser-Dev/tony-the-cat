@@ -15,13 +15,19 @@ BURST_SECONDS = 900
 
 class Page(BaseHTTPRequestHandler):
     colors = {}
+    loads = []
 
     def do_GET(self):
         name = self.path.strip("/")
+        self.loads.append(name)
         style = ""
         if name in self.colors:
             style = f"<style>body{{background:rgb{self.colors[name]}}}b{{position:absolute;animation:a 2s infinite}}" \
                     "@keyframes a{to{transform:translateX(200px)}}</style><b>moving</b>"
+        if name == "typed":
+            style = "<textarea></textarea><script>addEventListener('load', () => {" \
+                    "const t = document.querySelector('textarea'); t.value = 'half a message';" \
+                    "t.dispatchEvent(new Event('input', {bubbles: true}))})</script>"
         body = f"<title>{self.path}</title>{style}<h1>{self.path}</h1>{'<p>text</p>' * 400}".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")

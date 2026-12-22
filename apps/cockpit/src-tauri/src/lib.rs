@@ -965,6 +965,42 @@ fn set_workspace_keep_awake(
     Ok(snapshot)
 }
 
+/// Asks the web pages that are about to sleep whether they hold typed text, notes the ones that
+/// do (or did not answer), and returns the ones that may sleep.
+async fn ask_sleeping_tabs(app: &AppHandle) -> std::collections::HashSet<memory::ResourceId> {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return std::collections::HashSet::new();
+    };
+    let active = state
+        .manager
+        .lock()
+        .ok()
+        .and_then(|m| m.active_workspace_id().map(str::to_owned));
+    let now = std::time::Instant::now();
+    let snapshots = mem.snapshot(active.as_deref(), now);
+    let tabs: Vec<memory::ResourceId> = memory::decide(&memory::Policy::default(), &snapshots, now)
+        .into_iter()
+        .filter_map(|action| match action {
+            memory::Action::Sleep(id) => Some(id),
+            memory::Action::Freeze(_) => None,
+        })
+        .filter(|id| {
+            snapshots.iter().any(|s| s.id == *id && s.kind == memory::ResourceKind::BrowserTab)
+        })
+        .collect();
+    if tabs.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    let without_text = browser::tabs_without_text(app, tabs.clone()).await;
+    for id in &tabs {
+        mem.note_unsaved(id, !without_text.contains(id));
+    }
+    without_text
+}
+
 /// Probes, off the async runtime and outside the show lock, every background shell the policy
 /// is about to sleep that has no fresh "has a child" answer. Positive results are remembered.
 async fn probe_sleeping_shells(app: &AppHandle) -> std::collections::HashMap<String, bool> {
@@ -1034,6 +1070,7 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     // Child probes scan processes: run them before the show lock, off the runtime, for the
     // shells that are about to be slept and have no fresh answer.
     let probed = probe_sleeping_shells(app).await;
+    let without_text = ask_sleeping_tabs(app).await;
     let _guard = browser::lock_native().await;
     let active = state
         .manager
@@ -1062,6 +1099,13 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
                     continue;
                 }
                 known_child = Some(false);
+            }
+            // Holds typed text, or was chosen after the pages were asked: not in this pass.
+            if snap.kind == memory::ResourceKind::BrowserTab
+                && matches!(action, memory::Action::Sleep(_))
+                && !without_text.contains(id)
+            {
+                continue;
             }
             memory::manager::execute_with(app, snap, action, false, known_child);
         }
