@@ -1099,11 +1099,7 @@ fn emit_output(app: &AppHandle, batch: pty_batch::Batch) {
     let _ = app.emit_to("main", "pty-output", payload);
 }
 
-fn spawn_background_loops(
-    app: AppHandle,
-    mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>,
-    adapters: Arc<dyn HostAdapters>,
-) {
+fn spawn_background_loops(app: AppHandle, mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>) {
     let pty_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut batcher = pty_batch::OutputBatcher::default();
@@ -1152,7 +1148,7 @@ fn spawn_background_loops(
         }
     });
 
-    let mem_app = app.clone();
+    let mem_app = app;
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(MEMORY_TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1162,22 +1158,6 @@ fn spawn_background_loops(
             ticker.tick().await;
             memory_tick(&mem_app, tick, &mut last_asleep).await;
             tick = tick.wrapping_add(1);
-        }
-    });
-
-    let tel_app = app;
-    tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(2));
-        loop {
-            ticker.tick().await;
-            let snap = tokio::task::spawn_blocking({
-                let adapters = Arc::clone(&adapters);
-                move || adapters.sample_telemetry()
-            })
-            .await;
-            if let Ok(telemetry) = snap {
-                let _ = tel_app.emit("telemetry-update", telemetry);
-            }
         }
     });
 }
@@ -1234,7 +1214,6 @@ pub fn run() {
     let adapters: Arc<dyn HostAdapters> = Arc::new(WindowsHostAdapters::new());
     #[cfg(not(any(target_os = "linux", windows)))]
     let adapters: Arc<dyn HostAdapters> = Arc::new(FallbackHostAdapters);
-    let bg_adapters = Arc::clone(&adapters);
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1269,7 +1248,7 @@ pub fn run() {
                 }
             }
             tauri::async_runtime::spawn_blocking(clipboard::prune_saved_pictures);
-            spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
+            spawn_background_loops(app.handle().clone(), pty_rx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

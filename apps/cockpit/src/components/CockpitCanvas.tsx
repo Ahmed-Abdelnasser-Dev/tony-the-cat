@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, GripVertical, Maximize2, Minimize2, Moon, Plus, Search, X } from "lucide-react";
-import type { DesktopPane, DesktopWorkspace, LayoutNode, PaneKind, TelemetrySnapshot } from "../types";
+import type { DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   resolveWorkspaceActivityState,
   WorkspaceIconBadge,
@@ -49,7 +49,6 @@ export interface CockpitCanvasProps {
   onDropPane?: (sourcePaneId: string, target: DropTarget) => void;
   onLayoutInteractingChange?: (interacting: boolean) => void;
   theme: "dark" | "light";
-  telemetry: TelemetrySnapshot | null;
   onOpenUsage: () => void;
   errorBanner: string | null;
   onDismissError: () => void;
@@ -138,7 +137,6 @@ export function CockpitCanvas({
   onDropPane,
   onLayoutInteractingChange,
   theme,
-  telemetry,
   onOpenUsage,
   errorBanner,
   onDismissError,
@@ -865,7 +863,6 @@ export function CockpitCanvas({
                     onUpdatePaneUrl ? (url) => onUpdatePaneUrl(pane.id, url) : undefined
                   }
                   onDirtyChange={(dirty) => onDirtyChange(pane.id, dirty)}
-                  telemetry={telemetry}
                   onOpenUsage={onOpenUsage}
                   className={paneClassName}
                   style={paneStyle}
@@ -1038,7 +1035,6 @@ function PaneContainer({
   onOpenFile,
   onUpdateUrl,
   onDirtyChange,
-  telemetry,
   onOpenUsage,
   className = "",
   style,
@@ -1064,7 +1060,6 @@ function PaneContainer({
   onOpenFile: (path: string) => void;
   onUpdateUrl?: (url: string) => void;
   onDirtyChange: (dirty: boolean) => void;
-  telemetry: TelemetrySnapshot | null;
   onOpenUsage: () => void;
   className?: string;
   style?: React.CSSProperties;
@@ -1235,7 +1230,6 @@ function PaneContainer({
         {pane.kind.type === "system" && (
           <SystemView
             workspaceId={workspaceId}
-            telemetry={telemetry}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onOpenUsage={onOpenUsage}

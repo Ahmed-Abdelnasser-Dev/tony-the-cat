@@ -394,8 +394,9 @@ describe("PaneViews", () => {
       docker: { status: "off" },
       top_processes: [],
     };
-    render(<SystemView workspaceId="ws-2" telemetry={telemetry} onOpenUsage={onOpenUsage} />);
-    expect(screen.getByLabelText("Whole PC usage")).toBeInTheDocument();
+    vi.spyOn(api, "getTelemetry").mockResolvedValue(telemetry);
+    render(<SystemView workspaceId="ws-2" onOpenUsage={onOpenUsage} />);
+    expect(await screen.findByLabelText("Whole PC usage")).toBeInTheDocument();
     expect(await screen.findByText("Bravo")).toBeInTheDocument();
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open Tony usage" }));

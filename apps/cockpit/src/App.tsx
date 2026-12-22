@@ -10,7 +10,6 @@ import {
   type LayoutNode,
   type LayoutPreset,
   type PaneKind,
-  type TelemetrySnapshot,
 } from "./types";
 import {
   buildPresetTree,
@@ -138,7 +137,6 @@ function mergeSnapshotPreservingTrees(
 
 export function App() {
   const [snap, setSnap] = useState<BootstrapSnapshot | null>(null);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     localStorage.getItem("cockpit-theme") === "light" ? "light" : "dark"
   );
@@ -279,21 +277,10 @@ export function App() {
         if (notice) setErrorBanner(notice);
       })
       .catch(() => {});
-    api
-      .getTelemetry()
-      .then(setTelemetry)
-      .catch(() => {});
 
-    let unlistenTel: (() => void) | undefined;
     let unlistenMem: (() => void) | undefined;
     let unlistenSlept: (() => void) | undefined;
     let memDisposed = false;
-    void listen<TelemetrySnapshot>("telemetry-update", (ev) => {
-      setTelemetry(ev.payload);
-    }).then((fn) => {
-      if (memDisposed) fn();
-      else unlistenTel = fn;
-    });
     void api
       .onMemoryState((p) => setAsleepWorkspaceIds(new Set(p.asleep_workspace_ids)))
       .then((fn) => {
@@ -323,7 +310,6 @@ export function App() {
     return () => {
       memDisposed = true;
       unlistenMem?.();
-      unlistenTel?.();
       unlistenSlept?.();
       if (persistTimerRef.current !== null) {
         clearTimeout(persistTimerRef.current);
@@ -1503,7 +1489,6 @@ export function App() {
           onDropPane={handleDropPane}
           onLayoutInteractingChange={handleLayoutInteractingChange}
           theme={theme}
-          telemetry={telemetry}
           onOpenUsage={() => setUsageOpen(true)}
           errorBanner={errorBanner}
           onDismissError={() => setErrorBanner(null)}
@@ -1643,11 +1628,9 @@ export function App() {
         open={usageOpen}
         onClose={() => setUsageOpen(false)}
         onFallbackFocus={restoreKeyboard}
-        telemetry={telemetry}
         activeWorkspaceId={activeWs?.id ?? null}
         onSwitchWorkspace={handleSwitchWorkspace}
         onSnapshot={applyServerSnapshot}
-        onTelemetryUpdate={setTelemetry}
       />
 
       <SettingsModal
