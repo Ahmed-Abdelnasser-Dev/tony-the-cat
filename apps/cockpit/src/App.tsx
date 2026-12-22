@@ -43,6 +43,8 @@ import {
   type PaletteAction,
 } from "./components/Overlays";
 import { EditMenu } from "./components/EditMenu";
+import { CatCorner } from "./components/cat/CatCorner";
+import { tell } from "./lib/news";
 import { startAgentStatus } from "./lib/agentStatus";
 import { TooltipHost } from "./components/ui";
 import { ProjectRail } from "./components/frame/ProjectRail";
@@ -165,7 +167,6 @@ export function App() {
     reason: "process" | "unsaved";
   } | null>(null);
   const [dirtyPanes, setDirtyPanes] = useState<Record<string, boolean>>({});
-  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [windowFocused, setWindowFocused] = useState(true);
   const [focusRequestSeq, setFocusRequestSeq] = useState(0);
@@ -276,11 +277,11 @@ export function App() {
     api
       .getBootstrapState()
       .then(commitSnap)
-      .catch((e) => setErrorBanner(String(e)));
+      .catch((e) => tell("bad", String(e)));
     api
       .takeStartupNotice()
       .then((notice) => {
-        if (notice) setErrorBanner(notice);
+        if (notice) tell("bad", notice);
       })
       .catch(() => {});
 
@@ -382,7 +383,7 @@ export function App() {
           }
         })
         .catch((e) => {
-          setErrorBanner(String(e));
+          tell("bad", String(e));
         });
     },
     [commitSnap]
@@ -537,7 +538,7 @@ export function App() {
         sendLayoutTreePersist(seq, workspaceId, nextLayout, nextTree, paneOrder);
         givePaneKeyboard();
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [activeWs, applyServerSnapshot, commitSnap, givePaneKeyboard, sendLayoutTreePersist]
@@ -552,7 +553,7 @@ export function App() {
         applyServerSnapshot(next);
         givePaneKeyboard();
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       } finally {
         setPendingWorkspaceId(null);
       }
@@ -592,7 +593,7 @@ export function App() {
           applyServerSnapshot(next);
         }
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [applyServerSnapshot, commitSnap]
@@ -615,7 +616,7 @@ export function App() {
           applyServerSnapshot(next);
         }
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [applyServerSnapshot, commitSnap]
@@ -639,7 +640,7 @@ export function App() {
         const next = await api.parkWorkspaceIdle(workspace.id);
         applyServerSnapshot(next);
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [applyServerSnapshot, flushPendingPersist]
@@ -657,7 +658,7 @@ export function App() {
         setDeactivateCandidate(null);
         applyServerSnapshot(res.snapshot);
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [applyServerSnapshot, flushPendingPersist]
@@ -668,7 +669,7 @@ export function App() {
       try {
         applyServerSnapshot(await api.setWorkspaceKeepAwake(workspace.id, !workspace.keep_awake));
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [applyServerSnapshot]
@@ -703,11 +704,30 @@ export function App() {
         }
       } catch (e) {
         if (seq === focusSeqRef.current) {
-          setErrorBanner(String(e));
+          tell("bad", String(e));
         }
       }
     },
     [applyServerSnapshot, commitSnap, givePaneKeyboard, requestPaneFocus]
+  );
+
+  const handleGoToSession = useCallback(
+    async (workspaceId: string, paneId: string) => {
+      if (snapRef.current?.active_workspace_id !== workspaceId) await handleSwitchWorkspace(workspaceId);
+      await handleFocusPane(workspaceId, paneId, true);
+    },
+    [handleSwitchWorkspace, handleFocusPane]
+  );
+
+  const handleCreateProject = useCallback(
+    async (rootDir: string, name: string) => {
+      try {
+        applyServerSnapshot(await api.createWorkspace(rootDir, name));
+      } catch (e) {
+        tell("bad", String(e));
+      }
+    },
+    [applyServerSnapshot]
   );
 
   const handleDirtyChange = useCallback((paneId: string, dirty: boolean) => {
@@ -735,7 +755,7 @@ export function App() {
         const next = await api.closePane(activeWs.id, pane.id);
         applyServerSnapshot(next);
       } catch (e) {
-        setErrorBanner(String(e));
+        tell("bad", String(e));
       }
     },
     [activeWs, dirtyPanes, applyServerSnapshot]
@@ -1403,6 +1423,13 @@ export function App() {
     }
     return activeWs.panes;
   }, [activeWs]);
+  const visiblePaneIds = useMemo(() => visiblePanes.map((p) => p.id), [visiblePanes]);
+
+  // Only a project that sleeps takes time to open.
+  const wakingName =
+    pendingWorkspaceId !== null && asleepWorkspaceIds.has(pendingWorkspaceId)
+      ? (snap?.workspaces.find((w) => w.id === pendingWorkspaceId)?.name ?? null)
+      : null;
 
   const anyModalOpen =
     paletteOpen ||
@@ -1483,7 +1510,16 @@ export function App() {
             onSleep: (ws) => void handleDeactivateWorkspace(ws, false),
             onRemove: (ws) => void handleRequestRemoveWorkspace(ws),
           }}
-          foot={null}
+          foot={
+            <CatCorner
+              workspaces={snap?.workspaces ?? []}
+              activeWorkspaceId={activeWs?.id ?? null}
+              visiblePaneIds={visiblePaneIds}
+              windowFocused={windowFocused}
+              room={listShown || !activeWs}
+              onGo={(wsId, paneId) => void handleGoToSession(wsId, paneId)}
+            />
+          }
         />
         <div className="frame-body">
         {listShown && activeWs && (
@@ -1505,9 +1541,7 @@ export function App() {
         <CockpitCanvas
           workspace={activeWs}
           workspaces={snap?.workspaces ?? []}
-          asleepWorkspaceIds={asleepWorkspaceIds}
           onSelectWorkspace={handleSwitchWorkspace}
-          onOpenPalette={() => setPaletteOpen(true)}
           visiblePanes={visiblePanes}
           layoutTree={activeLayoutTree}
           onUpdateSplitRatio={handleUpdateSplitRatio}
@@ -1516,12 +1550,13 @@ export function App() {
           onLayoutInteractingChange={handleLayoutInteractingChange}
           theme={theme}
           onOpenUsage={() => setUsageOpen(true)}
-          errorBanner={errorBanner}
-          onDismissError={() => setErrorBanner(null)}
+          loading={snap === null}
+          waking={wakingName}
+          agents={snap?.available_agents}
+          suggestions={snap?.suggested_folders}
+          onOpenFolder={(folder) => void handleCreateProject(folder.path, folder.name)}
+          onOpenSession={(kind) => void handleOpenPane(kind, true)}
           onNewWorkspace={() => setNewWsOpen(true)}
-          onOpenDefaultTerminal={() =>
-            void handleOpenPane({ type: "terminal", shell_id: null }, true)
-          }
           onFocusPane={(paneId) => activeWs && void handleFocusPane(activeWs.id, paneId)}
           focusRequestSeq={focusRequestSeq}
           keyboardInPanes={keyboardOwner === "pane"}
@@ -1584,7 +1619,7 @@ export function App() {
         onLaunchTool={(toolId) =>
           void api
             .launchIntegration(toolId, activeWs?.root_dir ?? null)
-            .catch((e) => setErrorBanner(String(e)))
+            .catch((e) => tell("bad", String(e)))
         }
         onOpenSurface={(kind) => void handleOpenPane(kind, true)}
       />
@@ -1612,7 +1647,7 @@ export function App() {
               })
               .catch((e) => {
                 if (discardPath) markDraftDiscarded(wsId, discardPath, false);
-                setErrorBanner(String(e));
+                tell("bad", String(e));
               });
           }
           setCloseCandidate(null);
@@ -1630,7 +1665,7 @@ export function App() {
             void api
               .removeWorkspace(removeCandidate.workspace.id)
               .then(applyServerSnapshot)
-              .catch((e) => setErrorBanner(String(e)));
+              .catch((e) => tell("bad", String(e)));
           }
           setRemoveCandidate(null);
         }}

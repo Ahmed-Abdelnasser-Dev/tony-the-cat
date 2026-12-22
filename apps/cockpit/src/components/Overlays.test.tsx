@@ -119,7 +119,8 @@ describe("Sidebar-triggered Overlays", () => {
     expect(input).toHaveAttribute("aria-activedescendant", "palette-opt-p-1");
 
     await user.type(input, "nomatch");
-    expect(screen.getByText("No matching commands.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /^Nothing called "/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Tony, looking" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(input).toHaveValue("");
   });

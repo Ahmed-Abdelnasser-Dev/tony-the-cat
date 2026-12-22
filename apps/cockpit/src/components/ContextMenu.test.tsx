@@ -2,6 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../types";
+import { getNews } from "../lib/news";
 import { ContextMenu } from "./ContextMenu";
 import { EditMenu } from "./EditMenu";
 import { FileExplorerView } from "./PaneViews";
@@ -91,7 +92,7 @@ it("keeps the text when cutting could not copy it", async () => {
   render(<Form />);
   const field = openOn(0, 5);
   fireEvent.click(screen.getByRole("menuitem", { name: /Cut/ }));
-  expect(await screen.findByText("Copy failed")).toBeInTheDocument();
+  await waitFor(() => expect(getNews()).toEqual({ kind: "bad", text: "Copy failed" }));
   expect(field.value).toBe("hello world");
 });
 

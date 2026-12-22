@@ -22,7 +22,7 @@ import { getShortcutConfig } from "../lib/shortcutStore";
 import { noteStarted } from "../lib/agentStatus";
 import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
 import { ContextMenu } from "./ContextMenu";
-import { Notice, useNotice } from "./Notice";
+import { tell } from "../lib/news";
 
 interface ContextMenuState {
   x: number;
@@ -71,7 +71,6 @@ export function TerminalPane({
 
   const [exitedCode, setExitedCode] = useState<number | null>(null);
   const [ptyError, setPtyError] = useState<string | null>(null);
-  const [notice, showNotice] = useNotice();
   /** Whether a drag selects text although the program tracks the mouse. */
   const [dragSelects, setDragSelects] = useState(isAgent);
   const dragSelectsRef = useRef(dragSelects);
@@ -86,12 +85,12 @@ export function TerminalPane({
       if (!text) return;
       try {
         await writeClipboardText(text);
-        showNotice("Copied");
+        tell("good", "Copied");
       } catch {
-        showNotice("Copy failed", true);
+        tell("bad", "Copy failed");
       }
     },
-    [showNotice]
+    []
   );
 
   const pasteText = useCallback((term: Terminal, text: string) => {
@@ -103,9 +102,9 @@ export function TerminalPane({
     (term: Terminal, paths: string[]) => {
       const text = formatPaths(paths, platform);
       if (text) pasteText(term, `${text} `);
-      else showNotice("These file names cannot be pasted", true);
+      else tell("bad", "These file names cannot be pasted");
     },
-    [pasteText, platform, showNotice]
+    [pasteText, platform]
   );
 
   const pasteFromClipboard = useCallback(async () => {
@@ -117,11 +116,11 @@ export function TerminalPane({
       if (content.kind === "text") pasteText(term, content.text);
       else if (content.kind === "files") pastePaths(term, content.paths);
       else if (content.kind === "image") pastePaths(term, [content.path]);
-      else showNotice("Nothing to paste", true);
+      else tell("note", "Nothing to paste");
     } catch {
-      showNotice("Paste failed", true);
+      tell("bad", "Paste failed");
     }
-  }, [pastePaths, pasteText, showNotice]);
+  }, [pastePaths, pasteText]);
 
   // Files dropped on this terminal. The event reaches every Pane, so each checks the position.
   useEffect(() => {
@@ -539,7 +538,6 @@ export function TerminalPane({
         onContextMenu={handleContextMenu}
         className="min-h-0 flex-1 w-full overflow-hidden"
       />
-      <Notice notice={notice} />
       {contextMenu && (
         <ContextMenu
           label="Terminal actions"

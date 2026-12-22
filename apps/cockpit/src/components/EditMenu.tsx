@@ -3,7 +3,7 @@ import { readPaste, writeClipboardText } from "../lib/clipboard";
 import { isTextField } from "../lib/keyboardOwner";
 import { detectTerminalPlatform } from "../lib/terminalShortcuts";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { Notice, useNotice } from "./Notice";
+import { tell } from "../lib/news";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -45,7 +45,6 @@ function insertText(field: Field, start: number, end: number, text: string) {
  */
 export function EditMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [notice, showNotice] = useNotice();
 
   useEffect(() => {
     const onContextMenu = (ev: MouseEvent) => {
@@ -78,7 +77,7 @@ export function EditMenu() {
         await writeClipboardText(text);
         return true;
       } catch {
-        showNotice("Copy failed", true);
+        tell("bad", "Copy failed");
         return false;
       }
     };
@@ -112,9 +111,9 @@ export function EditMenu() {
                       ? content.paths.join(field instanceof HTMLTextAreaElement ? "\n" : " ")
                       : "";
                 if (pasted) insertText(field, start, end, pasted);
-                else showNotice("No text to paste", true);
+                else tell("note", "No text to paste");
               },
-              () => showNotice("Paste failed", true)
+              () => tell("bad", "Paste failed")
             ),
         },
         {
@@ -140,11 +139,6 @@ export function EditMenu() {
           items={items}
           onClose={() => setMenu(null)}
         />
-      )}
-      {notice && (
-        <div className="fixed right-0 top-10 z-50">
-          <Notice notice={notice} />
-        </div>
       )}
     </>
   );

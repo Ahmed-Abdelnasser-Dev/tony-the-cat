@@ -6,6 +6,7 @@ import { resetAllShortcuts, setShortcutsEnabled } from "../lib/shortcutStore";
 import { setCopyOnSelect } from "../lib/clipboardSettings";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
+import { getNews } from "../lib/news";
 
 interface MockTerminalRecord {
   writes: string[];
@@ -337,10 +338,9 @@ describe("TerminalPane startup and remount behavior", () => {
         onSplitRatioChange: vi.fn(),
         theme: "dark",
         onOpenUsage: vi.fn(),
-        errorBanner: null,
-        onDismissError: vi.fn(),
+        onOpenSession: vi.fn(),
+        onOpenFolder: vi.fn(),
         onNewWorkspace: vi.fn(),
-        onOpenDefaultTerminal: vi.fn(),
         onFocusPane: vi.fn(),
         onToggleFocus: vi.fn(),
         onClosePane: vi.fn(),
@@ -630,7 +630,7 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     render(<TerminalPane paneId="esc" focused={true} theme="dark" />);
     const inst = terminalInstances[0];
     press(inst, "V", { shiftKey: true });
-    expect(await screen.findByText("Nothing to paste")).toBeInTheDocument();
+    await waitFor(() => expect(getNews()).toEqual({ kind: "note", text: "Nothing to paste" }));
     vi.mocked(api.clipboardReadPaste).mockResolvedValueOnce({ kind: "text", text: "a\x1b[201~b" });
     press(inst, "V", { shiftKey: true });
     await waitFor(() => expect(inst.pasted).toEqual(["a[201~b"]));

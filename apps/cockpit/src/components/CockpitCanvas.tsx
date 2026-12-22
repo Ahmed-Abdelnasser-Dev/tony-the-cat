@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, GripVertical, Maximize2, Minimize2, Moon, Plus, Search, X } from "lucide-react";
-import type { DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
-import {
-  resolveWorkspaceActivityState,
-  WorkspaceIconBadge,
-  WorkspaceStatusDot,
-} from "../lib/workspaceAppearance";
+import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
+import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
   clampRatioBp,
@@ -21,9 +16,10 @@ import {
   type SplitAxis,
   type ViewportSize,
 } from "../layout";
-import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { withShortcut } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND } from "./BrandIcons";
+import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
 import { PaneKindIcon } from "./PaneKindIcon";
 import { ContextMenu } from "./ContextMenu";
 import { TerminalPane } from "./TerminalPane";
@@ -37,9 +33,7 @@ import {
 export interface CockpitCanvasProps {
   workspace: DesktopWorkspace | null;
   workspaces?: DesktopWorkspace[];
-  asleepWorkspaceIds?: ReadonlySet<string>;
   onSelectWorkspace?: (workspaceId: string) => Promise<void> | void;
-  onOpenPalette?: () => void;
   visiblePanes: DesktopPane[];
   layoutTree?: LayoutNode | null;
   splitRatio?: number;
@@ -50,10 +44,15 @@ export interface CockpitCanvasProps {
   onLayoutInteractingChange?: (interacting: boolean) => void;
   theme: "dark" | "light";
   onOpenUsage: () => void;
-  errorBanner: string | null;
-  onDismissError: () => void;
+  /** The projects are not known yet. */
+  loading?: boolean;
+  /** The project that is being woken. */
+  waking?: string | null;
+  agents?: AgentKind[];
+  suggestions?: FolderSuggestion[];
+  onOpenFolder: (folder: FolderSuggestion) => void;
+  onOpenSession: (kind: PaneKind) => void;
   onNewWorkspace: () => void;
-  onOpenDefaultTerminal: () => void;
   onFocusPane: (paneId: string) => void;
   focusRequestSeq?: number;
   /** False while the Cockpit owns the keyboard: then no Pane is focused. */
@@ -125,9 +124,7 @@ function readDomPaneRects(root: HTMLElement): {
 export function CockpitCanvas({
   workspace,
   workspaces = [],
-  asleepWorkspaceIds,
   onSelectWorkspace,
-  onOpenPalette,
   visiblePanes,
   layoutTree,
   splitRatio,
@@ -138,10 +135,13 @@ export function CockpitCanvas({
   onLayoutInteractingChange,
   theme,
   onOpenUsage,
-  errorBanner,
-  onDismissError,
+  loading = false,
+  waking = null,
+  agents,
+  suggestions = [],
+  onOpenFolder,
+  onOpenSession,
   onNewWorkspace,
-  onOpenDefaultTerminal,
   onFocusPane,
   focusRequestSeq = 0,
   keyboardInPanes = true,
@@ -152,7 +152,6 @@ export function CockpitCanvas({
   onSwapPanes,
   onDirtyChange,
 }: CockpitCanvasProps) {
-  const shortcuts = useShortcutConfig();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<ViewportSize>(DEFAULT_VIEWPORT);
@@ -603,184 +602,16 @@ export function CockpitCanvas({
         isInteracting ? "select-none" : ""
       }`}
     >
-      {errorBanner && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          data-cockpit-overlay="true"
-          className="menu-enter absolute right-4 top-3 z-30 flex max-w-[440px] items-center gap-2 rounded-[8px] px-3 py-2 text-[12px] shadow-lg"
-          style={{
-            background: "var(--color-bg-surface)",
-            border: "1px solid var(--color-status-danger)",
-            color: "var(--color-status-danger)",
-          }}
-        >
-          <AlertCircle size={14} aria-hidden="true" className="shrink-0" />
-          <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
-          <button
-            type="button"
-            onClick={onDismissError}
-            aria-label="Dismiss error"
-            title="Dismiss error"
-            className="flex min-h-[26px] min-w-[26px] shrink-0 items-center justify-center rounded-[5px] hover:bg-[var(--color-bg-hover)]"
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
-      {!workspace ? (
+      {loading ? null : waking && !workspace ? (
+        <Waking name={waking} />
+      ) : !workspace ? (
         workspaces.length > 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-6">
-            <div className="flex w-full max-w-[540px] flex-col items-center text-center">
-              <div
-                className="mb-3 flex h-[44px] w-[44px] items-center justify-center rounded-[12px]"
-                style={{
-                  background: "var(--color-bg-surface)",
-                  border: "1px solid var(--color-border-strong)",
-                  color: "var(--color-ws-inactive)",
-                }}
-              >
-                <Moon size={20} aria-hidden="true" strokeWidth={1.75} />
-              </div>
-              <h2
-                className="text-[16px] font-semibold tracking-tight"
-                style={{ color: "var(--color-text-primary)" }}
-              >
-                No project is open
-              </h2>
-              <p
-                className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed"
-                style={{ color: "var(--color-text-muted)" }}
-              >
-                Pick a project to wake it. Sleeping projects use no memory for terminals or pages.
-              </p>
-
-              <div
-                className="mt-5 grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
-                role="list"
-                aria-label="Sleeping projects"
-              >
-                {workspaces.map((ws) => {
-                  const wsState = resolveWorkspaceActivityState(ws.id, null, asleepWorkspaceIds);
-                  return (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      role="listitem"
-                      onClick={() => void onSelectWorkspace?.(ws.id)}
-                      className="group flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left transition-all hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
-                      style={{
-                        background: "var(--color-bg-surface)",
-                        border: "1px solid var(--color-border-subtle)",
-                      }}
-                    >
-                      <WorkspaceIconBadge
-                        icon={ws.icon}
-                        color={ws.color}
-                        state={wsState}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <WorkspaceStatusDot state={wsState} />
-                          <span
-                            className="truncate text-[13px] font-medium"
-                            style={{ color: "var(--color-text-primary)" }}
-                          >
-                            {ws.name}
-                          </span>
-                        </div>
-                        <div
-                          className="mt-0.5 truncate text-[11px]"
-                          style={{ color: "var(--color-text-muted)" }}
-                        >
-                          {ws.root_dir}
-                        </div>
-                      </div>
-                      <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] tabular-nums"
-                        style={{
-                          background: "var(--color-bg-canvas)",
-                          color: "var(--color-text-muted)",
-                        }}
-                      >
-                        {ws.panes.length}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={onNewWorkspace}
-                  className="flex min-h-[32px] items-center gap-1.5 rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-                  style={{
-                    background: "var(--color-bg-primary)",
-                    color: "var(--color-text-on-primary)",
-                  }}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  <span>Open a folder</span>
-                </button>
-                {onOpenPalette && (
-                  <button
-                    type="button"
-                    onClick={onOpenPalette}
-                    className="flex min-h-[32px] items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"
-                    style={{
-                      background: "var(--color-bg-surface)",
-                      border: "1px solid var(--color-border-subtle)",
-                      color: "var(--color-text-secondary)",
-                    }}
-                  >
-                    <Search size={13} aria-hidden="true" />
-                    <span>Search</span>
-                    <span className="ml-1 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-                      {shortcutLabel(shortcuts, "palette")}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <Asleep workspaces={workspaces} onSelect={(id) => void onSelectWorkspace?.(id)} />
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-              No projects yet.
-            </p>
-            <button
-              type="button"
-              onClick={onNewWorkspace}
-              className="min-h-[32px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-              style={{
-                background: "var(--color-bg-primary)",
-                color: "var(--color-text-on-primary)",
-              }}
-            >
-              Open a folder
-            </button>
-          </div>
+          <FirstStart suggestions={suggestions} onNew={onNewWorkspace} onOpenFolder={onOpenFolder} />
         )
       ) : visiblePanes.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-            No sessions in {workspace.name}.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenDefaultTerminal}
-            className="min-h-[32px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-            style={{
-              background: "var(--color-bg-primary)",
-              color: "var(--color-text-on-primary)",
-            }}
-          >
-            Open Terminal
-          </button>
-        </div>
+        <EmptyProject name={workspace.name} agents={agents} onOpen={onOpenSession} />
       ) : (
         <div
           ref={viewportRef}

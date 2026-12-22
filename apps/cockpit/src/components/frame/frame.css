@@ -17,7 +17,7 @@
 }
 .top-bar-search:hover { background: var(--color-selected); color: var(--color-soft); }
 
-.frame { display: grid; min-height: 0; flex: 1; grid-template-columns: 92px minmax(0, 1fr); }
+.frame { display: grid; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / 92px minmax(0, 1fr); }
 .frame-body { display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
 
 .rail { display: flex; min-height: 0; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }

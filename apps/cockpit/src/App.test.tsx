@@ -969,10 +969,9 @@ describe("App dynamic layout wiring", () => {
     vi.mocked(api.switchWorkspace).mockResolvedValueOnce(activeSnap);
 
     render(<App />);
-    expect(await screen.findByText("No project is open")).toBeInTheDocument();
+    expect(await screen.findByText("tony-the-cat is asleep")).toBeInTheDocument();
 
-    const list = screen.getByRole("list", { name: "Sleeping projects" });
-    fireEvent.click(within(list).getByRole("listitem"));
+    fireEvent.click(screen.getByRole("button", { name: "Wake it" }));
     await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-1"));
   });
 
@@ -1002,7 +1001,7 @@ describe("App dynamic layout wiring", () => {
 
     await user.click(screen.getByRole("button", { name: "Sleep anyway" }));
     await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
-    expect(await screen.findByText("No project is open")).toBeInTheDocument();
+    expect(await screen.findByText("tony-the-cat is asleep")).toBeInTheDocument();
   });
 });
 

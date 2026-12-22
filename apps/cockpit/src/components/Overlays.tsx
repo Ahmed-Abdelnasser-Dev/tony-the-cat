@@ -4,6 +4,7 @@ import pkg from "../../package.json";
 import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import { Folder, FolderOpen, Search, Settings, Terminal, X } from "lucide-react";
 import { api } from "../types";
+import { CatScene } from "./cat/CatScene";
 import type {
   GraphicsState,
   AgentKind,
@@ -18,6 +19,7 @@ import { basename } from "../lib/paths";
 import { useDialogFocus } from "../lib/dialogFocus";
 import { setCopyOnSelect, useCopyOnSelect } from "../lib/clipboardSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
+import { Button } from "./ui";
 
 export const useDialogEscapeAndRestore = useDialogFocus;
 
@@ -178,29 +180,25 @@ export function CommandPalette({
           className="max-h-[340px] overflow-y-auto p-2"
         >
           {filtered.length === 0 ? (
-            <div
-              className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12.5px]"
-              style={{ color: "var(--color-text-muted)" }}
+            <CatScene
+              mood="looking"
+              width={124}
+              title={`Nothing called "${query}"`}
+              text="Check the spelling, or search for a project, session or command."
             >
-              <span>No matching commands.</span>
-              {query && (
-                <button
-                  type="button"
+              <div className="mt-4">
+                <Button
+                  small
                   onClick={() => {
                     setQuery("");
                     setIndex(0);
                     inputRef.current?.focus();
                   }}
-                  className="min-h-[26px] rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium hover:bg-[var(--color-bg-hover)]"
-                  style={{
-                    background: "var(--color-bg-canvas)",
-                    color: "var(--color-text-primary)",
-                  }}
                 >
                   Clear search
-                </button>
-              )}
-            </div>
+                </Button>
+              </div>
+            </CatScene>
           ) : (
             grouped.map((group) => (
               <div key={group.name} className="mb-1.5 last:mb-0">

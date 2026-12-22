@@ -12,7 +12,7 @@ import {
 } from "../types";
 import { useTelemetry } from "../lib/telemetryStore";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { Notice, useNotice } from "./Notice";
+import { tell } from "../lib/news";
 import { PcStrip, UsageTree } from "./TonyUsage";
 
 function formatSize(bytes: number): string {
@@ -39,7 +39,6 @@ export function FileExplorerView({
   const [menu, setMenu] = useState<{ x: number; y: number; item: DirEntryItem | null } | null>(
     null
   );
-  const [notice, showNotice] = useNotice();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -99,13 +98,13 @@ export function FileExplorerView({
     const path = item?.path ?? currentDir;
     const copy = (text: string) => () =>
       void writeClipboardText(text).then(
-        () => showNotice("Copied"),
-        () => showNotice("Copy failed", true)
+        () => tell("good", "Copied"),
+        () => tell("bad", "Copy failed")
       );
     const reveal: MenuItem = {
       label: "Show in file manager",
       separated: true,
-      onSelect: () => void api.revealPath(path).catch((e) => showNotice(String(e), true)),
+      onSelect: () => void api.revealPath(path).catch((e) => tell("bad", String(e))),
     };
     if (!item) {
       return [
@@ -130,7 +129,6 @@ export function FileExplorerView({
       onContextMenu={(e) => openMenu(e, null)}
       className="relative flex h-full flex-col overflow-hidden outline-none"
     >
-      <Notice notice={notice} />
       {menu && (
         <ContextMenu
           label={menu.item ? `Actions for ${menu.item.name}` : "Folder actions"}
