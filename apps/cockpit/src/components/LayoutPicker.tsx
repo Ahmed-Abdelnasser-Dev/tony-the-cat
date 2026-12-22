@@ -17,20 +17,22 @@ export interface LayoutPickerProps {
 interface PresetItem {
   id: LayoutPresetId;
   label: string;
+  /** What it was called up to 0.2.8; Search still finds it. */
+  before: string;
   minPanes: number;
   /** Columns, then one `grid-area` per box. */
   drawing: [columns: string, ...areas: string[]];
 }
 
 export const LAYOUTS: readonly PresetItem[] = [
-  { id: "auto", label: "Auto", minPanes: 2, drawing: ["1fr 1fr", "1/1/3/2", "1/2/2/3", "2/2/3/3"] },
-  { id: "one_plus_two", label: "1 + 2", minPanes: 3, drawing: ["1fr 1fr", "1/1/3/2", "1/2/2/3", "2/2/3/3"] },
-  { id: "two_plus_one", label: "2 + 1", minPanes: 3, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3", "2/1/3/3"] },
-  { id: "grid_2x2", label: "Grid", minPanes: 3, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3", "2/1/3/2", "2/2/3/3"] },
-  { id: "columns", label: "Columns", minPanes: 2, drawing: ["1fr 1fr 1fr", "1/1/2/2", "1/2/2/3", "1/3/2/4"] },
-  { id: "rows", label: "Rows", minPanes: 2, drawing: ["1fr", "1/1/2/2", "2/1/3/2", "3/1/4/2"] },
-  { id: "split70_30", label: "70 / 30", minPanes: 2, drawing: ["7fr 3fr", "1/1/2/2", "1/2/2/3"] },
-  { id: "split50_50", label: "50 / 50", minPanes: 2, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3"] },
+  { id: "auto", label: "Auto", before: "Auto Balance", minPanes: 2, drawing: ["1fr 1fr", "1/1/3/2", "1/2/2/3", "2/2/3/3"] },
+  { id: "one_plus_two", label: "1 + 2", before: "1+2 Split", minPanes: 3, drawing: ["1fr 1fr", "1/1/3/2", "1/2/2/3", "2/2/3/3"] },
+  { id: "two_plus_one", label: "2 + 1", before: "2+1 (Wide Bottom)", minPanes: 3, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3", "2/1/3/3"] },
+  { id: "grid_2x2", label: "Grid", before: "2x2 Grid", minPanes: 3, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3", "2/1/3/2", "2/2/3/3"] },
+  { id: "columns", label: "Columns", before: "Columns", minPanes: 2, drawing: ["1fr 1fr 1fr", "1/1/2/2", "1/2/2/3", "1/3/2/4"] },
+  { id: "rows", label: "Rows", before: "Rows", minPanes: 2, drawing: ["1fr", "1/1/2/2", "2/1/3/2", "3/1/4/2"] },
+  { id: "split70_30", label: "70 / 30", before: "70/30 Split", minPanes: 2, drawing: ["7fr 3fr", "1/1/2/2", "1/2/2/3"] },
+  { id: "split50_50", label: "50 / 50", before: "50/50 Split", minPanes: 2, drawing: ["1fr 1fr", "1/1/2/2", "1/2/2/3"] },
 ];
 
 function currentLayout({ activeLayout, activePresetId }: LayoutPickerProps): PresetItem | undefined {

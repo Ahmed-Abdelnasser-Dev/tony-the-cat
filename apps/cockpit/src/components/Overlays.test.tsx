@@ -4,11 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AppsModal,
   CloseGuardModal,
-  CommandPalette,
   NewWorkspaceModal,
   RemoveWorkspaceModal,
   SettingsModal,
-  type PaletteAction,
 } from "./Overlays";
 import { api } from "../types";
 
@@ -98,31 +96,6 @@ describe("Sidebar-triggered Overlays", () => {
     expect(document.activeElement).toBe(discardBtn);
     await user.keyboard("{Enter}");
     expect(onConfirm).toHaveBeenCalledTimes(1);
-  });
-
-  it("CommandPalette provides dialog/combobox/listbox semantics, group headers, Clear search, and Escape focus restore", async () => {
-    const user = userEvent.setup();
-    const actions: PaletteAction[] = [
-      { id: "ws-1", group: "Workspaces", label: "Switch to kpm", icon: "workspace", run: vi.fn() },
-      { id: "p-1", group: "Panes", label: "New Terminal", icon: "terminal", run: vi.fn() },
-    ];
-    const onClose = vi.fn();
-    render(<CommandPalette open={true} actions={actions} onClose={onClose} />);
-
-    expect(screen.getByRole("dialog", { name: "Search" })).toHaveAttribute("aria-modal", "true");
-    const input = screen.getByRole("combobox", { name: "Search commands" });
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByText("Workspaces")).toBeInTheDocument();
-    expect(screen.getByText("Panes")).toBeInTheDocument();
-
-    await user.keyboard("{ArrowDown}");
-    expect(input).toHaveAttribute("aria-activedescendant", "palette-opt-p-1");
-
-    await user.type(input, "nomatch");
-    expect(screen.getByRole("heading", { name: /^Nothing called "/ })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Tony, looking" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(input).toHaveValue("");
   });
 
   it("NewWorkspaceModal validates empty path, clears error on input, and disables submit while creating", async () => {

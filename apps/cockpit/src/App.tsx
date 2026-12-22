@@ -35,12 +35,10 @@ import { AGENT_BRAND } from "./components/BrandIcons";
 import {
   AppsModal,
   CloseGuardModal,
-  CommandPalette,
   DeactivateWorkspaceModal,
   NewWorkspaceModal,
   RemoveWorkspaceModal,
   SettingsModal,
-  type PaletteAction,
 } from "./components/Overlays";
 import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
@@ -51,6 +49,8 @@ import { ProjectRail } from "./components/frame/ProjectRail";
 import { SessionList } from "./components/frame/SessionList";
 import { TopBar } from "./components/frame/TopBar";
 import { columnsOf, useSessionsList } from "./components/frame/useSessionsList";
+import { Search } from "./components/Search";
+import type { PaletteAction } from "./lib/search";
 import { LAYOUTS } from "./components/LayoutPicker";
 import { CockpitCanvas } from "./components/CockpitCanvas";
 import { markDraftDiscarded } from "./components/PaneViews";
@@ -93,6 +93,7 @@ interface SwitcherState {
 
 const CLOSED_SWITCHER: SwitcherState = { open: false, order: [], index: 0, held: [] };
 
+const NO_PROJECTS: DesktopWorkspace[] = [];
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
 function resolveNonFocusLayout(
@@ -1267,23 +1268,12 @@ export function App() {
   const paletteActions = useMemo<PaletteAction[]>(() => {
     if (!snap) return [];
     const list: PaletteAction[] = [];
-    for (const ws of snap.workspaces) {
-      list.push({
-        id: `ws-${ws.id}`,
-        group: "Projects",
-        label: ws.name,
-        hint: ws.root_dir,
-        icon: "workspace",
-        run: () => void handleSwitchWorkspace(ws.id),
-      });
-    }
     if (activeWs) {
       (["claude", "gemini", "codex"] as AgentKind[]).forEach((agent) => {
         list.push({
           id: `agent-${agent}`,
-          group: "Agents",
-          label: `Open ${AGENT_BRAND[agent].label}`,
-          hint: "CLI",
+          label: `New ${agent === "claude" ? "Claude Code" : AGENT_BRAND[agent].label} session`,
+          also: [`Open ${AGENT_BRAND[agent].label} in Terminal`],
           icon: agent,
           run: () => void handleOpenPane({ type: "agent", agent }, false),
         });
@@ -1291,8 +1281,8 @@ export function App() {
       list.push(
         {
           id: "pane-next",
-          group: "Sessions",
           label: "Next session",
+          also: ["Focus Next Pane"],
           hint: shortcutLabel(shortcuts, "pane-next") ?? undefined,
           icon: "terminal",
           run: () => {
@@ -1307,8 +1297,8 @@ export function App() {
         },
         {
           id: "pane-prev",
-          group: "Sessions",
           label: "Previous session",
+          also: ["Focus Previous Pane"],
           hint: shortcutLabel(shortcuts, "pane-prev") ?? undefined,
           icon: "terminal",
           run: () => {
@@ -1323,22 +1313,21 @@ export function App() {
         },
         {
           id: "new-term",
-          group: "Sessions",
           label: "New terminal",
           icon: "terminal",
           run: () => void handleOpenPane({ type: "terminal", shell_id: null }, true),
         },
         {
           id: "open-files",
-          group: "Sessions",
           label: "Open files",
+          also: ["File Explorer"],
           icon: "workspace",
           run: () => void handleOpenPane({ type: "files" }, false),
         },
         {
           id: "open-system",
-          group: "Sessions",
-          label: "Usage",
+          label: "Open usage",
+          also: ["Tony usage"],
           hint: shortcutLabel(shortcuts, "usage") ?? undefined,
           icon: "terminal",
           run: () => setUsageOpen(true),
@@ -1348,8 +1337,8 @@ export function App() {
       for (const preset of LAYOUTS) {
         list.push({
           id: `layout-${preset.id}`,
-          group: "Layout",
           label: `Layout: ${preset.label}`,
+          also: [preset.before],
           icon: "settings",
           run: () => handleApplyLayoutPreset(preset.id),
         });
@@ -1357,15 +1346,15 @@ export function App() {
       list.push(
         {
           id: "layout-equalize",
-          group: "Layout",
           label: "Make all the same size",
+          also: ["Equalize Sizes"],
           icon: "settings",
           run: () => handleEqualizeLayout(),
         },
         {
           id: "layout-focus",
-          group: "Layout",
           label: "Show only this session",
+          also: ["Toggle Focus"],
           hint: shortcutLabel(shortcuts, "focus-layout") ?? undefined,
           icon: "settings",
           run: () => handleToggleFocus(),
@@ -1374,24 +1363,30 @@ export function App() {
     }
     list.push(
       {
+        id: "settings",
+        label: "Open settings",
+        icon: "settings",
+        run: () => setSettingsOpen(true),
+      },
+      {
         id: "new-workspace",
-        group: "Tony",
         label: "Open a folder",
+        also: ["New project", "New Workspace"],
         icon: "workspace",
         run: () => setNewWsOpen(true),
       },
       {
         id: "toggle-sidebar",
-        group: "Tony",
         label: listShown ? "Hide the list" : "Show the list",
+        also: ["Hide Sidebar", "Show Sidebar"],
         hint: shortcutLabel(shortcuts, "sidebar") ?? undefined,
         icon: "settings",
         run: toggleList,
       },
       {
         id: "toggle-theme",
-        group: "Tony",
         label: theme === "dark" ? "Use the light theme" : "Use the dark theme",
+        also: ["Switch to Light Theme", "Switch to Dark Theme"],
         icon: "settings",
         run: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
       }
@@ -1407,7 +1402,6 @@ export function App() {
     theme,
     handleOpenPane,
     handleFocusPane,
-    handleSwitchWorkspace,
     handleApplyLayoutPreset,
     handleEqualizeLayout,
     handleToggleFocus,
@@ -1577,9 +1571,12 @@ export function App() {
         </div>
       </div>
 
-      <CommandPalette
+      <Search
         open={paletteOpen}
-        actions={paletteActions}
+        projects={snap?.workspaces ?? NO_PROJECTS}
+        commands={paletteActions}
+        onProject={(id) => void handleSwitchWorkspace(id)}
+        onSession={(projectId, paneId) => void handleGoToSession(projectId, paneId)}
         onClose={() => setPaletteOpen(false)}
         onFallbackFocus={restoreKeyboard}
       />

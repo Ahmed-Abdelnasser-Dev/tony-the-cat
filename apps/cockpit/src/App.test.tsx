@@ -166,7 +166,7 @@ describe("App dynamic layout wiring", () => {
 
     // CommandPalette exposes all layout actions
     await user.click(screen.getByRole("button", { name: "Search" }));
-    const paletteInput = screen.getByRole("combobox", { name: "Search commands" });
+    const paletteInput = screen.getByRole("combobox", { name: "Search" });
     for (const label of [
       "Auto",
       "1 + 2",
@@ -180,6 +180,33 @@ describe("App dynamic layout wiring", () => {
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       expect(screen.getByRole("option", { name: new RegExp(escaped, "i") })).toBeInTheDocument();
     }
+
+    // Each is still found by the name it had before.
+    for (const [before, now] of [
+      ["Open Claude in Terminal", "New Claude Code session"],
+      ["Focus Next Pane", "Next session"],
+      ["Focus Previous Pane", "Previous session"],
+      ["New Terminal", "New terminal"],
+      ["Open File Explorer", "Open files"],
+      ["Tony usage", "Open usage"],
+      ["Auto Balance", "Layout: Auto"],
+      ["1+2 Split", "Layout: 1 + 2"],
+      ["Wide Bottom", "Layout: 2 + 1"],
+      ["2x2 Grid", "Layout: Grid"],
+      ["70/30 Split", "Layout: 70 / 30"],
+      ["50/50 Split", "Layout: 50 / 50"],
+      ["Equalize Sizes", "Make all the same size"],
+      ["Toggle Focus", "Show only this session"],
+      ["New Workspace", "Open a folder"],
+      ["Sidebar", "Hide the list"],
+      ["Light Theme", "Use the light theme"],
+      ["Settings", "Open settings"],
+    ]) {
+      await user.clear(paletteInput);
+      await user.type(paletteInput, before);
+      expect(screen.getByRole("option", { name: new RegExp(now.replace(/[+/]/g, "\\$&")) })).toBeInTheDocument();
+    }
+    await user.clear(paletteInput);
 
     vi.mocked(api.setWorkspaceLayoutTree).mockClear();
     await user.type(paletteInput, "Grid");
@@ -1131,7 +1158,7 @@ describe("App shortcuts", () => {
     await renderWorkspaces();
     const press = { key: "n", code: "KeyN", ctrlKey: true, altKey: true };
     fireEvent.keyDown(window, press);
-    expect(switcher()).toHaveTextContent("Release Ctrl+Alt");
+    expect(switcher()).toHaveTextContent("Keep holding Ctrl+Alt.");
     fireEvent.keyDown(window, press);
     await act(async () => {
       fireEvent.keyUp(window, { key: "Alt", code: "AltLeft", ctrlKey: true });
