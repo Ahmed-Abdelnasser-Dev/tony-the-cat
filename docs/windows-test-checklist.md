@@ -85,6 +85,19 @@ Have three **Workspaces**, one with a Webpage **Pane**. Click inside the page be
 - [ ] On a keyboard layout with AltGr, type its characters (for example `@`, `{`, `[`, `\`) in a terminal, the editor and a web page. They all arrive, and no shortcut runs.
   Notes:
 
+## Copy, paste and right-click
+
+- [ ] Drag over text in an agent **Pane** and release: "Copied" appears, and it pastes elsewhere. A single click still reaches the agent.
+  Notes:
+- [ ] Take a screenshot with Snipping Tool and press Ctrl+V in an agent **Pane**: the agent attaches the picture, or its path appears in the prompt. Repeat in every agent you use.
+  Notes:
+- [ ] Copy a file in Explorer and press Ctrl+V in PowerShell: its path appears, in quotes when it has spaces. Dropping the file on the **Pane** does the same, also with display scaling above 100%.
+  Notes:
+- [ ] Select text in PowerShell and press Ctrl+C: it is copied and the selection clears. Pressing Ctrl+C again interrupts.
+  Notes:
+- [ ] Right-click in a terminal, an agent, the editor, the address field, a file, a **Workspace** and a web page: each shows its own menu, and Copy and Paste work.
+  Notes:
+
 ## Portable
 
 - [ ] The portable exe launches from `C:\Users\<you>\Downloads\Tony The Cat\` (a folder with spaces).

@@ -141,8 +141,18 @@ export interface OpenPaneResult {
 export interface EnsurePtyResult {
   started: boolean;
   backlog_b64: string;
+  /** Session and byte position where the backlog ends. */
+  backlog_session?: number;
+  backlog_end?: number;
   restored_b64: string;
 }
+
+/** What the clipboard holds, as something that can be pasted. */
+export type PasteContent =
+  | { kind: "files"; paths: string[] }
+  | { kind: "text"; text: string }
+  | { kind: "image"; path: string }
+  | { kind: "empty" };
 
 /** Logical (CSS px) rectangle of a native browser webview inside the main window. */
 export type BrowserBounds = { x: number; y: number; width: number; height: number };
@@ -330,7 +340,9 @@ export const api = {
     invoke<void>("pty_resize", { paneId, cols, rows }),
   ptyHasActiveChild: (paneId: string) =>
     invoke<boolean>("pty_has_active_child", { paneId }),
-  clipboardReadText: () => invoke<string>("clipboard_read_text"),
+  clipboardReadPaste: (images: boolean) =>
+    invoke<PasteContent>("clipboard_read_paste", { images }),
+  revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   clipboardWriteText: (text: string) =>
     invoke<void>("clipboard_write_text", { text }),
   pickWorkspaceFolder: () => invoke<string | null>("pick_workspace_folder"),

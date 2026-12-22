@@ -14,6 +14,7 @@ import type {
 import { AgentBrandIcon } from "./BrandIcons";
 import { basename } from "../lib/paths";
 import { useDialogFocus } from "../lib/dialogFocus";
+import { setCopyOnSelect, useCopyOnSelect } from "../lib/clipboardSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 
 export const useDialogEscapeAndRestore = useDialogFocus;
@@ -829,6 +830,7 @@ export function SettingsModal({
 }) {
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const copyOnSelect = useCopyOnSelect();
   const [appVersion, setAppVersion] = useState<string>(pkg.version);
   useDialogFocus(open, onClose, { containerRef: dialogRef, onFallbackFocus });
 
@@ -894,6 +896,14 @@ export function SettingsModal({
             {theme === "dark" ? "Dark" : "Light"}
           </button>
         </div>
+        <label className="flex items-center justify-between py-2">
+          <span className="text-[13px]">Copy text when it is selected in a terminal</span>
+          <input
+            type="checkbox"
+            checked={copyOnSelect}
+            onChange={(e) => setCopyOnSelect(e.target.checked)}
+          />
+        </label>
         <ShortcutSettings />
         <div
           className="flex items-center justify-between py-2"

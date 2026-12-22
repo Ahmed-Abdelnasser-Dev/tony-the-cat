@@ -44,6 +44,16 @@ export function joinPath(dir: string, name: string): string {
   return SEP.test(dir[dir.length - 1] ?? "") ? `${dir}${name}` : `${dir}${sep}${name}`;
 }
 
+/** `path` as seen from `dir`, or the full path when it is somewhere else. */
+export function relativePath(dir: string, path: string): string {
+  const base = trimTrailing(dir);
+  if (path === base) return ".";
+  if (!path.startsWith(base)) return path;
+  const rest = path.slice(base.length);
+  if (SEP.test(base[base.length - 1])) return rest;
+  return SEP.test(rest[0]) ? rest.slice(1) : path;
+}
+
 export function basename(path: string): string {
   return path.split(SEP).filter(Boolean).pop() ?? "";
 }

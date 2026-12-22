@@ -39,8 +39,18 @@ pub struct PtySpawnConfig {
 /// Asynchronous output or lifecycle event emitted by a live PTY session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PtyEvent {
-    Output { pane_id: String, data: Vec<u8> },
+    /// `end` counts the bytes `session` has written so far, this chunk included.
+    Output { pane_id: String, data: Vec<u8>, session: u64, end: u64 },
     Exited { pane_id: String, code: Option<u32> },
+}
+
+/// Recent output of a Pane's current session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Backlog {
+    pub data: Vec<u8>,
+    pub session: u64,
+    /// Bytes the session has written so far; `data` ends exactly there.
+    pub end: u64,
 }
 
 /// Discovers installed shells on Linux/macOS/Windows via `ToolResolver`.
@@ -273,7 +283,7 @@ struct ActivePty {
 pub struct PtyRegistry {
     tx: mpsc::UnboundedSender<PtyEvent>,
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
-    backlogs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    backlogs: Arc<Mutex<HashMap<String, Backlog>>>,
     history_dir: Option<PathBuf>,
     next_generation: Arc<AtomicU64>,
 }
@@ -346,7 +356,7 @@ impl PtyRegistry {
         let _ = self.close(&config.pane_id);
         {
             let mut backlogs = self.backlogs.lock().expect("pty backlogs lock");
-            backlogs.insert(config.pane_id.clone(), Vec::new());
+            backlogs.insert(config.pane_id.clone(), Backlog::default());
         }
 
         let pty_system = native_pty_system();
@@ -430,6 +440,7 @@ impl PtyRegistry {
             .name(format!("pty-reader-{pane_id}"))
             .spawn(move || {
                 let mut buf = [0u8; 4096];
+                let mut end = 0u64;
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
@@ -443,10 +454,13 @@ impl PtyRegistry {
                                 break;
                             }
                             let chunk = &buf[..n];
+                            end += n as u64;
                             {
                                 let mut map = backlogs.lock().expect("pty backlogs lock");
                                 if let Some(entry) = map.get_mut(&pane_id) {
-                                    append_capped_backlog(entry, chunk, MAX_BACKLOG_BYTES);
+                                    append_capped_backlog(&mut entry.data, chunk, MAX_BACKLOG_BYTES);
+                                    entry.session = generation;
+                                    entry.end = end;
                                 }
                             }
                             if let Some(h) = history.as_mut()
@@ -458,6 +472,8 @@ impl PtyRegistry {
                             let _ = tx.send(PtyEvent::Output {
                                 pane_id: pane_id.clone(),
                                 data: chunk.to_vec(),
+                                session: generation,
+                                end,
                             });
                         }
                     }
@@ -550,10 +566,13 @@ impl PtyRegistry {
 
     /// Returns buffered output emitted so far for `pane_id` (bounded to `MAX_BACKLOG_BYTES`).
     #[must_use]
-    pub fn backlog(&self, pane_id: &str) -> Vec<u8> {
+    pub fn backlog(&self, pane_id: &str) -> Backlog {
         let map = self.backlogs.lock().expect("pty backlogs lock");
         map.get(pane_id)
-            .map(|b| b[b.len().saturating_sub(MAX_BACKLOG_BYTES)..].to_vec())
+            .map(|b| Backlog {
+                data: b.data[b.data.len().saturating_sub(MAX_BACKLOG_BYTES)..].to_vec(),
+                ..*b
+            })
             .unwrap_or_default()
     }
 
@@ -850,7 +869,7 @@ mod tests {
         let mut saw_output = false;
         loop {
             match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                     saw_output = true;
                     if data.windows(4).any(|w| w == b"[6n") {
                         let _ = reg.write(&pane_id, b"[1;1R");
@@ -960,7 +979,7 @@ mod tests {
         let reg = PtyRegistry::with_history_dir(tx, blocker);
         reg.spawn(echo_config("p2")).unwrap();
         assert!(rt().block_on(wait_exit(&reg, &mut rx)));
-        assert!(String::from_utf8_lossy(&reg.backlog("p2")).contains("hello"));
+        assert!(String::from_utf8_lossy(&reg.backlog("p2").data).contains("hello"));
     }
 
     #[test]
@@ -984,9 +1003,9 @@ mod tests {
             let mut m = reg.backlogs.lock().unwrap();
             let mut v = vec![b'a'; MAX_BACKLOG_BYTES + 1000];
             v.extend_from_slice(b"tail");
-            m.insert("p".into(), v);
+            m.insert("p".into(), Backlog { data: v, ..Backlog::default() });
         }
-        let b = reg.backlog("p");
+        let b = reg.backlog("p").data;
         assert_eq!(b.len(), MAX_BACKLOG_BYTES);
         assert!(b.ends_with(b"tail"));
     }
@@ -1001,7 +1020,7 @@ mod tests {
         rt().block_on(async {
             for _ in 0..200 {
                 match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                    Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                    Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                         if data.windows(4).any(|w| w == b"[6n") {
                             let _ = reg.write(&pane_id, b"[1;1R");
                         }

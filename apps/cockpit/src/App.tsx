@@ -43,6 +43,7 @@ import {
   SettingsModal,
   type PaletteAction,
 } from "./components/Overlays";
+import { EditMenu } from "./components/EditMenu";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { CockpitCanvas } from "./components/CockpitCanvas";
@@ -286,17 +287,16 @@ export function App() {
       .catch(() => {});
     void api
       .onPaneSlept?.((p) => {
-        setSnap((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            workspaces: prev.workspaces.map((ws) => ({
-              ...ws,
-              panes: ws.panes.map((pane) =>
-                pane.id === p.pane_id ? { ...pane, running: false } : pane
-              ),
-            })),
-          };
+        const prev = snapRef.current;
+        if (!prev) return;
+        commitSnap({
+          ...prev,
+          workspaces: prev.workspaces.map((ws) => ({
+            ...ws,
+            panes: ws.panes.map((pane) =>
+              pane.id === p.pane_id ? { ...pane, running: false } : pane
+            ),
+          })),
         });
       })
       ?.then((fn) => {
@@ -1670,6 +1670,7 @@ export function App() {
         onClose={() => setCustomizeWorkspaceId(null)}
         onFallbackFocus={restoreKeyboard}
       />
+      <EditMenu />
     </div>
   );
 }

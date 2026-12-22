@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basename, isRoot, joinPath, parentDir } from "./paths";
+import { basename, isRoot, joinPath, parentDir, relativePath } from "./paths";
 
 describe("parentDir", () => {
   it("handles POSIX paths", () => {
@@ -57,4 +57,11 @@ describe("basename", () => {
     expect(basename("/a/b/")).toBe("b");
     expect(basename("/")).toBe("");
   });
+});
+
+it("relativePath stays inside whole folder names", () => {
+  expect(relativePath("/w", "/w/src/a.ts")).toBe("src/a.ts");
+  expect(relativePath("/", "/a")).toBe("a");
+  expect(relativePath("C:\\w\\", "C:\\w\\a.ts")).toBe("a.ts");
+  expect(relativePath("/w", "/work/a.ts")).toBe("/work/a.ts");
 });

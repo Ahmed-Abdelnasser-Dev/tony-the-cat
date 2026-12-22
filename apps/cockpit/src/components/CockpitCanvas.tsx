@@ -25,6 +25,7 @@ import { shortcutLabel, withShortcut } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND } from "./BrandIcons";
 import { PaneKindIcon } from "./Sidebar";
+import { ContextMenu } from "./ContextMenu";
 import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
@@ -1070,6 +1071,7 @@ function PaneContainer({
 }) {
   const shortcuts = useShortcutConfig();
   const agentBrand = pane.kind.type === "agent" ? AGENT_BRAND[pane.kind.agent] : null;
+  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
   const focusLabel = isFocusMode ? "Restore split" : "Focus pane";
   const isWebpage = pane.kind.type === "webpage";
   const headerTitle = isWebpage && webpageMeta?.title ? webpageMeta.title : pane.title;
@@ -1098,6 +1100,10 @@ function PaneContainer({
     >
       <div
         data-pane-header="true"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setHeaderMenu({ x: e.clientX, y: e.clientY });
+        }}
         onPointerDown={(e) => {
           if (!canReorder || e.button !== 0) return;
           const target = e.target as HTMLElement | null;
@@ -1183,6 +1189,18 @@ function PaneContainer({
         </div>
       </div>
 
+      {headerMenu && (
+        <ContextMenu
+          label={`Actions for ${pane.title}`}
+          at={headerMenu}
+          onClose={() => setHeaderMenu(null)}
+          items={[
+            { label: focusLabel, onSelect: onToggleFocus },
+            { label: "Close", separated: true, onSelect: onClose },
+          ]}
+        />
+      )}
+
       <div
         className={`min-h-0 flex-1 overflow-hidden ${
           disableBodyPointerEvents ? "pointer-events-none" : ""
@@ -1191,6 +1209,7 @@ function PaneContainer({
         {(pane.kind.type === "terminal" || pane.kind.type === "agent") && (
           <TerminalPane
             paneId={pane.id}
+            isAgent={pane.kind.type === "agent"}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             theme={theme}

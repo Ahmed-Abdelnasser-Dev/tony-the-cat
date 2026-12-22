@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalPane } from "./TerminalPane";
 import { resetAllShortcuts, setShortcutsEnabled } from "../lib/shortcutStore";
+import { setCopyOnSelect } from "../lib/clipboardSettings";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 
@@ -83,6 +84,9 @@ vi.mock("@xterm/xterm", () => {
     selectAll() {
       this.instance.selectAllCount += 1;
     }
+    clearSelection() {
+      this.instance.selection = "";
+    }
     clear() {
       this.instance.clearCount += 1;
     }
@@ -159,7 +163,7 @@ vi.mock("../types", async (importOriginal) => {
       ensurePtyStarted: vi.fn(),
       ptyWrite: vi.fn().mockResolvedValue(undefined),
       ptyResize: vi.fn().mockResolvedValue(undefined),
-      clipboardReadText: vi.fn(),
+      clipboardReadPaste: vi.fn(),
       clipboardWriteText: vi.fn().mockResolvedValue(undefined),
     },
   };
@@ -471,7 +475,10 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     vi.mocked(api.clipboardWriteText).mockImplementation(async (text) => {
       osClipboard = text;
     });
-    vi.mocked(api.clipboardReadText).mockImplementation(async () => osClipboard);
+    vi.mocked(api.clipboardReadPaste).mockImplementation(async () => ({
+      kind: "text",
+      text: osClipboard,
+    }));
 
     // Cross-pane scenario: AI agent pane A -> terminal pane B
     render(
@@ -533,7 +540,7 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
   });
 
   it("shows a custom terminal context menu with Shift+drag hint in mouse mode", async () => {
-    vi.mocked(api.clipboardReadText).mockResolvedValue("from-menu");
+    vi.mocked(api.clipboardReadPaste).mockResolvedValue({ kind: "text", text: "from-menu" });
     const { container } = render(
       <TerminalPane paneId="pane-ctx" focused={true} theme="dark" />
     );
@@ -555,6 +562,84 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Paste/i }));
     await waitFor(() => expect(inst.pasted).toEqual(["from-menu"]));
     expect(screen.queryByRole("menu", { name: "Terminal actions" })).not.toBeInTheDocument();
+  });
+
+  const press = (inst: MockTerminalRecord, key: string, mods: KeyboardEventInit = {}) =>
+    inst.keyHandler?.(
+      new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true, ...mods })
+    );
+
+  it("pastes a screenshot into an agent as the path of a saved picture", async () => {
+    vi.mocked(api.clipboardReadPaste).mockResolvedValue({
+      kind: "image",
+      path: "/home/a b/tony-paste-1.png",
+    });
+    render(<TerminalPane paneId="shot" isAgent focused={true} theme="dark" />);
+    const inst = terminalInstances[0];
+    expect(press(inst, "v")).toBe(false);
+    await waitFor(() => expect(inst.pasted).toEqual(["'/home/a b/tony-paste-1.png' "]));
+    expect(api.clipboardReadPaste).toHaveBeenCalledWith(true);
+  });
+
+  it("leaves Ctrl+V to the program in a Linux terminal", () => {
+    render(<TerminalPane paneId="vim" focused={true} theme="dark" />);
+    expect(press(terminalInstances[0], "v")).toBe(true);
+    expect(api.clipboardReadPaste).not.toHaveBeenCalled();
+  });
+
+  it("says so when there is nothing to paste, and never pastes escape characters", async () => {
+    vi.mocked(api.clipboardReadPaste).mockResolvedValueOnce({ kind: "empty" });
+    render(<TerminalPane paneId="esc" focused={true} theme="dark" />);
+    const inst = terminalInstances[0];
+    press(inst, "V", { shiftKey: true });
+    expect(await screen.findByText("Nothing to paste")).toBeInTheDocument();
+    vi.mocked(api.clipboardReadPaste).mockResolvedValueOnce({ kind: "text", text: "a\x1b[201~b" });
+    press(inst, "V", { shiftKey: true });
+    await waitFor(() => expect(inst.pasted).toEqual(["a[201~b"]));
+  });
+
+  const drag = (host: Element) => {
+    fireEvent.mouseDown(host, { button: 0, buttons: 1, clientX: 5, clientY: 5, detail: 1 });
+    fireEvent.mouseMove(document, { buttons: 1, clientX: 60, clientY: 5 });
+    fireEvent.mouseUp(document, { button: 0, clientX: 60, clientY: 5 });
+  };
+
+  it("copies what was selected when the mouse is released, unless that is turned off", async () => {
+    const { container } = render(<TerminalPane paneId="drag" focused={true} theme="dark" />);
+    const host = container.querySelector(".min-h-0.flex-1.w-full")!;
+    terminalInstances[0].selection = "picked";
+    drag(host);
+    await waitFor(() => expect(api.clipboardWriteText).toHaveBeenCalledWith("picked"));
+    vi.mocked(api.clipboardWriteText).mockClear();
+    setCopyOnSelect(false);
+    drag(host);
+    await new Promise((r) => setTimeout(r, 20));
+    setCopyOnSelect(true);
+    expect(api.clipboardWriteText).not.toHaveBeenCalled();
+  });
+
+  it("skips output events that the replayed backlog already contained", async () => {
+    let answer!: (r: Awaited<ReturnType<typeof api.ensurePtyStarted>>) => void;
+    vi.mocked(api.ensurePtyStarted).mockReturnValue(new Promise((r) => (answer = r)));
+    render(<TerminalPane paneId="re" focused={true} theme="dark" />);
+    await waitFor(() => expect(api.ensurePtyStarted).toHaveBeenCalled());
+    const out = (text: string, end: number, session = 7) =>
+      emitEvent("pty-output", { pane_id: "re", data_b64: btoa(text), session, end });
+    out("A", 1);
+    out("C", 3);
+    answer({
+      started: false,
+      restored_b64: "",
+      backlog_b64: btoa("AB"),
+      backlog_session: 7,
+      backlog_end: 2,
+    });
+    const text = () => terminalInstances[0].writes.join("");
+    await waitFor(() => expect(text()).toBe("ABC"));
+    out("B", 2);
+    out("D", 4);
+    out("new", 3, 8);
+    expect(text()).toBe("ABCDnew");
   });
 
   it("gives up the keyboard when the Pane loses it", async () => {

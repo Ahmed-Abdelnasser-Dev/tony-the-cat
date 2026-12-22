@@ -29,6 +29,13 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 
 Change, turn off or reset these in **Settings > Keyboard shortcuts**. `Ctrl+S` (save in the Text Editor **Pane**) and `F2` (rename a **Workspace** in the sidebar) are fixed.
 
+## Copy and Paste
+
+- **Copy:** select text with the mouse; it is copied when you release the button. Turn this off in **Settings**.
+- **Paste:** `Ctrl+V` in agent **Panes** (and in every terminal on Windows), `Ctrl+Shift+V` everywhere. Copied files and screenshots arrive as a path, which agents that support pictures attach.
+- **Drop** files on a terminal or agent to insert their paths.
+- In terminal **Panes**, programs that use the mouse (vim, tmux) keep the drag: hold `Shift` to select, or right-click and choose **Drag selects text**.
+
 In a terminal or agent **Pane**, keys in the last column go to the agent. Click anything outside the **Panes** (top bar, sidebar, status bar) to give the keyboard to the **Cockpit**; press Esc or click a **Pane** to go back.
 
 ## Build & Run

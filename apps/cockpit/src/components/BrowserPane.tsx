@@ -269,7 +269,7 @@ export function WebpageView({
   const [coveringKind, setCoveringKind] = useState<"layout" | "overlay" | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -763,7 +763,14 @@ export function WebpageView({
       const clippedWidth = Math.max(0, right - left);
       const clippedHeight = Math.max(0, bottom - top);
       const layoutInteracting = document.querySelector(LAYOUT_INTERACTING_SELECTOR) !== null;
-      const overlayCovered = document.querySelector(OVERLAY_SELECTOR) !== null;
+      const overlayCovered = Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+        (overlay) => {
+          // A right-click menu in another Pane leaves this page visible.
+          if (!overlay.matches("[data-context-menu]")) return true;
+          const r = overlay.getBoundingClientRect();
+          return r.left < right && r.right > left && r.top < bottom && r.bottom > top;
+        }
+      );
       const nextCoveringKind: "layout" | "overlay" | null = layoutInteracting
         ? "layout"
         : overlayCovered
@@ -1277,10 +1284,16 @@ export function WebpageView({
 
   const handleCopyUrl = useCallback(() => {
     if (!activeTab.url) return;
-    void writeClipboardText(activeTab.url).catch(() => {});
-    setCopied(true);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    const show = (result: "copied" | "failed") => {
+      if (!mountedRef.current) return;
+      setCopied(result);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(null), 1500);
+    };
+    void writeClipboardText(activeTab.url).then(
+      () => show("copied"),
+      () => show("failed")
+    );
   }, [activeTab.url]);
 
   const handleRetryError = useCallback(() => {
@@ -1723,17 +1736,24 @@ export function WebpageView({
             <button
               type="button"
               onClick={handleCopyUrl}
-              aria-label={copied ? "Copied URL" : "Copy URL"}
+              aria-label={copied === "copied" ? "Copied URL" : "Copy URL"}
               title="Copy URL"
               className="flex h-[20px] shrink-0 items-center gap-1 rounded-[4px] px-1 text-[11px] transition-colors hover:bg-[var(--color-bg-hover)]"
               style={{
-                color: copied ? "var(--color-status-ok)" : "var(--color-text-muted)",
+                color:
+                  copied === "copied"
+                    ? "var(--color-status-ok)"
+                    : copied === "failed"
+                      ? "var(--color-status-danger)"
+                      : "var(--color-text-muted)",
               }}
             >
               {copied ? (
                 <>
-                  <Check size={11} aria-hidden="true" />
-                  <span aria-live="polite">Copied</span>
+                  {copied === "copied" && <Check size={11} aria-hidden="true" />}
+                  <span aria-live="polite">
+                    {copied === "copied" ? "Copied" : "Copy failed"}
+                  </span>
                 </>
               ) : (
                 <Copy size={11} aria-hidden="true" />

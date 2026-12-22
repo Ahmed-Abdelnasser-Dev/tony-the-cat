@@ -54,7 +54,8 @@ export type KeyEventLike = Pick<
 export function classifyTerminalKeyEvent(
   ev: KeyEventLike,
   platform: TerminalPlatform,
-  hasSelection: boolean
+  hasSelection: boolean,
+  isAgent = false
 ): TerminalShortcutAction {
   const key = ev.key.toLowerCase();
   const isC = key === "c" || ev.code === "KeyC";
@@ -81,6 +82,12 @@ export function classifyTerminalKeyEvent(
   if (platform === "windows" && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
     if (isC) return hasSelection ? "copy" : "passthrough";
     if (isV) return "paste";
+  }
+
+  // Agents only use Ctrl+V to paste, and each reads the clipboard in its own way. Shells and
+  // editors on Linux use it for other things, so there it stays theirs.
+  if (isAgent && platform === "linux" && isV) {
+    if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) return "paste";
   }
 
   // macOS Cmd+C / Cmd+V / Cmd+A

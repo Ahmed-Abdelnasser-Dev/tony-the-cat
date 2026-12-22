@@ -55,7 +55,7 @@ async fn spawns_pty_reads_output_resizes_and_closes() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
-            Ok(Some(PtyEvent::Output { pane_id, data })) => {
+            Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                 assert_eq!(pane_id, "pane-1");
                 answer_cursor_position_request(&registry, "pane-1", &data);
                 collected.push_str(&String::from_utf8_lossy(&data));
@@ -125,12 +125,12 @@ async fn writes_stdin_to_interactive_pty_and_closes() {
     }
 
     assert!(collected.contains("hello-cockpit"), "got: {collected:?}");
-    let backlog = String::from_utf8_lossy(&registry.backlog("pane-io")).into_owned();
+    let backlog = String::from_utf8_lossy(&registry.backlog("pane-io").data).into_owned();
     assert!(backlog.contains("hello-cockpit"), "expected backlog to retain output, got: {backlog:?}");
 
     assert!(registry.close("pane-io"));
     assert!(!registry.is_running("pane-io"));
-    assert!(registry.backlog("pane-io").is_empty());
+    assert!(registry.backlog("pane-io").data.is_empty());
 }
 
 /// Drains output (answering ConPTY cursor requests) until `done` is true or the deadline passes.
@@ -236,7 +236,7 @@ mod busy_program {
         while !seen.contains(needle) {
             assert!(Instant::now() < deadline, "no {needle:?} in output {seen:?}");
             match rx.try_recv() {
-                Ok(PtyEvent::Output { pane_id: id, data }) if id == pane_id => {
+                Ok(PtyEvent::Output { pane_id: id, data, .. }) if id == pane_id => {
                     seen.push_str(&String::from_utf8_lossy(&data));
                 }
                 Ok(_) => {}
@@ -308,4 +308,50 @@ mod busy_program {
         registry.close("other");
         assert!(finish_within(blocked, Duration::from_secs(2)).is_some());
     }
+}
+
+/// A Pane that reattaches replays the backlog and then has to skip exactly the output events
+/// that were already in it.
+#[cfg(unix)]
+#[tokio::test]
+async fn backlog_and_output_events_agree_on_the_byte_position() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let registry = PtyRegistry::new(tx);
+    let spawn = || {
+        registry
+            .spawn(PtySpawnConfig {
+                pane_id: "pos".into(),
+                cwd: None,
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "for i in 1 2 3; do echo $i; sleep 0.05; done; sleep 5".into()],
+                env: vec![],
+                cols: 80,
+                rows: 24,
+            })
+            .expect("spawn pty");
+    };
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        spawn();
+        let mut seen: Vec<u8> = Vec::new();
+        while !String::from_utf8_lossy(&seen).contains('3') {
+            let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await;
+            if let Ok(Some(PtyEvent::Output { data, session, end, .. })) = ev {
+                if sessions.contains(&session) {
+                    continue;
+                }
+                seen.extend_from_slice(&data);
+                assert_eq!(end, seen.len() as u64);
+                let backlog = registry.backlog("pos");
+                assert_eq!(backlog.session, session);
+                assert_eq!(backlog.end, backlog.data.len() as u64);
+                assert!(backlog.data.starts_with(&seen));
+            } else if ev.is_err() {
+                panic!("no output");
+            }
+        }
+        sessions.push(registry.backlog("pos").session);
+    }
+    assert_ne!(sessions[0], sessions[1]);
+    registry.close("pos");
 }

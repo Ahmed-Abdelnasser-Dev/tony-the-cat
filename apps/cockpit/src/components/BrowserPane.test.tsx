@@ -322,7 +322,11 @@ describe("BrowserPane", () => {
 
     await user.click(screen.getByRole("button", { name: "Copy URL" }));
     expect(writeText).toHaveBeenCalledWith("https://example.com");
-    expect(screen.getByText("Copied")).toBeInTheDocument();
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    writeText.mockRejectedValueOnce(new Error("busy"));
+    await user.click(screen.getByRole("button", { name: "Copied URL" }));
+    expect(await screen.findByText("Copy failed")).toBeInTheDocument();
+    expect(screen.queryByText("Copied")).not.toBeInTheDocument();
 
     const zoomIn = screen.getByRole("button", { name: "Zoom in" });
     const zoomOut = screen.getByRole("button", { name: "Zoom out" });

@@ -4653,9 +4653,11 @@ name = "tony-the-cat-desktop"
 version = "0.2.8"
 dependencies = [
  "anyhow",
+ "arboard",
  "base64 0.22.1",
  "dirs",
  "gtk",
+ "png",
  "serde",
  "serde_json",
  "sysinfo",

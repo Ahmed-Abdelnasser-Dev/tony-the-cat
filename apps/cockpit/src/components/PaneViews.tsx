@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, FileCode2, Folder, RefreshCw, Save } from "lucide-react";
-import { isRoot, parentDir } from "../lib/paths";
+import { writeClipboardText } from "../lib/clipboard";
+import { isRoot, parentDir, relativePath } from "../lib/paths";
 import {
   api,
   type DirEntryItem,
@@ -10,6 +11,8 @@ import {
   type TextFile,
   type TonyUsage,
 } from "../types";
+import { ContextMenu, type MenuItem } from "./ContextMenu";
+import { Notice, useNotice } from "./Notice";
 import { PcStrip, UsageTree } from "./TonyUsage";
 
 function formatSize(bytes: number): string {
@@ -33,6 +36,10 @@ export function FileExplorerView({
   const [entries, setEntries] = useState<DirEntryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; item: DirEntryItem | null } | null>(
+    null
+  );
+  const [notice, showNotice] = useNotice();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -79,8 +86,60 @@ export function FileExplorerView({
     if (parent !== null) setCurrentDir(parent);
   };
 
+  const openItem = (item: DirEntryItem) =>
+    item.is_dir ? setCurrentDir(item.path) : onOpenFile(item.path);
+
+  const openMenu = (ev: React.MouseEvent, item: DirEntryItem | null) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    setMenu({ x: ev.clientX, y: ev.clientY, item });
+  };
+
+  const menuItems = (item: DirEntryItem | null): MenuItem[] => {
+    const path = item?.path ?? currentDir;
+    const copy = (text: string) => () =>
+      void writeClipboardText(text).then(
+        () => showNotice("Copied"),
+        () => showNotice("Copy failed", true)
+      );
+    const reveal: MenuItem = {
+      label: "Show in file manager",
+      separated: true,
+      onSelect: () => void api.revealPath(path).catch((e) => showNotice(String(e), true)),
+    };
+    if (!item) {
+      return [
+        { label: "Copy folder path", onSelect: copy(path) },
+        reveal,
+        { label: "Refresh", onSelect: () => void load(currentDir) },
+      ];
+    }
+    return [
+      { label: "Open", onSelect: () => openItem(item) },
+      { label: "Copy path", separated: true, onSelect: copy(path) },
+      { label: "Copy relative path", onSelect: copy(relativePath(rootDir, path)) },
+      { label: "Copy name", onSelect: copy(item.name) },
+      reveal,
+    ];
+  };
+
   return (
-    <div ref={rootRef} tabIndex={-1} className="flex h-full flex-col overflow-hidden outline-none">
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      onContextMenu={(e) => openMenu(e, null)}
+      className="relative flex h-full flex-col overflow-hidden outline-none"
+    >
+      <Notice notice={notice} />
+      {menu && (
+        <ContextMenu
+          label={menu.item ? `Actions for ${menu.item.name}` : "Folder actions"}
+          at={menu}
+          bounds={rootRef.current}
+          items={menuItems(menu.item)}
+          onClose={() => setMenu(null)}
+        />
+      )}
       <div
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
         style={{
@@ -170,9 +229,8 @@ export function FileExplorerView({
             <button
               key={item.path}
               type="button"
-              onClick={() =>
-                item.is_dir ? setCurrentDir(item.path) : onOpenFile(item.path)
-              }
+              onClick={() => openItem(item)}
+              onContextMenu={(e) => openMenu(e, item)}
               title={item.path}
               className="flex min-h-[28px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
               style={{ color: "var(--color-text-secondary)" }}
