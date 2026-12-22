@@ -48,6 +48,12 @@ describe("searchAll", () => {
     expect(find("same size")).toEqual([["Commands", "Make all the same size"]]);
   });
 
+  it('lists projects for "switch to", but not for a part of those words', () => {
+    expect(find("switch to")).toEqual([["Projects", "corner-shop", "tony-the-cat"]]);
+    expect(find("switch corner")).toEqual([["Projects", "corner-shop"]]);
+    expect(find("wi")).toEqual([["Needs you", "Remember sidebar width"]]);
+  });
+
   it("puts names that begin with the words first", () => {
     const later: DesktopPane = pane("p4", { title: "old pnpm run" });
     const [section] = searchAll("pnpm", [], [{ project: tony, pane: later, mark: null }, sessions[1]], []);

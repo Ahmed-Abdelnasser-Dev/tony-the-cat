@@ -288,6 +288,29 @@ describe("TerminalPane startup and remount behavior", () => {
     expect(endedCode("fails")).toBe(127);
   });
 
+  it("a restarted session is no longer ended, unless it ends at once again", async () => {
+    render(<TerminalPane paneId="again" focused theme="dark" />);
+    await waitFor(() => expect(listeners.get("pty-exit")?.size ?? 0).toBe(1));
+    const end = (code: number) =>
+      act(() => {
+        noteEnded("again", code);
+        emitEvent("pty-exit", { pane_id: "again", code });
+      });
+    end(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await act(async () => {});
+    expect(endedCode("again")).toBeNull();
+
+    end(1);
+    vi.mocked(api.ensurePtyStarted).mockImplementationOnce(async () => {
+      noteEnded("again", 127);
+      return { started: true, backlog_b64: "", restored_b64: "" };
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await act(async () => {});
+    expect(endedCode("again")).toBe(127);
+  });
+
   it("keeps writing live output after ensurePtyStarted rejects", async () => {
     vi.mocked(api.ensurePtyStarted).mockRejectedValueOnce(new Error("spawn failed"));
 

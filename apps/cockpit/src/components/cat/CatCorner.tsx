@@ -58,19 +58,18 @@ export function CatCorner({
   const elsewhere = questions.filter(({ pane }) => !isInFront(pane.id, { windowFocused, visiblePaneIds }));
   const first = elsewhere[0];
   const who = first && (first.pane.kind.type === "agent" ? AGENT_BRAND[first.pane.kind.agent].label : first.pane.title);
-  const shownNews = first ? null : news;
   const failedHere = workspaces
     .find((w) => w.id === activeWorkspaceId)
     ?.panes.some((p) => markFor(p, marks) === "failed");
 
   let mood: Mood = "calm";
   if (questions.length > 0) mood = "needs-you";
-  else if (shownNews) mood = NEWS_MOOD[shownNews.kind];
+  else if (news) mood = NEWS_MOOD[news.kind];
   else if (failedHere) mood = "wrong";
 
   const bubble = room && first !== undefined;
   // An error is never lost: without room it covers a page for as long as it is shown.
-  const wide = bubble || (shownNews !== null && (room || shownNews.kind === "bad"));
+  const wide = bubble || (news !== null && (room || news.kind === "bad"));
 
   return (
     <div
@@ -82,6 +81,20 @@ export function CatCorner({
         {first && `${who} has a question in ${first.workspace.name}`}
       </div>
       {here && <Tony mood={mood} width={wide ? 104 : 76} paws={wide} />}
+      {news && (
+        <div
+          role={news.kind === "bad" ? "alert" : "status"}
+          className="cat-bubble cat-news"
+          data-small={!wide || undefined}
+        >
+          <span className="min-w-0 flex-1">{news.text}</span>
+          {news.kind === "bad" && (
+            <IconButton small label="Dismiss" onClick={closeNews}>
+              <X size={14} aria-hidden="true" />
+            </IconButton>
+          )}
+        </div>
+      )}
       {bubble && (
         <button
           type="button"
@@ -92,20 +105,6 @@ export function CatCorner({
           in {first.workspace.name}
           {elsewhere.length > 1 && <span className="cat-more">{elsewhere.length - 1} more</span>}
         </button>
-      )}
-      {shownNews && (
-        <div
-          role={shownNews.kind === "bad" ? "alert" : "status"}
-          className="cat-bubble cat-news"
-          data-small={!wide || undefined}
-        >
-          <span className="min-w-0 flex-1">{shownNews.text}</span>
-          {shownNews.kind === "bad" && (
-            <IconButton small label="Dismiss" onClick={closeNews}>
-              <X size={14} aria-hidden="true" />
-            </IconButton>
-          )}
-        </div>
       )}
     </div>
   );

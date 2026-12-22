@@ -37,6 +37,8 @@ export function searchAll(
 ): SearchSection[] {
   const wanted = query.trim().toLowerCase();
   const words = wanted.split(/\s+/);
+  // Only for someone who begins with it: "to" or "it" alone must not list every project.
+  const switching = words[0].length > 2 && "switch".startsWith(words[0]);
 
   /** Those that contain every word; names that begin with the query first. */
   function matching<T>(from: T[], name: (item: T) => string, others: (item: T) => (string | null | undefined)[]): T[] {
@@ -69,7 +71,7 @@ export function searchAll(
       items: matching(
         projects,
         (p) => p.name,
-        (p) => [p.root_dir, p.git_branch, "switch to"]
+        (p) => [p.root_dir, p.git_branch, switching ? "switch to" : null]
       ).map((project) => ({ type: "project", id: `project-${project.id}`, project })),
     },
     // Without a query they would only push the commands out of sight.

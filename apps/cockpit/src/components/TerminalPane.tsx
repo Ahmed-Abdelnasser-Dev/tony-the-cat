@@ -451,6 +451,8 @@ export function TerminalPane({
     const rows = Math.max(5, term?.rows || 24);
     setPtyError(null);
     setExitedCode(null);
+    // Before the start: a program that fails at once ends before the answer arrives.
+    noteStarted(paneId);
     try {
       await api.ensurePtyStarted(paneId, cols, rows);
       ptyReadyRef.current = true;

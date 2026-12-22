@@ -141,14 +141,26 @@ it("bad news is shown even without room, above any page", () => {
   expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
 });
 
-it("a question comes before the news, which waits", () => {
+it("news is shown beside a question, never held back", () => {
   renderCorner();
-  act(() => tell("bad", "Disk full"));
   say("b", asks("Run the tests?"));
+  act(() => tell("bad", "Disk full"));
   expect(bubble()).not.toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
-  say("b", { state: "working" });
   expect(screen.getByRole("alert")).toHaveTextContent("Disk full");
+  expect(mood()).toBe("needs-you");
+  act(closeNews);
+  act(() => tell("good", "Copied"));
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+});
+
+it("without room, news is shown while a question waits", () => {
+  renderCorner({ room: false });
+  say("b", asks("Run the tests?"));
+  act(() => tell("good", "Copied"));
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  act(() => tell("bad", "Disk full"));
+  expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
+  expect(bubble()).toBeNull();
 });
 
 it("an error in the open project worries him, elsewhere it does not", () => {

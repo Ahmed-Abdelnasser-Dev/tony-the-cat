@@ -212,26 +212,22 @@ async fn pty_write(
 ) -> Result<(), String> {
     mem.note_interaction(&pane_id, std::time::Instant::now());
     let bytes = BASE64.decode(data_b64).map_err(|e| e.to_string())?;
-    // Any program can print a question. Enter in a plain shell shows that it was seen; agents take
-    // back their own questions.
-    if bytes.contains(&b'\r') {
-        let is_shell = state
+    // Any program can print a status. Enter in a plain shell shows that it was seen; agents take
+    // back their own.
+    let typed_in_shell = bytes.contains(&b'\r')
+        && state
             .manager
             .lock()
             .is_ok_and(|m| matches!(m.pty_lifecycle_info(&pane_id), Some((false, _))));
-        let cleared = is_shell
-            && state
-                .agent_status
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clear_question(&pane_id);
-        if cleared {
-            tell_agent_status(&app, &pane_id);
-        }
-    }
     // Waits while the program is not reading its input, so it must not run on the main thread.
     let pty = state.pty.clone();
-    tauri::async_runtime::spawn_blocking(move || pty.write(&pane_id, &bytes))
+    tauri::async_runtime::spawn_blocking(move || {
+        // Before the write, which may start a program.
+        if typed_in_shell {
+            clear_typed_status(&app, &pane_id);
+        }
+        pty.write(&pane_id, &bytes)
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -1175,6 +1171,20 @@ fn read_agent_status(app: &AppHandle, pane_id: &str, session: u64, data: &[u8]) 
         } else {
             forget_agent_status(app, pane_id);
         }
+    }
+}
+
+/// Enter was pressed in the shell of `pane_id`. Looking for its programs is slow, so this is only
+/// done for a shell with a status.
+fn clear_typed_status(app: &AppHandle, pane_id: &str) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let book = || state.agent_status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if book().status(pane_id).is_none() {
+        return;
+    }
+    let idle = !state.pty.has_active_child(pane_id);
+    if book().clear_typed(pane_id, idle) {
+        tell_agent_status(app, pane_id);
     }
 }
 

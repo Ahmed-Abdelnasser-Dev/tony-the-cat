@@ -27,7 +27,7 @@
 .rail-projects > li[data-drop]::before { position: absolute; right: 6px; left: 6px; height: 2px; border-radius: 1px; background: var(--color-accent); content: ""; }
 .rail-projects > li[data-drop="before"]::before { top: -2px; }
 .rail-projects > li[data-drop="after"]::before { bottom: -2px; }
-.rail-foot { margin-top: auto; flex: none; }
+.rail-foot { width: 80px; margin-top: auto; flex: none; }
 
 .rail-project { --own: var(--own-dark, var(--color-ink)); width: 80px; padding: 6px 2px; border-radius: 12px; color: var(--color-soft); text-align: center; }
 html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
@@ -55,6 +55,8 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
 .rail-loading { margin: 6px 0 20px; }
 
 .session-list { display: flex; width: 262px; flex: none; flex-direction: column; padding: 12px 10px; overflow-y: auto; }
+/* Room to scroll the last sessions out from under the cat. */
+.frame:has(.cat-corner[data-up]) .session-list { padding-bottom: 210px; }
 .session-list-head { display: flex; align-items: flex-start; gap: 2px; padding: 2px 0 10px 10px; }
 .session-list-head h1 { font-size: 18px; font-weight: 600; line-height: 1.25; }
 .session-list-head h1 button { max-width: 100%; border-radius: 4px; overflow-wrap: anywhere; text-align: left; }

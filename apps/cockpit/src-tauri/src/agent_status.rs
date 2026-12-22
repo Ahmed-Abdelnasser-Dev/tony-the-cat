@@ -124,11 +124,16 @@ impl StatusBook {
         Seen { answer, changed }
     }
 
-    /// Drops questions of a Pane. True when its status changed.
-    pub fn clear_question(&mut self, pane_id: &str) -> bool {
+    /// Something was typed in a plain shell, so its question was seen. A shell that is `idle`,
+    /// running no program, does not work either. True when anything was dropped.
+    pub fn clear_typed(&mut self, pane_id: &str, idle: bool) -> bool {
         let Some(pane) = self.panes.get_mut(pane_id) else { return false };
         let before = pane.open.len();
-        pane.open.retain(|(_, s)| !matches!(s, AgentStatus::Blocked { .. }));
+        pane.open.retain(|(_, s)| match s {
+            AgentStatus::Blocked { .. } => false,
+            AgentStatus::Working => !idle,
+            AgentStatus::Done | AgentStatus::Idle => true,
+        });
         pane.open.len() != before
     }
 
@@ -363,9 +368,18 @@ mod tests {
     fn typing_in_a_shell_clears_a_question() {
         let mut b = StatusBook::default();
         b.read("p", 1, b"\x1b]7501;state=working\x07\x1b]7501;state=blocked:id=a\x07");
-        assert!(b.clear_question("p"));
-        assert_eq!(b.status("p"), Some(Working));
-        assert!(!b.clear_question("p"));
+        assert!(b.clear_typed("p", false));
+        assert_eq!(b.status("p"), Some(Working), "the program still runs");
+        assert!(!b.clear_typed("p", false));
+    }
+
+    #[test]
+    fn typing_in_a_shell_that_runs_nothing_clears_working_too() {
+        let mut b = StatusBook::default();
+        b.read("p", 1, b"\x1b]7501;state=working\x07\x1b]7501;state=done:id=a\x07");
+        assert!(b.clear_typed("p", true));
+        assert_eq!(b.status("p"), Some(Done));
+        assert!(!b.clear_typed("p", true));
     }
 
     #[test]
