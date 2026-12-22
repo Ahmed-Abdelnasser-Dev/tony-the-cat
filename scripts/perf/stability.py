@@ -70,7 +70,7 @@ def run_sleep(app, port):
         app.wait_for("return !!document.querySelector(`[aria-label='Close tab /${arguments[0]}']`)", name)
         time.sleep(0.5)
     open_tabs = len(app.run("return [...document.querySelectorAll('[role=tab]')].map((t) => t.innerText)"))
-    end = time.monotonic() + 25
+    end = time.monotonic() + 45  # the limit leaves a tab alone for its first 30 s
     while tabs(app)[0] > 5 and time.monotonic() < end:
         time.sleep(1)
     time.sleep(6)  # long enough for one more pass, which must change nothing

@@ -252,11 +252,13 @@ export function App() {
     localStorage.setItem("cockpit-theme", theme);
   }, [theme]);
 
-  // The window has drawn and stayed up: this start with the graphics card worked.
+  // Tells Tony that the window drew, and later that it stayed up: this start with the graphics
+  // card worked.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
+        void api.graphicsDrew?.().catch(() => {});
         timer = setTimeout(() => void api.graphicsReady().catch(() => {}), GRAPHICS_SETTLE_MS);
       });
     });

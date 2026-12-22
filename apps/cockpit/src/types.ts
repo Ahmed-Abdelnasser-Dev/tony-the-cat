@@ -507,6 +507,7 @@ export const api = {
   setWorkspaceKeepAwake: (workspaceId: string, keepAwake: boolean) =>
     invoke<BootstrapSnapshot>("set_workspace_keep_awake", { workspaceId, keepAwake }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  graphicsDrew: () => invoke<void>("graphics_drew"),
   graphicsReady: () => invoke<void>("graphics_ready"),
   getGraphics: () => invoke<GraphicsState>("get_graphics"),
   setGraphics: (on: boolean) => invoke<void>("set_graphics", { on }),

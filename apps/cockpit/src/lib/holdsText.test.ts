@@ -68,6 +68,25 @@ describe("the script in every web page: does it hold typed text?", () => {
     expect(holdsText()).toBe(true);
   });
 
+  it("typed into an editor that cancels the browser's own typing", () => {
+    const box = add<HTMLElement>(`<div contenteditable="true"></div>`);
+    box.dispatchEvent(new Event("beforeinput", { bubbles: true, composed: true }));
+    box.textContent = "drawn by the editor";
+    expect(holdsText()).toBe(true);
+  });
+
+  it.each(["CodeMirror", "monaco-editor", "ace_editor", "other"])("typed into a code editor (%s)", (name) => {
+    // The editor moves the text out of a hidden field and empties it.
+    const editor = add<HTMLElement>(`<div class="${name}"><textarea style="opacity: 0"></textarea></div>`);
+    const field = editor.querySelector("textarea")!;
+    if (name !== "other") field.removeAttribute("style");
+    type(field, "x");
+    field.value = "";
+    expect(holdsText()).toBe(true);
+    editor.remove();
+    expect(holdsText()).toBe(false);
+  });
+
   it("not for ticking a box, moving a slider or choosing from a list", () => {
     for (const html of ["<input type='checkbox'>", "<input type='range'>", "<select><option>a</option></select>"]) {
       add(html).dispatchEvent(new Event("input", { bubbles: true, composed: true }));

@@ -731,11 +731,6 @@ pub async fn browser_show(
     if prev_state == Some(LifecycleState::Frozen) && existing.is_some() {
         thaw_tab(&app, &pane_id, &tab_id);
     }
-    if let Some((ws, mm)) = &tracked {
-        // Audio is re-detected the next time the tab is frozen.
-        mm.note_audio(&tab_resource_id(ws, &pane_id, &tab_id), false);
-    }
-
     let webview = match existing {
         Some(webview) => webview,
         None => create(
@@ -1755,6 +1750,8 @@ mod linux_hooks {
             });
             let _ = ucm.register_script_message_handler("tonyBrowser");
         }
+
+        crate::graphics::watch_for_crash(inner, false);
 
         let audio_app = app.clone();
         let audio_pane = pane_id.clone();

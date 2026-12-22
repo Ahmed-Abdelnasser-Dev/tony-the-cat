@@ -113,6 +113,11 @@ impl MemoryManager {
         // The user may change the text now: ask the page again the next time.
         t.unsaved = false;
         t.supports_freeze = supports_freeze;
+        // Where tabs freeze, sound is looked for at every freeze. Elsewhere the page only says
+        // when sound starts and stops, so what it said last still holds.
+        if supports_freeze {
+            t.audio = false;
+        }
         prev
     }
 
@@ -141,6 +146,9 @@ impl MemoryManager {
     pub fn note_state(&self, id: &ResourceId, state: LifecycleState) {
         if let Some(t) = self.lock().get_mut(id) {
             t.state = state;
+            if state == LifecycleState::Asleep {
+                t.audio = false; // its page is gone
+            }
         }
     }
 
@@ -567,6 +575,30 @@ mod tests {
         assert_eq!(next(hours(11)), vec![Action::Sleep(id.clone())]);
         m.note_state(&id, LifecycleState::Asleep);
         assert_eq!(show(&m, &id, hours(12)), LifecycleState::Asleep, "wakes as a tab to load again");
+    }
+
+    #[test]
+    fn a_tab_still_playing_after_it_was_covered_and_uncovered_stays_awake() {
+        use super::super::policy::{decide, Policy};
+        let m = MemoryManager::new();
+        let id = rid("a", "p", "t");
+        let t0 = Instant::now();
+        // Linux: the page only reports when sound starts or stops.
+        m.note_shown(id.clone(), ResourceKind::BrowserTab, false, t0);
+        m.note_audio(&id, true);
+        m.note_tab_hidden(&id, true, t0);
+        m.note_shown(id.clone(), ResourceKind::BrowserTab, false, t0);
+        m.note_hidden(&id, t0);
+        let later = t0 + Duration::from_secs(3600);
+        assert_eq!(decide(&Policy::default(), &m.snapshot(None, later), later), vec![]);
+        // Its page is gone after "Make idle", and the sound with it.
+        m.note_state(&id, LifecycleState::Asleep);
+        m.note_shown(id.clone(), ResourceKind::BrowserTab, false, later);
+        assert!(!m.snapshot(None, later)[0].signals.audio);
+        // Windows: sound is looked for again at every freeze.
+        m.note_audio(&id, true);
+        m.note_shown(id.clone(), ResourceKind::BrowserTab, true, later);
+        assert!(!m.snapshot(None, later)[0].signals.audio);
     }
 
     #[test]

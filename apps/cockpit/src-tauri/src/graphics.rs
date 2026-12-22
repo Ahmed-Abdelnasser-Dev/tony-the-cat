@@ -22,14 +22,40 @@ pub enum Choice {
     Off,
 }
 
+/// A process, told apart from a later one that got the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    pid: u32,
+    /// Clock ticks from the start of the computer to the start of the process.
+    started: u64,
+}
+
+impl Process {
+    fn current() -> Self {
+        let pid = std::process::id();
+        Self { pid, started: started_at(pid).unwrap_or_default() }
+    }
+
+    fn is_running(&self) -> bool {
+        started_at(self.pid) == Some(self.started)
+    }
+}
+
+/// From `/proc`: only Linux ever uses this file.
+fn started_at(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name, in brackets, may hold spaces. The start time is the 20th field after it.
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+}
+
 /// `graphics.json` in Tony's config folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub choice: Choice,
-    /// A start with the graphics card has not settled yet. Found at the next start, it means
-    /// that Tony crashed or was killed.
-    pub starting: bool,
+    /// The Tony whose start with the graphics card has not settled yet. If it no longer runs at
+    /// the next start, it crashed or was killed.
+    pub starting: Option<Process>,
     pub failed: bool,
 }
 
@@ -42,11 +68,12 @@ pub enum Mode {
 }
 
 /// `needs_care`: Wayland with NVIDIA, where WebKit's graphics path has crashed or stayed blank.
+/// `crashed`: the last start with the graphics card never settled.
 #[must_use]
-pub fn choose(needs_care: bool, user_set_env: bool, saved: &Saved) -> Mode {
+pub fn choose(needs_care: bool, user_set_env: bool, saved: &Saved, crashed: bool) -> Mode {
     if !needs_care || user_set_env {
         Mode::Untouched
-    } else if saved.choice == Choice::Off || saved.starting || saved.failed {
+    } else if saved.choice == Choice::Off || saved.failed || crashed {
         Mode::Off
     } else {
         Mode::On
@@ -86,15 +113,45 @@ fn update(path: &Path, change: impl FnOnce(&mut Saved)) {
 }
 
 /// Picks the mode for this run and notes it, so that a crash is noticed at the next start.
-fn start(path: &Path, needs_care: bool, user_set_env: bool) -> Mode {
+fn start(
+    path: &Path,
+    needs_care: bool,
+    user_set_env: bool,
+    me: Process,
+    is_running: impl Fn(&Process) -> bool,
+) -> Mode {
     let saved = load(path);
-    let mode = choose(needs_care, user_set_env, &saved);
+    // Another Tony that is still starting is not a failure.
+    let crashed = saved.starting.is_some_and(|p| !is_running(&p));
+    let mode = choose(needs_care, user_set_env, &saved, crashed);
     if mode == Mode::On {
-        save(path, &Saved { starting: true, ..saved });
-    } else if mode == Mode::Off && saved.starting {
-        save(path, &Saved { starting: false, failed: true, ..saved });
+        save(path, &Saved { starting: Some(me), ..saved });
+    } else if mode == Mode::Off && crashed {
+        save(path, &Saved { starting: None, failed: true, ..saved });
     }
     mode
+}
+
+/// This start worked. A note from another Tony stays.
+fn finish(path: &Path, me: Process) {
+    update(path, |s| {
+        if s.starting == Some(me) {
+            s.starting = None;
+        }
+    });
+}
+
+/// A window that never drew anything was closed because it was blank, so the note stays.
+fn close(path: &Path, me: Process, drew: bool) {
+    if drew {
+        finish(path, me);
+    }
+}
+
+/// The main window is lost when its page crashes. A web page may crash for its own reasons, so
+/// that counts only while the first one settles.
+fn crash_counts(main_window: bool, settling: bool) -> bool {
+    main_window || settling
 }
 
 fn set_choice(path: &Path, on: bool) {
@@ -121,6 +178,10 @@ impl Watch {
         last
     }
 
+    fn is_settling(&self) -> bool {
+        *self.count() > 0
+    }
+
     fn count(&self) -> MutexGuard<'_, usize> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -128,6 +189,7 @@ impl Watch {
 
 struct Run {
     path: PathBuf,
+    me: Process,
     mode: Mode,
     /// Whether the choice is Tony's to make on this machine.
     available: bool,
@@ -136,6 +198,7 @@ struct Run {
 static RUN: OnceLock<Run> = OnceLock::new();
 static WATCH: Watch = Watch(Mutex::new(0));
 static WINDOW_SETTLED: AtomicBool = AtomicBool::new(false);
+static WINDOW_DREW: AtomicBool = AtomicBool::new(false);
 static PAGE_OPENED: AtomicBool = AtomicBool::new(false);
 
 /// Call this first thing in `main`, before any other thread exists.
@@ -145,14 +208,15 @@ pub fn apply_at_startup() {
         && Path::new("/proc/driver/nvidia/version").exists();
     let user_set_env = std::env::var_os(DISABLE_VAR).is_some();
     let path = app_data_dir(None).join("graphics.json");
-    let mode = start(&path, needs_care, user_set_env);
+    let me = Process::current();
+    let mode = start(&path, needs_care, user_set_env, me, Process::is_running);
     match mode {
         Mode::On => WATCH.begin(),
         // SAFETY: no other thread is running yet.
         Mode::Off => unsafe { std::env::set_var(DISABLE_VAR, "1") },
         Mode::Untouched => {}
     }
-    let _ = RUN.set(Run { path, mode, available: needs_care && !user_set_env });
+    let _ = RUN.set(Run { path, me, mode, available: needs_care && !user_set_env });
 }
 
 fn using_card() -> Option<&'static Run> {
@@ -161,8 +225,14 @@ fn using_card() -> Option<&'static Run> {
 
 fn settled(run: &Run) {
     if WATCH.end() {
-        update(&run.path, |s| s.starting = false);
+        finish(&run.path, run.me);
     }
+}
+
+/// The window has drawn its first frames.
+#[tauri::command]
+pub fn graphics_drew() {
+    WINDOW_DREW.store(true, Ordering::SeqCst);
 }
 
 /// The window has drawn and stayed up for a while.
@@ -182,7 +252,7 @@ pub fn watch_first_page() {
         return;
     }
     WATCH.begin();
-    update(&run.path, |s| s.starting = true);
+    update(&run.path, |s| s.starting = Some(run.me));
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SETTLE).await;
         settled(run);
@@ -192,8 +262,31 @@ pub fn watch_first_page() {
 /// Tony was closed normally, however early.
 pub fn closed_normally() {
     if let Some(run) = using_card() {
-        update(&run.path, |s| s.starting = false);
+        close(&run.path, run.me, WINDOW_DREW.load(Ordering::SeqCst));
     }
+}
+
+/// A web view's process crashed. If that may be the card's doing, the next start does without it.
+pub fn page_crashed(main_window: bool) {
+    if let Some(run) = using_card()
+        && crash_counts(main_window, WATCH.is_settling())
+    {
+        update(&run.path, |s| {
+            s.starting = None;
+            s.failed = true;
+        });
+    }
+}
+
+/// Calls [`page_crashed`] when this web view's process crashes.
+#[cfg(target_os = "linux")]
+pub fn watch_for_crash(view: &webkit2gtk::WebView, main_window: bool) {
+    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
+    view.connect_web_process_terminated(move |_, reason| {
+        if reason == WebProcessTerminationReason::Crashed {
+            page_crashed(main_window);
+        }
+    });
 }
 
 #[derive(Debug, Serialize)]
@@ -240,33 +333,39 @@ fn hidden_env(set_by_tony: bool) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const CLEAN: Saved = Saved { choice: Choice::Auto, starting: false, failed: false };
+    const CLEAN: Saved = Saved { choice: Choice::Auto, starting: None, failed: false };
+    const FIRST: Process = Process { pid: 10, started: 1 };
+    const SECOND: Process = Process { pid: 20, started: 2 };
 
     #[test]
     fn other_machines_are_left_alone() {
-        assert_eq!(choose(false, false, &CLEAN), Mode::Untouched);
-        assert_eq!(choose(false, false, &Saved { failed: true, ..CLEAN }), Mode::Untouched);
+        assert_eq!(choose(false, false, &CLEAN, false), Mode::Untouched);
+        assert_eq!(choose(false, false, &Saved { failed: true, ..CLEAN }, true), Mode::Untouched);
     }
 
     #[test]
     fn the_users_own_variable_always_wins() {
-        for saved in [CLEAN, Saved { starting: true, ..CLEAN }, Saved { choice: Choice::Off, ..CLEAN }] {
-            assert_eq!(choose(true, true, &saved), Mode::Untouched);
+        for (saved, crashed) in [(CLEAN, false), (CLEAN, true), (Saved { choice: Choice::Off, ..CLEAN }, false)] {
+            assert_eq!(choose(true, true, &saved, crashed), Mode::Untouched);
         }
     }
 
     #[test]
     fn the_card_is_used_until_something_goes_wrong() {
-        assert_eq!(choose(true, false, &CLEAN), Mode::On);
-        assert_eq!(choose(true, false, &Saved { starting: true, ..CLEAN }), Mode::Off);
-        assert_eq!(choose(true, false, &Saved { failed: true, ..CLEAN }), Mode::Off);
-        assert_eq!(choose(true, false, &Saved { choice: Choice::Off, ..CLEAN }), Mode::Off);
+        assert_eq!(choose(true, false, &CLEAN, false), Mode::On);
+        assert_eq!(choose(true, false, &CLEAN, true), Mode::Off);
+        assert_eq!(choose(true, false, &Saved { failed: true, ..CLEAN }, false), Mode::Off);
+        assert_eq!(choose(true, false, &Saved { choice: Choice::Off, ..CLEAN }, false), Mode::Off);
     }
 
     fn file() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("made/by/tony/graphics.json");
         (dir, path)
+    }
+
+    fn start_alone(path: &Path, me: Process) -> Mode {
+        start(path, true, false, me, |_| false)
     }
 
     #[test]
@@ -282,20 +381,59 @@ mod tests {
     #[test]
     fn a_start_that_never_finished_turns_the_card_off_for_good() {
         let (_dir, path) = file();
-        assert_eq!(start(&path, true, false), Mode::On);
-        assert!(load(&path).starting, "noted before the window opens");
+        assert_eq!(start_alone(&path, FIRST), Mode::On);
+        assert_eq!(load(&path).starting, Some(FIRST), "noted before the window opens");
         // Tony crashed here.
-        assert_eq!(start(&path, true, false), Mode::Off);
+        assert_eq!(start_alone(&path, SECOND), Mode::Off);
         assert_eq!(load(&path), Saved { failed: true, ..CLEAN });
-        assert_eq!(start(&path, true, false), Mode::Off);
+        assert_eq!(start_alone(&path, FIRST), Mode::Off);
     }
 
     #[test]
     fn a_finished_start_keeps_the_card() {
         let (_dir, path) = file();
-        start(&path, true, false);
-        update(&path, |s| s.starting = false);
-        assert_eq!(start(&path, true, false), Mode::On);
+        start_alone(&path, FIRST);
+        finish(&path, FIRST);
+        assert_eq!(start_alone(&path, SECOND), Mode::On);
+    }
+
+    #[test]
+    fn opening_tony_twice_is_not_a_failure() {
+        let (_dir, path) = file();
+        start_alone(&path, FIRST);
+        assert_eq!(start(&path, true, false, SECOND, |p| *p == FIRST), Mode::On);
+        // The first one settling says nothing about the second.
+        finish(&path, FIRST);
+        assert_eq!(load(&path).starting, Some(SECOND));
+        finish(&path, SECOND);
+        assert_eq!(load(&path), CLEAN);
+    }
+
+    #[test]
+    fn this_process_is_running_and_a_reused_id_is_not() {
+        let me = Process::current();
+        assert!(me.is_running());
+        assert!(!Process { started: me.started + 1, ..me }.is_running());
+    }
+
+    #[test]
+    fn closing_a_window_that_never_drew_is_a_failed_start() {
+        let (_dir, path) = file();
+        start_alone(&path, FIRST);
+        close(&path, FIRST, false);
+        assert_eq!(start_alone(&path, SECOND), Mode::Off);
+        set_choice(&path, true);
+        start_alone(&path, FIRST);
+        close(&path, FIRST, true);
+        assert_eq!(start_alone(&path, SECOND), Mode::On);
+    }
+
+    #[test]
+    fn a_crashed_page_counts_while_settling_and_a_crashed_window_always() {
+        assert!(crash_counts(true, false));
+        assert!(crash_counts(true, true));
+        assert!(crash_counts(false, true));
+        assert!(!crash_counts(false, false), "one bad page later on says nothing about the card");
     }
 
     #[test]
@@ -305,14 +443,14 @@ mod tests {
         set_choice(&path, true);
         assert_eq!(load(&path), CLEAN);
         set_choice(&path, false);
-        assert_eq!(start(&path, true, false), Mode::Off);
+        assert_eq!(start_alone(&path, FIRST), Mode::Off);
         assert!(!load(&path).failed, "the user's choice is not a failure");
     }
 
     #[test]
     fn machines_that_need_no_care_get_no_file() {
         let (_dir, path) = file();
-        assert_eq!(start(&path, false, false), Mode::Untouched);
+        assert_eq!(start(&path, false, false, FIRST, |_| false), Mode::Untouched);
         assert!(!path.exists());
     }
 

@@ -1292,6 +1292,10 @@ pub fn run() {
                     app.state::<memory::MemoryManager>().set_keep_awake(&ws.id, true);
                 }
             }
+            #[cfg(target_os = "linux")]
+            if let Some(main) = app.get_webview("main") {
+                let _ = main.with_webview(|view| graphics::watch_for_crash(&view.inner(), true));
+            }
             tauri::async_runtime::spawn_blocking(clipboard::prune_saved_pictures);
             spawn_background_loops(app.handle().clone(), pty_rx);
             Ok(())
@@ -1360,6 +1364,7 @@ pub fn run() {
             park_workspace_idle,
             deactivate_workspace,
             set_workspace_keep_awake,
+            graphics::graphics_drew,
             graphics::graphics_ready,
             graphics::get_graphics,
             graphics::set_graphics,

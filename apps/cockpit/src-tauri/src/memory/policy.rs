@@ -77,6 +77,8 @@ pub struct Policy {
     pub wake_grace: Duration,
     /// Hidden browser tabs that may stay loaded; past this the one hidden longest sleeps.
     pub max_hidden_tabs: usize,
+    /// The limit never takes a tab hidden for less than this: the user may come right back.
+    pub limit_grace: Duration,
     pub reference_bytes: u64,
 }
 
@@ -88,6 +90,7 @@ impl Default for Policy {
             resumable_sleep_after: Duration::from_secs(60 * 60),
             wake_grace: Duration::from_secs(2 * 60),
             max_hidden_tabs: 3,
+            limit_grace: Duration::from_secs(30),
             reference_bytes: 300 * MIB,
         }
     }
@@ -174,7 +177,13 @@ fn tabs_over_limit(
         })
         .collect();
     let excess = hidden.len().saturating_sub(policy.max_hidden_tabs);
-    hidden.retain(|r| !in_wake_grace(policy, &r.signals, now));
+    hidden.retain(|r| {
+        let just_hidden = r
+            .signals
+            .hidden_since
+            .is_some_and(|h| now.saturating_duration_since(h) < policy.limit_grace);
+        !just_hidden && !in_wake_grace(policy, &r.signals, now)
+    });
     hidden.sort_by_key(|r| r.signals.hidden_since); // never shown comes first
     hidden.into_iter().take(excess).map(|r| r.id.clone()).collect()
 }
@@ -444,6 +453,14 @@ mod tests {
             vec![Action::Sleep(id("a")), Action::Sleep(id("c"))],
             "a tab in its wake grace counts, but is not slept"
         );
+    }
+
+    #[test]
+    fn the_limit_never_takes_a_tab_that_was_just_hidden() {
+        let n = now();
+        let four = |secs| ["w", "x", "y", "z"].map(|name| tab(name, LifecycleState::Frozen, hidden(n, secs)));
+        assert_eq!(run(&four(29), n), vec![], "a quick look at another Workspace");
+        assert_eq!(run(&four(31), n).len(), 1);
     }
 
     #[test]

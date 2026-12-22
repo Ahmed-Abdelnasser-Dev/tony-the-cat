@@ -22,23 +22,29 @@
   const NOT_TEXT = /^(button|checkbox|color|image|radio|range|reset|submit)$/;
   const typedIn = new Set();
   const enteredFrames = new Set();
+  // Code editors take the text out of a hidden field and empty it, so its value says nothing.
+  const codeFields = new Set();
+  const isCodeField = (el) =>
+    !!el.closest(".CodeMirror, .monaco-editor, .ace_editor") ||
+    (el instanceof HTMLTextAreaElement && getComputedStyle(el).opacity === "0");
   const holds = (el) => {
     if (!el.isConnected) return false;
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value !== "";
     if (el.isContentEditable || el.hasAttribute("contenteditable")) return el.textContent.trim() !== "";
     return true; // something inside a closed shadow root
   };
-  window.addEventListener(
-    "input",
-    (e) => {
-      const el = e.composedPath()[0];
-      if (!(el instanceof Element) || el instanceof HTMLSelectElement) return;
-      if (el instanceof HTMLInputElement && NOT_TEXT.test(el.type)) return;
-      if (typedIn.size > 200) typedIn.forEach((old) => old.isConnected || typedIn.delete(old));
-      typedIn.add(el);
-    },
-    true
-  );
+  const noteTyping = (e) => {
+    const el = e.composedPath()[0];
+    if (!(el instanceof Element) || el instanceof HTMLSelectElement) return;
+    if (el instanceof HTMLInputElement && NOT_TEXT.test(el.type)) return;
+    for (const seen of [typedIn, codeFields]) {
+      if (seen.size > 200) seen.forEach((old) => old.isConnected || seen.delete(old));
+    }
+    (isCodeField(el) ? codeFields : typedIn).add(el);
+  };
+  window.addEventListener("input", noteTyping, true);
+  // Some editors cancel the browser's typing and draw the text themselves: then no "input" comes.
+  window.addEventListener("beforeinput", noteTyping, true);
   // What happens inside an embedded page cannot be seen, only that the keyboard went there.
   const noteFrame = () => {
     let el = document.activeElement;
@@ -49,7 +55,10 @@
   Object.defineProperty(window, "__tonyHoldsText", {
     value: () => {
       noteFrame();
-      return [...typedIn].some(holds) || [...enteredFrames].some((frame) => frame.isConnected);
+      return (
+        [...typedIn].some(holds) ||
+        [...codeFields, ...enteredFrames].some((el) => el.isConnected)
+      );
     },
   });
 

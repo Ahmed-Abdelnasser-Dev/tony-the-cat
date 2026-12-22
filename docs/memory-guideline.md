@@ -48,6 +48,7 @@ Linux has no freeze (WebKitGTK has no suspend API): `freeze` is a no-op and the 
 | Freeze a hidden tab after | 5 s | `freeze_after` |
 | Sleep a hidden Cheap Resource after | 10 min | `cheap_sleep_after` |
 | Hidden browser tabs that may stay loaded | 3 | `max_hidden_tabs` |
+| The limit leaves a hidden tab alone for | 30 s | `limit_grace` |
 | Sleep an idle Resumable Resource after | 60 min | `resumable_sleep_after` |
 | Wake grace (no re-sleep after a user wake) | 2 min | `wake_grace` |
 | Cost reference size | 300 MiB | `reference_bytes` |
