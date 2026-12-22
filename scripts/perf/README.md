@@ -35,7 +35,7 @@ What the long session showed:
 
 - Closed terminals are released: 553 opened, and only the 3 on screen are left.
 - Repeated, memory levels off after about three rounds instead of growing for ever. The web view keeps the room it needed at its busiest.
-- The app process kept freed memory in many heaps (188 MB after 200 project switches). With two heaps it is 67 MB.
+- The app process kept freed memory in many heaps (188 MB after 200 project switches). Limited to two heaps it was 67 MB in the same test.
 - The graphics card costs memory: about 260 MB more after a long session.
 
-Stability with the graphics card on: 10 minutes at 2560x1600 with 288 tab switches, 846 resizes and 846 covers, no crash and no blank page.
+Stability with the graphics card on, at 2048x1280: 10 minutes on an earlier build of this work (288 tab switches, 846 resizes, 846 covers) and 90 seconds on the finished one (54, 144 and 144). No crash and no blank page.

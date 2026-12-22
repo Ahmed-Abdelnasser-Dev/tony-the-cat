@@ -88,6 +88,11 @@ def run_sleep(app, port):
 def run(app, port, minutes):
     serve(port, COLORS)
     names = list(COLORS)
+    window = app.web_processes()  # only the main window's, before any page is open
+    app.run("""window.__slept = 0;
+        const t = window.__TAURI_INTERNALS__;
+        t.invoke('plugin:event|listen', { event: 'browser-tab-slept', target: { kind: 'Any' },
+            handler: t.transformCallback(() => window.__slept++) })""")
     app.open_workspace(5)
     count = {"tabs": 0, "resizes": 0, "covers": 0}
     for n, name in enumerate(names):
@@ -97,7 +102,6 @@ def run(app, port, minutes):
         type_address(app, f"http://127.0.0.1:{port}/{name}", area)
         check(app, [name], f"opening {name}")
         count["tabs"] += 1
-    web = app.web_processes()
     end = time.monotonic() + minutes * 60
     turn = 0
     while turn < 3 or time.monotonic() < end:
@@ -132,6 +136,11 @@ def run(app, port, minutes):
         app.open_workspace(5)
         turn += 1
         print(f"turn {turn}: {count}", file=sys.stderr, flush=True)
-    if app.web_processes() != web:
-        raise RuntimeError("a web process was replaced, so it crashed")
-    return {"stable": True, "turns": turn, **count}
+    if not window or not window <= app.web_processes():
+        raise RuntimeError("the main window's process was replaced, so it crashed")
+    # A page may load again only because Tony put it to sleep.
+    again = sum(name in COLORS for name in Page.loads) - len(COLORS)
+    slept = app.run("return window.__slept")
+    if again > slept:
+        raise RuntimeError(f"{again} pages loaded again but only {slept} slept")
+    return {"stable": True, "turns": turn, **count, "slept": slept, "loaded_again": again}
