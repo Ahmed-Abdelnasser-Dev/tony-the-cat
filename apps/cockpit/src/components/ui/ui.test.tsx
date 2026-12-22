@@ -1,0 +1,265 @@
+import { useRef, useState } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  Button,
+  Dialog,
+  Field,
+  IconButton,
+  Menu,
+  Meter,
+  Segmented,
+  StatusMark,
+  Switch,
+  TooltipHost,
+  type MenuEntry,
+  type SessionMark,
+} from ".";
+
+afterEach(() => vi.restoreAllMocks());
+
+function MenuDemo({ items, onClosed }: { items: MenuEntry[]; onClosed?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={button} onClick={() => setOpen((o) => !o)}>
+        Open
+      </button>
+      {open && (
+        <Menu
+          label="Demo"
+          items={items}
+          anchor={button.current!}
+          onClose={() => {
+            setOpen(false);
+            onClosed?.();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+describe("Menu", () => {
+  const one = vi.fn();
+  const items: MenuEntry[] = [
+    { heading: "Agents" },
+    { label: "Off", disabled: true, onSelect: vi.fn() },
+    { label: "One", onSelect: one },
+    "line",
+    { label: "Two", shortcut: "Ctrl+2", onSelect: vi.fn() },
+    { label: "Three", danger: true, onSelect: vi.fn() },
+  ];
+
+  it("moves with the arrows, Home and End, skips what is off, and gives the focus back", async () => {
+    const user = userEvent.setup();
+    render(<MenuDemo items={items} />);
+    await user.click(screen.getByText("Open"));
+    const item = (name: RegExp) => screen.getByRole("menuitem", { name });
+    expect(item(/One/)).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(item(/Two/)).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(item(/One/)).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(item(/Three/)).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(item(/One/)).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByText("Open")).toHaveFocus();
+  });
+
+  it("runs the chosen item once, after it has closed", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    one.mockImplementation(() => order.push("chosen"));
+    render(<MenuDemo items={items} onClosed={() => order.push("closed")} />);
+    await user.click(screen.getByText("Open"));
+    await user.keyboard("{Enter}");
+    expect(order).toEqual(["closed", "chosen"]);
+  });
+
+  it("closes when its button is clicked again, and on a click elsewhere", async () => {
+    const user = userEvent.setup();
+    render(<MenuDemo items={items} />);
+    await user.click(screen.getByText("Open"));
+    await user.click(screen.getByText("Open"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.click(screen.getByText("Open"));
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("stays inside the window", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 240, 300));
+    render(
+      <Menu label="Edge" items={items} anchor={{ x: innerWidth - 5, y: innerHeight - 5 }} onClose={vi.fn()} />
+    );
+    const menu = screen.getByRole("menu");
+    expect(parseFloat(menu.style.left)).toBeLessThanOrEqual(innerWidth - 240);
+    expect(parseFloat(menu.style.top)).toBeLessThanOrEqual(innerHeight - 300);
+  });
+});
+
+describe("Dialog", () => {
+  function DialogDemo({ alert = false }: { alert?: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Ask</button>
+        <Dialog
+          open={open}
+          title="Close this session?"
+          alert={alert}
+          onClose={() => setOpen(false)}
+          footer={
+            <>
+              <Button kind="quiet" onClick={() => setOpen(false)}>
+                Keep it
+              </Button>
+              <Button kind="danger">Close it</Button>
+            </>
+          }
+        >
+          <p>It is still running.</p>
+        </Dialog>
+      </>
+    );
+  }
+
+  it("keeps the focus inside, starts on the safe button, and gives the focus back", async () => {
+    const user = userEvent.setup();
+    render(<DialogDemo alert />);
+    await user.click(screen.getByText("Ask"));
+    const dialog = screen.getByRole("alertdialog", { name: "Close this session?" });
+    expect(screen.getByText("Keep it")).toHaveFocus();
+    for (let i = 0; i < 6; i++) {
+      await user.tab();
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    }
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByText("Ask")).toHaveFocus();
+  });
+
+  it("closes on a click beside it, not on a click in it", async () => {
+    const user = userEvent.setup();
+    render(<DialogDemo />);
+    await user.click(screen.getByText("Ask"));
+    await user.click(screen.getByText("It is still running."));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.mouseDown(dialog.parentElement!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+it("Switch says and changes its state from the keyboard", async () => {
+  const user = userEvent.setup();
+  function Demo() {
+    const [on, setOn] = useState(false);
+    return <Switch label="Copy on select" checked={on} onChange={setOn} />;
+  }
+  render(<Demo />);
+  const sw = screen.getByRole("switch", { name: "Copy on select" });
+  expect(sw).toHaveAttribute("aria-checked", "false");
+  sw.focus();
+  await user.keyboard(" ");
+  expect(sw).toHaveAttribute("aria-checked", "true");
+});
+
+it("Segmented is a group of choices the arrows move through", async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  const options = [
+    { value: "dark", label: "Dark" },
+    { value: "light", label: "Light" },
+  ] as const;
+  render(<Segmented label="Appearance" value="dark" options={options} onChange={onChange} />);
+  expect(screen.getByRole("radiogroup", { name: "Appearance" })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
+  screen.getByRole("radio", { name: "Dark" }).focus();
+  await user.keyboard("{ArrowRight}");
+  expect(onChange).toHaveBeenCalledWith("light");
+});
+
+it("each status has its own shape and spoken name, and nothing means nothing", () => {
+  const names: Record<Exclude<SessionMark, null>, string> = {
+    working: "Working",
+    "needs-you": "Needs you",
+    done: "Done",
+    failed: "Ended with an error",
+    running: "Running",
+  };
+  const shapes = new Set<string | null>();
+  for (const [status, name] of Object.entries(names)) {
+    const { unmount } = render(<StatusMark status={status as SessionMark} />);
+    shapes.add(screen.getByRole("img", { name }).getAttribute("data-shape"));
+    unmount();
+  }
+  expect(shapes.size).toBe(5);
+  expect(render(<StatusMark status={null} />).container).toBeEmptyDOMElement();
+});
+
+it("Field passes the input through and marks a wrong value", () => {
+  render(<Field aria-label="Name" invalid defaultValue="x" />);
+  expect(screen.getByLabelText("Name")).toHaveAttribute("aria-invalid", "true");
+});
+
+it("Meter tells its value and never leaves 0 to 100", () => {
+  render(<Meter label="Memory" value={140} />);
+  expect(screen.getByRole("meter", { name: "Memory" })).toHaveAttribute("aria-valuenow", "100");
+});
+
+describe("tooltips", () => {
+  const hover = (el: Element) => {
+    fireEvent.pointerOver(el);
+    act(() => vi.advanceTimersByTime(500));
+  };
+  const boxes = (page: DOMRect | null) =>
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("button")) return new DOMRect(100, 100, 32, 32);
+      if (this.matches("[data-browser-page]")) return page!;
+      return new DOMRect(0, 0, 80, 28);
+    });
+
+  it("shows the name and shortcut of an icon button, and goes away on leave", () => {
+    vi.useFakeTimers();
+    boxes(null);
+    render(
+      <>
+        <IconButton label="Usage" shortcut="Ctrl+Alt+R" />
+        <TooltipHost />
+      </>
+    );
+    const button = screen.getByRole("button", { name: "Usage" });
+    expect(button).not.toHaveAttribute("title");
+    hover(button);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("UsageCtrl+Alt+R");
+    fireEvent.pointerOut(button);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("moves away from a browser page, or is not shown when there is no room", () => {
+    vi.useFakeTimers();
+    const spy = boxes(new DOMRect(0, 134, 1000, 600));
+    render(
+      <>
+        <IconButton label="Reload" />
+        <div data-browser-page="true" />
+        <TooltipHost />
+      </>
+    );
+    hover(screen.getByRole("button"));
+    expect(parseFloat(screen.getByRole("tooltip").style.top)).toBeLessThan(100);
+    fireEvent.pointerOut(screen.getByRole("button"));
+    spy.mockRestore();
+    boxes(new DOMRect(0, 0, 1000, 1000));
+    hover(screen.getByRole("button"));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    vi.useRealTimers();
+  });
+});

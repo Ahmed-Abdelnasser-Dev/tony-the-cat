@@ -43,6 +43,7 @@ import {
   type PaletteAction,
 } from "./components/Overlays";
 import { EditMenu } from "./components/EditMenu";
+import { TooltipHost } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { CockpitCanvas } from "./components/CockpitCanvas";
@@ -1672,6 +1673,7 @@ export function App() {
         onFallbackFocus={restoreKeyboard}
       />
       <EditMenu />
+      <TooltipHost />
     </div>
   );
 }

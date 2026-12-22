@@ -2035,6 +2035,7 @@ export function WebpageView({
       {/* Viewport Host (Quick-Jump New Tab, BrowserErrorCard, Skeleton, or Native Webview) */}
       <div
         ref={hostRef}
+        data-browser-page="true"
         data-testid="browser-host"
         className="relative min-h-0 w-full flex-1 overflow-hidden"
         style={{ background: "var(--color-bg-canvas)" }}
