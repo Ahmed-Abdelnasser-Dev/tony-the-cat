@@ -481,37 +481,48 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    Ok(state.adapters.sample_telemetry())
+/// Runs host adapter work (GPU probe, Docker CLI) off the main thread, since it can take seconds.
+async fn on_adapters<T: Send + 'static>(
+    state: State<'_, AppState>,
+    work: impl FnOnce(&dyn HostAdapters) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let adapters = Arc::clone(&state.adapters);
+    tauri::async_runtime::spawn_blocking(move || work(&*adapters))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn start_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    state
-        .adapters
-        .start_container(&id_or_name)
-        .map_err(|e| e.to_string())?;
-    Ok(state.adapters.sample_telemetry())
+async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, |a| Ok(a.sample_telemetry())).await
 }
 
 #[tauri::command]
-fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    state
-        .adapters
-        .stop_container(&id_or_name)
-        .map_err(|e| e.to_string())?;
-    Ok(state.adapters.sample_telemetry())
+async fn start_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, move |a| {
+        a.start_container(&id_or_name).map_err(|e| e.to_string())?;
+        Ok(a.sample_telemetry())
+    })
+    .await
 }
 
 #[tauri::command]
+async fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, move |a| {
+        a.stop_container(&id_or_name).map_err(|e| e.to_string())?;
+        Ok(a.sample_telemetry())
+    })
+    .await
+}
+
+#[tauri::command(async)]
 fn list_dir_entries(path: String) -> Result<Vec<DirEntryItem>, String> {
     list_directory(&PathBuf::from(path)).map_err(|e| e.to_string())
 }
 
 const MAX_TEXT_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_text_file(path: String) -> Result<String, String> {
     use std::io::Read as _;
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -538,7 +549,7 @@ fn read_text_file(path: String) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".into())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_text_file(path: String, content: String) -> Result<(), String> {
     use std::io::Write as _;
     let target = PathBuf::from(&path);

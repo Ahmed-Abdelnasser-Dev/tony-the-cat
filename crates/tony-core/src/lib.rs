@@ -22,7 +22,7 @@ pub use ipc::{
     CockpitSnapshot, ConfirmTarget, DaemonCommand, DaemonResponse, FolderSuggestion, PaneState,
     PaneTarget, WorkspaceState,
 };
-pub use kitty_cli::{CommandOutput, KittyCliPort, ProcessRunner, SystemProcessRunner};
+pub use kitty_cli::{CommandOutput, KittyCliPort, PROCESS_TIMEOUT, ProcessRunner, SystemProcessRunner, run_with_timeout};
 pub use kitty_port::KittyPort;
 pub use telemetry::{
     ContainerState, ContainerSummary, DockerTelemetry, GpuTelemetry, HostMetrics, ProcessMetrics,

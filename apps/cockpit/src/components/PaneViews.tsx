@@ -42,16 +42,21 @@ export function FileExplorerView({
     setCurrentDir(rootDir);
   }, [rootDir]);
 
+  // Only the latest listing may update the view: a slow folder can answer after a newer one.
+  const loadSeqRef = useRef(0);
   const load = useCallback(async (dir: string) => {
+    const seq = ++loadSeqRef.current;
+    const isLatest = () => seq === loadSeqRef.current;
     setLoading(true);
     try {
       const list = await api.listDirEntries(dir);
+      if (!isLatest()) return;
       setEntries(list);
       setError(null);
     } catch (e) {
-      setError(String(e));
+      if (isLatest()) setError(String(e));
     } finally {
-      setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   }, []);
 

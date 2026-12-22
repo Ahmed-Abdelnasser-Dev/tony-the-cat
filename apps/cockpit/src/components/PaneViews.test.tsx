@@ -64,6 +64,23 @@ describe("PaneViews", () => {
     expect(await screen.findByText("Empty folder")).toBeInTheDocument();
   });
 
+  it("FileExplorerView ignores a slow listing of a folder the user already left", async () => {
+    const file = (name: string) => [{ name, path: `/r/${name}`, is_dir: false, size_bytes: 1 }];
+    let finishSlow!: (entries: ReturnType<typeof file>) => void;
+    vi.mocked(api.listDirEntries).mockImplementation((dir) =>
+      dir === "/r/slow"
+        ? new Promise((resolve) => (finishSlow = resolve))
+        : Promise.resolve(file("current.txt"))
+    );
+    const { rerender } = render(<FileExplorerView rootDir="/r/slow" onOpenFile={vi.fn()} />);
+    rerender(<FileExplorerView rootDir="/r/fast" onOpenFile={vi.fn()} />);
+    await screen.findByText("current.txt");
+
+    await act(async () => finishSlow(file("stale.txt")));
+    expect(screen.queryByText("stale.txt")).toBeNull();
+    expect(screen.getByText("current.txt")).toBeInTheDocument();
+  });
+
   it("FileExplorerView disables Parent folder at a Windows drive root and UNC share root", async () => {
     vi.mocked(api.listDirEntries).mockResolvedValue([]);
     const { unmount } = render(<FileExplorerView rootDir={"C:\\"} onOpenFile={vi.fn()} />);
