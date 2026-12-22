@@ -456,6 +456,12 @@ export function Sidebar({
                       key={ws.id}
                       data-workspace-id={ws.id}
                       className="relative flex flex-col gap-0.5"
+                      onContextMenu={(e) => {
+                        if (isEditing) return;
+                        e.preventDefault();
+                        setActionMenuOpenUp(window.innerHeight - e.clientY < 240);
+                        setOpenActionMenuId(ws.id);
+                      }}
                       onDragOver={(e) => {
                         if (!canDrag || !dragSourceId || dragSourceId === ws.id) return;
                         e.preventDefault();

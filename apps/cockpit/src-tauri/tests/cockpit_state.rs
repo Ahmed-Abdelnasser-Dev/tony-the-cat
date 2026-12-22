@@ -8,12 +8,74 @@ mod tests {
     use tony_the_cat_desktop::cockpit::{AgentKind, CockpitManager, PaneKind, list_directory};
 
     #[test]
+    fn starts_with_no_active_workspace() {
+        let dir = tempdir().unwrap();
+        let mgr = CockpitManager::load(WorkspaceConfigStore::new(dir.path().join("w.toml"))).unwrap();
+        assert_eq!(mgr.workspaces().len(), 1);
+        assert_eq!(mgr.active_workspace_id(), None);
+    }
+
+    #[test]
+    fn restart_keeps_editor_file_shell_and_url() {
+        let dir = tempdir().unwrap();
+        let store = WorkspaceConfigStore::new(dir.path().join("w.toml"));
+        let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        for kind in [
+            PaneKind::Editor { file_path: Some("/x/notes.md".into()) },
+            PaneKind::Terminal { shell_id: Some("fish".into()) },
+            PaneKind::Webpage { url: "http://localhost:9999".into() },
+        ] {
+            mgr.open_or_focus_pane("ws-1", kind, true, None).unwrap();
+        }
+        let panes = |m: &CockpitManager| {
+            m.workspaces()[0].panes.iter().map(|p| (p.title.clone(), p.kind.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(panes(&CockpitManager::load(store.clone()).unwrap()), panes(&mgr));
+
+        let web = mgr.workspaces()[0].panes[3].id.clone();
+        mgr.update_pane_url("ws-1", &web, "https://example.com/docs".into()).unwrap();
+        assert_eq!(panes(&CockpitManager::load(store).unwrap()), panes(&mgr));
+    }
+
+    #[test]
+    fn config_without_target_still_loads() {
+        let dir = tempdir().unwrap();
+        let cfg = dir.path().join("w.toml");
+        fs::write(
+            &cfg,
+            r#"
+[[workspaces]]
+id = "ws-1"
+name = "Old"
+root_dir = "."
+panes = [
+  { id = "pane-1", title = "Shell", role = "shell" },
+  { id = "pane-2", title = "notes.md", role = "editor" },
+  { id = "pane-3", title = "Webpage", role = "browser" },
+]
+"#,
+        )
+        .unwrap();
+        let mgr = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        let kinds: Vec<_> = mgr.workspaces()[0].panes.iter().map(|p| p.kind.clone()).collect();
+        assert_eq!(
+            kinds,
+            [
+                PaneKind::Terminal { shell_id: None },
+                PaneKind::Editor { file_path: None },
+                PaneKind::Webpage { url: "http://localhost:5173".into() },
+            ]
+        );
+    }
+
+    #[test]
     fn seeds_workspace_and_persists_roundtrip() {
         let dir = tempdir().unwrap();
         let cfg = dir.path().join("workspaces.toml");
         let store = WorkspaceConfigStore::new(&cfg);
 
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         assert_eq!(mgr.workspaces().len(), 1);
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
 
@@ -40,6 +102,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let cfg = dir.path().join("workspaces.toml");
         let mut mgr = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
 
         let (pane, _) = mgr
@@ -75,6 +138,7 @@ mod tests {
         let store = WorkspaceConfigStore::new(&cfg);
 
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
         mgr.remove_workspace(&ws_id).unwrap();
 
@@ -93,6 +157,7 @@ mod tests {
         let store = WorkspaceConfigStore::new(&cfg);
 
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
         let first_id = mgr.workspaces()[0].panes[0].id.clone();
 
@@ -123,6 +188,7 @@ mod tests {
         let store = WorkspaceConfigStore::new(&cfg);
 
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
         let p1 = mgr.workspaces()[0].panes[0].id.clone();
         let (p2, _) = mgr.open_or_focus_pane(&ws_id, PaneKind::Files, false, None).unwrap();
@@ -182,6 +248,7 @@ mod tests {
         let store = WorkspaceConfigStore::new(&cfg);
 
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
         let p1 = mgr.workspaces()[0].panes[0].id.clone();
         let (p2, _) = mgr.open_or_focus_pane(&ws_id, PaneKind::Files, false, None).unwrap();
@@ -218,6 +285,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let cfg = dir.path().join("workspaces.toml");
         let mut mgr = CockpitManager::load(WorkspaceConfigStore::new(&cfg)).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let ws_id = mgr.active_workspace_id().unwrap().to_string();
 
         let (_files, _) = mgr.open_or_focus_pane(&ws_id, PaneKind::Files, false, None).unwrap();
@@ -248,6 +316,7 @@ mod keep_awake_tests {
         let cfg = dir.path().join("workspaces.toml");
         let store = WorkspaceConfigStore::new(&cfg);
         let mut mgr = CockpitManager::load(store.clone()).unwrap();
+        mgr.set_active_workspace(Some("ws-1")).unwrap();
         let id = mgr.active_workspace_id().unwrap().to_string();
         assert!(!mgr.workspaces()[0].keep_awake);
         mgr.set_keep_awake(&id, true).unwrap();

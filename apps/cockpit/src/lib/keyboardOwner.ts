@@ -1,0 +1,29 @@
+/**
+ * Who gets the keys: the focused Pane, or the Cockpit after a click outside the Panes.
+ * While the Cockpit owns the keyboard no Pane is highlighted and every shortcut is ours.
+ */
+export type KeyboardOwner = "pane" | "cockpit";
+
+/**
+ * Menus and dialogs: they borrow the keyboard and give it back when they close.
+ * Native webviews draw above all HTML, so web pages are hidden while one is open.
+ */
+export const OVERLAY_SELECTOR =
+  '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
+
+const NEUTRAL_SELECTOR = `${OVERLAY_SELECTOR}, [role="separator"], [data-resize-direction]`;
+const TEXT_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
+
+/** Who a mouse press on `target` gives the keyboard to, or null when it changes nothing. */
+export function ownerForPointer(target: Element): KeyboardOwner | null {
+  if (target.closest(NEUTRAL_SELECTOR)) return null;
+  return target.closest("[data-pane-id]") ? "pane" : "cockpit";
+}
+
+export function isOverlayOpen(): boolean {
+  return document.querySelector(OVERLAY_SELECTOR) !== null;
+}
+
+export function isTextField(el: Element | null): boolean {
+  return el?.matches(TEXT_FIELD_SELECTOR) ?? false;
+}

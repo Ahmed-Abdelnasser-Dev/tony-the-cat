@@ -26,6 +26,12 @@ import {
   type LayoutPresetId,
   type ViewportSize,
 } from "./layout";
+import {
+  isOverlayOpen,
+  isTextField,
+  ownerForPointer,
+  type KeyboardOwner,
+} from "./lib/keyboardOwner";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import {
   AppsModal,
@@ -37,6 +43,7 @@ import {
   SettingsModal,
   type PaletteAction,
 } from "./components/Overlays";
+import { EditMenu } from "./components/EditMenu";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { CockpitCanvas } from "./components/CockpitCanvas";
@@ -49,16 +56,36 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
 import { resolveWorkspaceActivityState } from "./lib/workspaceAppearance";
 import {
-  classifyGlobalShortcut,
-  isControlReleaseEvent,
+  activeChords,
+  classifyShortcut,
+  formatHeld,
+  heldModifiers,
+  isHoldReleased,
+  isTerminalFocused,
+  shortcutLabel,
   type BrowserShortcutPayload,
+  type HeldModifier,
 } from "./lib/shortcuts";
+import { getShortcutConfig, subscribeShortcuts, useShortcutConfig } from "./lib/shortcutStore";
 import {
   cyclePane,
   findAdjacentPane,
   reconcileWorkspaceMru,
 } from "./lib/paneNavigation";
 import { appWindow } from "./lib/window";
+
+/** Moving the keyboard from a web page to the main UI blurs the window for a moment. */
+const FOCUS_HANDOVER_MS = 300;
+
+interface SwitcherState {
+  open: boolean;
+  order: string[];
+  index: number;
+  /** Releasing one of these opens the selected Workspace. */
+  held: HeldModifier[];
+}
+
+const CLOSED_SWITCHER: SwitcherState = { open: false, order: [], index: 0, held: [] };
 
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
@@ -141,17 +168,42 @@ export function App() {
   const [windowFocused, setWindowFocused] = useState(true);
   const [focusRequestSeq, setFocusRequestSeq] = useState(0);
   const [workspaceMru, setWorkspaceMru] = useState<string[]>([]);
-  const [switcherState, setSwitcherState] = useState<{
-    open: boolean;
-    order: string[];
-    index: number;
-  }>({ open: false, order: [], index: 0 });
+  const [switcherState, setSwitcherState] = useState(CLOSED_SWITCHER);
+  // Read by key handlers, which can run several times before React renders again.
   const switcherRef = useRef(switcherState);
-  switcherRef.current = switcherState;
+  const updateSwitcher = useCallback((next: SwitcherState) => {
+    switcherRef.current = next;
+    setSwitcherState(next);
+  }, []);
+  const shortcuts = useShortcutConfig();
 
   const requestPaneFocus = useCallback(() => {
     setFocusRequestSeq((n) => n + 1);
   }, []);
+
+  const [keyboardOwner, setKeyboardOwnerState] = useState<KeyboardOwner>("pane");
+  const keyboardOwnerRef = useRef<KeyboardOwner>("pane");
+  const cockpitFocusRef = useRef<HTMLDivElement | null>(null);
+  const setKeyboardOwner = useCallback((owner: KeyboardOwner) => {
+    keyboardOwnerRef.current = owner;
+    setKeyboardOwnerState(owner);
+  }, []);
+  /** Gives the keyboard to the focused Pane. */
+  const givePaneKeyboard = useCallback(() => {
+    setKeyboardOwner("pane");
+    requestPaneFocus();
+  }, [requestPaneFocus, setKeyboardOwner]);
+  /** Gives the keyboard to the Cockpit, so no Pane receives the next keys. */
+  const giveCockpitKeyboard = useCallback(() => {
+    setKeyboardOwner("cockpit");
+    cockpitFocusRef.current?.focus({ preventScroll: true });
+    void api.focusCockpit().catch(() => {});
+  }, [setKeyboardOwner]);
+  /** Gives the keyboard back to its owner after a dialog or the switcher. */
+  const restoreKeyboard = useCallback(() => {
+    if (keyboardOwnerRef.current === "pane") givePaneKeyboard();
+    else giveCockpitKeyboard();
+  }, [giveCockpitKeyboard, givePaneKeyboard]);
 
   useEffect(() => {
     let mounted = true;
@@ -206,6 +258,12 @@ export function App() {
       .then(commitSnap)
       .catch((e) => setErrorBanner(String(e)));
     api
+      .takeStartupNotice()
+      .then((notice) => {
+        if (notice) setErrorBanner(notice);
+      })
+      .catch(() => {});
+    api
       .getTelemetry()
       .then(setTelemetry)
       .catch(() => {});
@@ -229,17 +287,16 @@ export function App() {
       .catch(() => {});
     void api
       .onPaneSlept?.((p) => {
-        setSnap((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            workspaces: prev.workspaces.map((ws) => ({
-              ...ws,
-              panes: ws.panes.map((pane) =>
-                pane.id === p.pane_id ? { ...pane, running: false } : pane
-              ),
-            })),
-          };
+        const prev = snapRef.current;
+        if (!prev) return;
+        commitSnap({
+          ...prev,
+          workspaces: prev.workspaces.map((ws) => ({
+            ...ws,
+            panes: ws.panes.map((pane) =>
+              pane.id === p.pane_id ? { ...pane, running: false } : pane
+            ),
+          })),
         });
       })
       ?.then((fn) => {
@@ -401,6 +458,7 @@ export function App() {
         const res = await api.openPane(workspaceId, kind, forceNew, title);
         if (!res.created) {
           applyServerSnapshot(res.snapshot);
+          givePaneKeyboard();
           return;
         }
 
@@ -462,11 +520,12 @@ export function App() {
         pendingPersistRef.current = null;
         const seq = ++persistSeqRef.current;
         sendLayoutTreePersist(seq, workspaceId, nextLayout, nextTree, paneOrder);
+        givePaneKeyboard();
       } catch (e) {
         setErrorBanner(String(e));
       }
     },
-    [activeWs, applyServerSnapshot, commitSnap, sendLayoutTreePersist]
+    [activeWs, applyServerSnapshot, commitSnap, givePaneKeyboard, sendLayoutTreePersist]
   );
 
   const handleSwitchWorkspace = useCallback(
@@ -476,14 +535,14 @@ export function App() {
       try {
         const next = await api.switchWorkspace(workspaceId);
         applyServerSnapshot(next);
-        requestPaneFocus();
+        givePaneKeyboard();
       } catch (e) {
         setErrorBanner(String(e));
       } finally {
         setPendingWorkspaceId(null);
       }
     },
-    [applyServerSnapshot, flushPendingPersist, requestPaneFocus]
+    [applyServerSnapshot, flushPendingPersist, givePaneKeyboard]
   );
 
   const handleRenameWorkspace = useCallback(
@@ -594,7 +653,7 @@ export function App() {
       const currentSnap = snapRef.current;
       const currentWs = currentSnap?.workspaces.find((w) => w.id === workspaceId);
       if (currentWs && currentWs.focused_pane_id === paneId) {
-        if (transferDomFocus) requestPaneFocus();
+        if (transferDomFocus) givePaneKeyboard();
         return;
       }
 
@@ -607,13 +666,14 @@ export function App() {
           ),
         });
       }
-      if (transferDomFocus) requestPaneFocus();
+      if (transferDomFocus) givePaneKeyboard();
 
       try {
         const next = await api.focusPane(workspaceId, paneId);
         if (seq === focusSeqRef.current) {
           applyServerSnapshot(next);
-          if (transferDomFocus) requestPaneFocus();
+          // The user may have clicked outside the Panes before this reply.
+          if (transferDomFocus && keyboardOwnerRef.current === "pane") requestPaneFocus();
         }
       } catch (e) {
         if (seq === focusSeqRef.current) {
@@ -621,7 +681,7 @@ export function App() {
         }
       }
     },
-    [applyServerSnapshot, commitSnap, requestPaneFocus]
+    [applyServerSnapshot, commitSnap, givePaneKeyboard, requestPaneFocus]
   );
 
   const handleDirtyChange = useCallback((paneId: string, dirty: boolean) => {
@@ -744,20 +804,20 @@ export function App() {
 
   const commitWorkspaceSwitcher = useCallback(
     (workspaceId: string) => {
-      setSwitcherState({ open: false, order: [], index: 0 });
+      updateSwitcher(CLOSED_SWITCHER);
       if (workspaceId && workspaceId !== activeWs?.id) {
         void handleSwitchWorkspace(workspaceId);
       } else {
-        requestPaneFocus();
+        restoreKeyboard();
       }
     },
-    [activeWs?.id, handleSwitchWorkspace, requestPaneFocus]
+    [activeWs?.id, handleSwitchWorkspace, restoreKeyboard, updateSwitcher]
   );
 
   const cancelWorkspaceSwitcher = useCallback(() => {
-    setSwitcherState({ open: false, order: [], index: 0 });
-    requestPaneFocus();
-  }, [requestPaneFocus]);
+    updateSwitcher(CLOSED_SWITCHER);
+    restoreKeyboard();
+  }, [restoreKeyboard, updateSwitcher]);
 
   // Keep latest shortcut context in a ref so global listeners attach once with zero teardown gaps.
   const nonPaletteModalOpen =
@@ -770,6 +830,9 @@ export function App() {
     closeCandidate !== null ||
     removeCandidate !== null;
 
+  const dialogOpenRef = useRef(false);
+  dialogOpenRef.current = nonPaletteModalOpen || paletteOpen || switcherState.open;
+
   const shortcutCtxRef = useRef({
     activeWs,
     activeLayoutTree,
@@ -780,7 +843,8 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
-    requestPaneFocus,
+    givePaneKeyboard,
+    restoreKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   });
@@ -794,7 +858,8 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
-    requestPaneFocus,
+    givePaneKeyboard,
+    restoreKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   };
@@ -815,28 +880,25 @@ export function App() {
       stopPropagation?: () => void;
     };
 
-    const handleKeyDown = (e: ShortcutEvent) => {
-      const ctx = shortcutCtxRef.current;
+    let lastForwardedAt = -Infinity;
 
-      // Active deferred MRU workspace switcher intercepts navigation until Ctrl keyup / Enter / Esc
+    const handleKeyDown = (e: ShortcutEvent, terminalFocused: boolean) => {
+      const ctx = shortcutCtxRef.current;
+      const action = classifyShortcut(e, getShortcutConfig(), terminalFocused);
+
+      // The open switcher takes every key until its modifier is released, or Enter or Esc.
       if (switcherRef.current.open) {
         const current = switcherRef.current;
-        if (e.key === "Tab" || e.code === "Tab") {
+        let delta = 0;
+        if (action?.type === "workspace-switcher") delta = action.delta;
+        else if (e.key === "Tab" || e.code === "Tab") delta = e.shiftKey ? -1 : 1;
+        else if (e.key === "ArrowDown") delta = 1;
+        else if (e.key === "ArrowUp") delta = -1;
+        if (delta !== 0) {
           e.preventDefault?.();
           e.stopPropagation?.();
-          const delta = e.shiftKey ? -1 : 1;
-          const nextIdx =
-            (current.index + delta + current.order.length) % current.order.length;
-          setSwitcherState({ ...current, index: nextIdx });
-          return;
-        }
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault?.();
-          e.stopPropagation?.();
-          const delta = e.key === "ArrowDown" ? 1 : -1;
-          const nextIdx =
-            (current.index + delta + current.order.length) % current.order.length;
-          setSwitcherState({ ...current, index: nextIdx });
+          const count = current.order.length;
+          updateSwitcher({ ...current, index: (current.index + delta + count) % count });
           return;
         }
         if (e.key === "Escape") {
@@ -853,15 +915,15 @@ export function App() {
           else ctx.cancelWorkspaceSwitcher();
           return;
         }
-        // If Control keyup was missed while focus shifted, recover instead of trapping shortcuts.
-        if (!e.ctrlKey) {
+        // If the release was missed while focus shifted, recover instead of trapping shortcuts.
+        const down = heldModifiers(e);
+        if (!current.held.every((m) => down.includes(m))) {
           ctx.cancelWorkspaceSwitcher();
         } else {
           return;
         }
       }
 
-      const action = classifyGlobalShortcut(e);
       if (!action) return;
 
       if (action.type === "toggle-palette") {
@@ -895,7 +957,13 @@ export function App() {
             liveWs?.id ?? null
           );
           const initialIdx = action.delta === 1 ? 1 : order.length - 1;
-          setSwitcherState({ open: true, order, index: initialIdx });
+          const held = heldModifiers(e);
+          if (held.length > 0) {
+            updateSwitcher({ open: true, order, index: initialIdx, held });
+          } else if (!e.repeat) {
+            // A key such as F8 has no release to wait for.
+            ctx.commitWorkspaceSwitcher(order[initialIdx]);
+          }
         }
       } else if (action.type === "workspace-jump") {
         const target = liveSnap?.workspaces[action.index];
@@ -906,7 +974,7 @@ export function App() {
           if (target.id !== liveWs?.id) {
             void ctx.handleSwitchWorkspace(target.id);
           } else {
-            ctx.requestPaneFocus();
+            ctx.givePaneKeyboard();
           }
         }
       } else if (action.type === "pane-focus-dir") {
@@ -959,10 +1027,24 @@ export function App() {
       }
     };
 
+    // A shortcut pressed in a web page takes the keyboard from it, whatever the shortcut does.
+    let borrowedFromPage = false;
+    let returnTimer: ReturnType<typeof setTimeout> | undefined;
+    const returnBorrowedKeyboard = () => {
+      if (!borrowedFromPage) return;
+      borrowedFromPage = false;
+      // A dialog, a menu or the switcher gives it back itself when it closes.
+      if (dialogOpenRef.current || switcherRef.current.open || isOverlayOpen()) return;
+      shortcutCtxRef.current.restoreKeyboard();
+    };
+
     const handleKeyUp = (e: ShortcutEvent) => {
+      // Not while keys are still down: the page would take the key repeat as new presses.
+      const allUp = heldModifiers(e).every((m) => isHoldReleased(e, [m]));
+      if (allUp && !switcherRef.current.open) returnBorrowedKeyboard();
       if (!switcherRef.current.open) return;
-      if (isControlReleaseEvent(e)) {
-        const current = switcherRef.current;
+      const current = switcherRef.current;
+      if (isHoldReleased(e, current.held)) {
         const chosenId = current.order[current.index];
         if (chosenId) shortcutCtxRef.current.commitWorkspaceSwitcher(chosenId);
         else shortcutCtxRef.current.cancelWorkspaceSwitcher();
@@ -970,6 +1052,7 @@ export function App() {
     };
 
     const onWindowBlur = () => {
+      if (Date.now() - lastForwardedAt < FOCUS_HANDOVER_MS) return;
       if (switcherRef.current.open) {
         shortcutCtxRef.current.cancelWorkspaceSwitcher();
       }
@@ -981,7 +1064,9 @@ export function App() {
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown, true);
+    const onWindowKeyDown = (e: KeyboardEvent) => handleKeyDown(e, isTerminalFocused());
+
+    window.addEventListener("keydown", onWindowKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("blur", onWindowBlur);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -1004,7 +1089,15 @@ export function App() {
       if (p.event_type === "keyup") {
         handleKeyUp(synthetic);
       } else {
-        handleKeyDown(synthetic);
+        lastForwardedAt = Date.now();
+        // The page has the keyboard, whatever the DOM still says is focused.
+        handleKeyDown(synthetic, false);
+        borrowedFromPage = !switcherRef.current.open;
+        clearTimeout(returnTimer);
+        // A key such as F8 has no modifier whose release could be waited for.
+        if (heldModifiers(synthetic).length === 0) {
+          returnTimer = setTimeout(returnBorrowedKeyboard, FOCUS_HANDOVER_MS);
+        }
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -1013,12 +1106,114 @@ export function App() {
 
     return () => {
       disposed = true;
+      clearTimeout(returnTimer);
       unlistenBrowserShortcut?.();
-      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keydown", onWindowKeyDown, true);
       window.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
+  }, [updateSwitcher]);
+
+  // A mouse press decides who gets the keyboard. Capture phase, so nothing can hide it.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element) || dialogOpenRef.current) return;
+      const owner = ownerForPointer(target);
+      if (!owner) return;
+      setKeyboardOwner(owner);
+      if (owner === "cockpit") void api.focusCockpit().catch(() => {});
+      clearTimeout(timer);
+      // The browser moves DOM focus after this event, so correct it afterwards.
+      timer = setTimeout(() => {
+        if (keyboardOwnerRef.current !== owner || dialogOpenRef.current) return;
+        const active = document.activeElement;
+        const nothingFocused = !active || active === document.body;
+        if (owner === "pane") {
+          const lostFocus = nothingFocused || active === cockpitFocusRef.current;
+          if (lostFocus && target.closest("[data-pane-header], [data-terminal-pane]")) {
+            requestPaneFocus();
+          }
+          return;
+        }
+        // Space must not press a clicked bar button again. Menu buttons keep their focus.
+        const clickedBarButton =
+          active?.contains(target) === true &&
+          active.closest("header, footer") !== null &&
+          !isTextField(active) &&
+          !active.hasAttribute("aria-haspopup");
+        if (nothingFocused || clickedBarButton || active?.closest("[data-pane-id]")) {
+          cockpitFocusRef.current?.focus({ preventScroll: true });
+        }
+      }, 0);
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [requestPaneFocus, setKeyboardOwner]);
+
+  // Esc gives the keyboard back to the Pane, unless something else uses it.
+  useEffect(() => {
+    let free = false;
+    const onCapture = (e: KeyboardEvent) => {
+      // Read before any handler runs: closing a menu must not also leave the Cockpit.
+      free =
+        e.key === "Escape" &&
+        keyboardOwnerRef.current === "cockpit" &&
+        !dialogOpenRef.current &&
+        !isOverlayOpen() &&
+        !isTextField(document.activeElement);
+    };
+    const onBubble = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !free || e.defaultPrevented) return;
+      e.preventDefault();
+      givePaneKeyboard();
+    };
+    window.addEventListener("keydown", onCapture, true);
+    window.addEventListener("keydown", onBubble);
+    return () => {
+      window.removeEventListener("keydown", onCapture, true);
+      window.removeEventListener("keydown", onBubble);
+    };
+  }, [givePaneKeyboard]);
+
+  // Clicks inside a web page never reach the main UI; the native side reports them.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void api
+      .onBrowserFocused(({ pane_id }) => {
+        const ws = snapRef.current?.workspaces.find(
+          (w) => w.id === snapRef.current?.active_workspace_id
+        );
+        if (!ws?.panes.some((p) => p.id === pane_id)) return;
+        setKeyboardOwner("pane");
+        // Otherwise a closing dialog would return to what had focus before the page.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void shortcutCtxRef.current.handleFocusPane(ws.id, pane_id);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [setKeyboardOwner]);
+
+  // Web pages have their own native key handling, so they must know which keys are ours.
+  useEffect(() => {
+    const send = () => {
+      void api.browserSetShortcutKeys(activeChords(getShortcutConfig())).catch(() => {});
+    };
+    send();
+    return subscribeShortcuts(send);
   }, []);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
@@ -1050,7 +1245,7 @@ export function App() {
           id: "pane-next",
           group: "Panes",
           label: "Focus Next Pane",
-          hint: "Ctrl+Alt+]",
+          hint: shortcutLabel(shortcuts, "pane-next") ?? undefined,
           icon: "terminal",
           run: () => {
             const targetId = cyclePane(
@@ -1066,7 +1261,7 @@ export function App() {
           id: "pane-prev",
           group: "Panes",
           label: "Focus Previous Pane",
-          hint: "Ctrl+Alt+[",
+          hint: shortcutLabel(shortcuts, "pane-prev") ?? undefined,
           icon: "terminal",
           run: () => {
             const targetId = cyclePane(
@@ -1096,7 +1291,7 @@ export function App() {
           id: "open-system",
           group: "Panes",
           label: "Tony usage",
-          hint: "Ctrl+Alt+R",
+          hint: shortcutLabel(shortcuts, "usage") ?? undefined,
           icon: "terminal",
           run: () => setUsageOpen(true),
         }
@@ -1133,7 +1328,7 @@ export function App() {
           id: "layout-focus",
           group: "Layout",
           label: "Toggle Focus",
-          hint: "Ctrl+Alt+F",
+          hint: shortcutLabel(shortcuts, "focus-layout") ?? undefined,
           icon: "settings",
           run: () => handleToggleFocus(),
         }
@@ -1151,7 +1346,7 @@ export function App() {
         id: "toggle-sidebar",
         group: "Cockpit",
         label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
-        hint: "Ctrl+B",
+        hint: shortcutLabel(shortcuts, "sidebar") ?? undefined,
         icon: "settings",
         run: () => setSidebarOpen((v) => !v),
       },
@@ -1166,6 +1361,7 @@ export function App() {
     return list;
   }, [
     snap,
+    shortcuts,
     activeWs,
     activeLayoutTree,
     sidebarOpen,
@@ -1217,6 +1413,8 @@ export function App() {
         borderColor: windowMaximized ? undefined : "var(--color-border-strong)",
       }}
     >
+      {/* Holds DOM focus while the Cockpit owns the keyboard. */}
+      <div ref={cockpitFocusRef} tabIndex={-1} aria-hidden="true" className="sr-only" />
       <WindowResizeHandles
         active={!windowMaximized && !anyModalOpen}
         onStartResize={(dir) => void appWindow.startResizeDragging(dir)}
@@ -1267,7 +1465,7 @@ export function App() {
           onParkWorkspaceIdle={(ws) => void handleParkWorkspaceIdle(ws)}
           onDeactivateWorkspace={(ws) => void handleDeactivateWorkspace(ws, false)}
           onRequestRemoveWorkspace={(ws) => void handleRequestRemoveWorkspace(ws)}
-          onFocusPane={handleFocusPane}
+          onFocusPane={(wsId, paneId) => handleFocusPane(wsId, paneId, true)}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenApps={() => setAppsOpen(true)}
           onOpenUsage={() => setUsageOpen(true)}
@@ -1299,6 +1497,7 @@ export function App() {
           }
           onFocusPane={(paneId) => activeWs && void handleFocusPane(activeWs.id, paneId)}
           focusRequestSeq={focusRequestSeq}
+          keyboardInPanes={keyboardOwner === "pane"}
           onToggleFocus={handleToggleFocus}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenFile={(path) =>
@@ -1322,7 +1521,7 @@ export function App() {
         open={paletteOpen}
         actions={paletteActions}
         onClose={() => setPaletteOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
 
       <WorkspaceSwitcher
@@ -1333,7 +1532,8 @@ export function App() {
         activeWorkspaceId={activeWs?.id ?? null}
         selectedIndex={switcherState.index}
         asleepWorkspaceIds={asleepWorkspaceIds}
-        onSelectIndex={(idx) => setSwitcherState((s) => ({ ...s, index: idx }))}
+        holdLabel={formatHeld(switcherState.held)}
+        onSelectIndex={(idx) => updateSwitcher({ ...switcherRef.current, index: idx })}
         onCommit={commitWorkspaceSwitcher}
         onCancel={cancelWorkspaceSwitcher}
       />
@@ -1342,7 +1542,7 @@ export function App() {
         open={newWsOpen}
         suggestions={snap?.suggested_folders ?? []}
         onClose={() => setNewWsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onBrowseFolder={() => api.pickWorkspaceFolder()}
         onCreate={async (rootDir, name) => {
           const next = await api.createWorkspace(rootDir, name);
@@ -1355,7 +1555,7 @@ export function App() {
         workspace={activeWs}
         integrations={snap?.integrations ?? []}
         onClose={() => setAppsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onLaunchTool={(toolId) =>
           void api
             .launchIntegration(toolId, activeWs?.root_dir ?? null)
@@ -1368,7 +1568,7 @@ export function App() {
         targetTitle={closeCandidate?.pane.title ?? null}
         reason={closeCandidate?.reason}
         onCancel={() => setCloseCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
           if (activeWs && closeCandidate) {
             const { pane } = closeCandidate;
@@ -1399,7 +1599,7 @@ export function App() {
         paneCount={removeCandidate?.workspace.panes.length ?? 0}
         activeProcessCount={removeCandidate?.activeProcessCount ?? 0}
         onCancel={() => setRemoveCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
           if (removeCandidate) {
             void api
@@ -1415,7 +1615,7 @@ export function App() {
         workspaceName={deactivateCandidate?.workspace.name ?? null}
         blockers={deactivateCandidate?.blockers ?? []}
         onCancel={() => setDeactivateCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onForceSleep={() => {
           if (deactivateCandidate) {
             void handleDeactivateWorkspace(deactivateCandidate.workspace, true);
@@ -1426,7 +1626,7 @@ export function App() {
       <TonyUsageModal
         open={usageOpen}
         onClose={() => setUsageOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         telemetry={telemetry}
         activeWorkspaceId={activeWs?.id ?? null}
         onSwitchWorkspace={handleSwitchWorkspace}
@@ -1439,7 +1639,7 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onClose={() => setSettingsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
 
       <WorkspaceAppearanceModal
@@ -1468,8 +1668,9 @@ export function App() {
         }}
         onSave={handleUpdateWorkspaceAppearance}
         onClose={() => setCustomizeWorkspaceId(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
+      <EditMenu />
     </div>
   );
 }

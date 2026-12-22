@@ -17,7 +17,12 @@ vi.mock("../types", async (importOriginal) => {
     api: {
       ...mod.api,
       listDirEntries: vi.fn().mockResolvedValue([]),
-      readTextFile: vi.fn().mockResolvedValue("hello"),
+      readTextFile: vi.fn().mockResolvedValue({
+        content: "hello",
+        version: "v1",
+        line_ending: "lf",
+        mixed_endings: false,
+      }),
       browserGetState: vi.fn().mockResolvedValue({ panes: {}, history_by_workspace: {} }),
       browserSavePaneState: vi.fn().mockResolvedValue(undefined),
       browserRecordHistory: vi.fn().mockResolvedValue([]),

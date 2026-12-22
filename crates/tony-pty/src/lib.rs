@@ -1,3 +1,5 @@
+mod input;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -6,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
+use input::PtyInput;
 use tony_core::ToolResolver;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
@@ -36,8 +39,18 @@ pub struct PtySpawnConfig {
 /// Asynchronous output or lifecycle event emitted by a live PTY session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PtyEvent {
-    Output { pane_id: String, data: Vec<u8> },
+    /// `end` counts the bytes `session` has written so far, this chunk included.
+    Output { pane_id: String, data: Vec<u8>, session: u64, end: u64 },
     Exited { pane_id: String, code: Option<u32> },
+}
+
+/// Recent output of a Pane's current session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Backlog {
+    pub data: Vec<u8>,
+    pub session: u64,
+    /// Bytes the session has written so far; `data` ends exactly there.
+    pub end: u64,
 }
 
 /// Discovers installed shells on Linux/macOS/Windows via `ToolResolver`.
@@ -259,7 +272,7 @@ impl HistoryWriter {
 
 struct ActivePty {
     master: Box<dyn MasterPty + Send>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    input: Arc<PtyInput>,
     child: Box<dyn Child + Send + Sync>,
     pid: Option<u32>,
     generation: u64,
@@ -270,7 +283,7 @@ struct ActivePty {
 pub struct PtyRegistry {
     tx: mpsc::UnboundedSender<PtyEvent>,
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
-    backlogs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    backlogs: Arc<Mutex<HashMap<String, Backlog>>>,
     history_dir: Option<PathBuf>,
     next_generation: Arc<AtomicU64>,
 }
@@ -343,7 +356,7 @@ impl PtyRegistry {
         let _ = self.close(&config.pane_id);
         {
             let mut backlogs = self.backlogs.lock().expect("pty backlogs lock");
-            backlogs.insert(config.pane_id.clone(), Vec::new());
+            backlogs.insert(config.pane_id.clone(), Backlog::default());
         }
 
         let pty_system = native_pty_system();
@@ -380,15 +393,8 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let pid = child.process_id();
-        let mut reader = match pair.master.try_clone_reader().context("cloning PTY reader") {
-            Ok(r) => r,
-            Err(err) => {
-                kill_child_and_group(&mut *child, pid);
-                return Err(err);
-            }
-        };
-        let writer = match pair.master.take_writer().context("taking PTY writer") {
-            Ok(w) => Arc::new(Mutex::new(w)),
+        let (mut reader, input) = match open_master_io(&*pair.master) {
+            Ok(io) => io,
             Err(err) => {
                 kill_child_and_group(&mut *child, pid);
                 return Err(err);
@@ -402,7 +408,7 @@ impl PtyRegistry {
                 config.pane_id.clone(),
                 ActivePty {
                     master: pair.master,
-                    writer,
+                    input,
                     child,
                     pid,
                     generation,
@@ -434,6 +440,7 @@ impl PtyRegistry {
             .name(format!("pty-reader-{pane_id}"))
             .spawn(move || {
                 let mut buf = [0u8; 4096];
+                let mut end = 0u64;
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
@@ -447,10 +454,13 @@ impl PtyRegistry {
                                 break;
                             }
                             let chunk = &buf[..n];
+                            end += n as u64;
                             {
                                 let mut map = backlogs.lock().expect("pty backlogs lock");
                                 if let Some(entry) = map.get_mut(&pane_id) {
-                                    append_capped_backlog(entry, chunk, MAX_BACKLOG_BYTES);
+                                    append_capped_backlog(&mut entry.data, chunk, MAX_BACKLOG_BYTES);
+                                    entry.session = generation;
+                                    entry.end = end;
                                 }
                             }
                             if let Some(h) = history.as_mut()
@@ -462,6 +472,8 @@ impl PtyRegistry {
                             let _ = tx.send(PtyEvent::Output {
                                 pane_id: pane_id.clone(),
                                 data: chunk.to_vec(),
+                                session: generation,
+                                end,
                             });
                         }
                     }
@@ -505,18 +517,20 @@ impl PtyRegistry {
     }
 
     /// Writes raw input bytes to the PTY associated with `pane_id`.
+    ///
+    /// Waits while the program is not reading, so call it off the UI thread. Fails once the
+    /// **Pane** is closed or the program has exited.
     pub fn write(&self, pane_id: &str, data: &[u8]) -> anyhow::Result<()> {
-        let writer = {
+        let input = {
             let map = self.sessions.lock().expect("pty registry lock");
             let Some(active) = map.get(pane_id) else {
                 anyhow::bail!("no active PTY for pane '{pane_id}'");
             };
-            Arc::clone(&active.writer)
+            Arc::clone(&active.input)
         };
-        let mut guard = writer.lock().expect("pty writer lock");
-        guard.write_all(data)?;
-        guard.flush()?;
-        Ok(())
+        input
+            .write_all(data)
+            .with_context(|| format!("writing to pane '{pane_id}'"))
     }
 
     /// Process id of the child running in `pane_id`, if it is active and the id is known.
@@ -552,10 +566,13 @@ impl PtyRegistry {
 
     /// Returns buffered output emitted so far for `pane_id` (bounded to `MAX_BACKLOG_BYTES`).
     #[must_use]
-    pub fn backlog(&self, pane_id: &str) -> Vec<u8> {
+    pub fn backlog(&self, pane_id: &str) -> Backlog {
         let map = self.backlogs.lock().expect("pty backlogs lock");
         map.get(pane_id)
-            .map(|b| b[b.len().saturating_sub(MAX_BACKLOG_BYTES)..].to_vec())
+            .map(|b| Backlog {
+                data: b.data[b.data.len().saturating_sub(MAX_BACKLOG_BYTES)..].to_vec(),
+                ..*b
+            })
             .unwrap_or_default()
     }
 
@@ -570,6 +587,7 @@ impl PtyRegistry {
             backlogs.remove(pane_id);
         }
         if let Some(mut active) = removed {
+            active.input.cancel();
             kill_child_and_group(&mut *active.child, active.pid);
             true
         } else {
@@ -685,6 +703,30 @@ fn linux_pid_is_zombie(pid_str: &str) -> bool {
         return false;
     };
     matches!(after_comm.split_whitespace().next(), Some("Z" | "X" | "x"))
+}
+
+/// Opens both directions of a PTY master.
+fn open_master_io(master: &(dyn MasterPty + Send)) -> anyhow::Result<(Box<dyn Read + Send>, Arc<PtyInput>)> {
+    #[cfg(unix)]
+    {
+        use input::unix::{BlockingReader, Readiness, set_nonblocking};
+
+        let fd = master.as_raw_fd().context("PTY master has no file descriptor")?;
+        set_nonblocking(fd).context("making PTY non-blocking")?;
+        let reader = BlockingReader {
+            inner: master.try_clone_reader().context("cloning PTY reader")?,
+            ready: Readiness::of(fd).context("watching PTY output")?,
+        };
+        let writer = master.take_writer().context("taking PTY writer")?;
+        let ready = Readiness::of(fd).context("watching PTY input")?;
+        Ok((Box::new(reader), Arc::new(PtyInput::new(writer, ready))))
+    }
+    #[cfg(not(unix))]
+    {
+        let reader = master.try_clone_reader().context("cloning PTY reader")?;
+        let writer = master.take_writer().context("taking PTY writer")?;
+        Ok((reader, Arc::new(PtyInput::new(writer))))
+    }
 }
 
 /// Kills the child process and, on Unix, its entire process group (which `portable-pty` created
@@ -827,7 +869,7 @@ mod tests {
         let mut saw_output = false;
         loop {
             match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                     saw_output = true;
                     if data.windows(4).any(|w| w == b"[6n") {
                         let _ = reg.write(&pane_id, b"[1;1R");
@@ -937,7 +979,7 @@ mod tests {
         let reg = PtyRegistry::with_history_dir(tx, blocker);
         reg.spawn(echo_config("p2")).unwrap();
         assert!(rt().block_on(wait_exit(&reg, &mut rx)));
-        assert!(String::from_utf8_lossy(&reg.backlog("p2")).contains("hello"));
+        assert!(String::from_utf8_lossy(&reg.backlog("p2").data).contains("hello"));
     }
 
     #[test]
@@ -961,9 +1003,9 @@ mod tests {
             let mut m = reg.backlogs.lock().unwrap();
             let mut v = vec![b'a'; MAX_BACKLOG_BYTES + 1000];
             v.extend_from_slice(b"tail");
-            m.insert("p".into(), v);
+            m.insert("p".into(), Backlog { data: v, ..Backlog::default() });
         }
-        let b = reg.backlog("p");
+        let b = reg.backlog("p").data;
         assert_eq!(b.len(), MAX_BACKLOG_BYTES);
         assert!(b.ends_with(b"tail"));
     }
@@ -978,7 +1020,7 @@ mod tests {
         rt().block_on(async {
             for _ in 0..200 {
                 match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
-                    Ok(Some(PtyEvent::Output { pane_id, data })) => {
+                    Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                         if data.windows(4).any(|w| w == b"[6n") {
                             let _ = reg.write(&pane_id, b"[1;1R");
                         }

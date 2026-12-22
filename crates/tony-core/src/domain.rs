@@ -136,6 +136,9 @@ pub struct Pane {
     /// Claude conversation id this Pane always resumes (agent Panes only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session_id: Option<String>,
+    /// What the Pane had open: an editor's file path, a terminal's shell id or a web address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 /// Screen edge for a Kitty `os-window-dock`.

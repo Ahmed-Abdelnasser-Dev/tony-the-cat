@@ -389,6 +389,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                     role: PaneRole::Shell,
                     kitty_window_id: None,
                     agent_session_id: None,
+                    target: None,
                     cwd: Some(root_dir.clone()),
                 }]
             } else {
@@ -401,6 +402,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                         role: PaneRole::Shell,
                         kitty_window_id: Some(p.id),
                         agent_session_id: None,
+                        target: None,
                         cwd: p.cwd.or_else(|| Some(root_dir.clone())),
                     })
                     .collect()
@@ -451,6 +453,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                     role: PaneRole::Shell,
                     kitty_window_id: Some(win_id),
                     agent_session_id: None,
+                    target: None,
                     cwd: Some(root_dir),
                 }],
             }
@@ -524,6 +527,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                 role: PaneRole::Shell,
                 kitty_window_id: None,
                 agent_session_id: None,
+                target: None,
                 cwd: Some(ws.root_dir.clone()),
             });
         }
@@ -633,6 +637,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                 role: PaneRole::Shell,
                 kitty_window_id: None,
                 agent_session_id: None,
+                target: None,
                 cwd: Some(expanded),
             }],
         };
@@ -836,6 +841,7 @@ impl<K: KittyPort> DaemonEngine<K> {
             role,
             kitty_window_id: Some(wid),
             agent_session_id: None,
+            target: None,
             cwd: Some(cwd),
         });
         self.active_workspace_id = Some(workspace_id);
@@ -1147,6 +1153,7 @@ impl<K: KittyPort> DaemonEngine<K> {
                         role: PaneRole::Shell,
                         kitty_window_id: Some(snap.id),
                         agent_session_id: None,
+                        target: None,
                         cwd: snap.cwd.clone(),
                     });
                 }

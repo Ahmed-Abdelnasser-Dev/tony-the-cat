@@ -105,9 +105,21 @@ impl PaneKind {
         }
     }
 
-    fn from_core_role(role: &PaneRole) -> Self {
+    /// What must survive a restart besides the role; see [`Pane::target`].
+    fn to_target(&self) -> Option<String> {
+        match self {
+            Self::Terminal { shell_id } => shell_id.clone(),
+            // A path that is not UTF-8 cannot be written to TOML; the Pane then opens empty.
+            Self::Editor { file_path } => file_path.as_deref().and_then(Path::to_str).map(str::to_owned),
+            Self::Webpage { url } => Some(url.clone()),
+            Self::Agent { .. } | Self::Files | Self::System => None,
+        }
+    }
+
+    fn from_core(role: &PaneRole, target: Option<&str>) -> Self {
+        let target = target.map(str::to_owned);
         match role {
-            PaneRole::Shell | PaneRole::Chrome => Self::Terminal { shell_id: None },
+            PaneRole::Shell | PaneRole::Chrome => Self::Terminal { shell_id: target },
             PaneRole::Claude => Self::Agent {
                 agent: AgentKind::Claude,
             },
@@ -123,10 +135,10 @@ impl PaneKind {
             PaneRole::OpenCode => Self::Agent {
                 agent: AgentKind::OpenCode,
             },
-            PaneRole::Editor => Self::Editor { file_path: None },
+            PaneRole::Editor => Self::Editor { file_path: target.map(PathBuf::from) },
             PaneRole::Resources => Self::System,
             PaneRole::Browser => Self::Webpage {
-                url: "http://localhost:5173".into(),
+                url: target.unwrap_or_else(|| "http://localhost:5173".into()),
             },
             PaneRole::Custom(tag) if tag == "files" => Self::Files,
             PaneRole::Custom(_) => Self::Terminal { shell_id: None },
@@ -215,7 +227,7 @@ impl CockpitManager {
                     .map(|p| DesktopPane {
                         id: p.id,
                         title: p.title,
-                        kind: PaneKind::from_core_role(&p.role),
+                        kind: PaneKind::from_core(&p.role, p.target.as_deref()),
                         cwd: p.cwd,
                         running: false,
                         needs_attention: false,
@@ -297,7 +309,10 @@ impl CockpitManager {
             last_split_layout,
             next_id,
         };
-        manager.persist()?;
+        // Not a load failure: the settings were read fine, and the next change reports the problem.
+        if let Err(err) = manager.persist() {
+            eprintln!("tony-the-cat: could not write settings: {err}");
+        }
         Ok(manager)
     }
 
@@ -330,6 +345,7 @@ impl CockpitManager {
                         kitty_window_id: None,
                         cwd: p.cwd.clone(),
                         agent_session_id: p.agent_session_id.clone(),
+                        target: p.kind.to_target(),
                     })
                     .collect(),
             })
@@ -1227,7 +1243,9 @@ mod agent_spawn_tests {
 
     #[test]
     fn terminal_path_contains_resolver_discovery_directories() {
-        let discovered = PathBuf::from(r"C:\Users\Jane\.opencode\bin");
+        // A real path of this platform: `:` separates PATH entries on Linux.
+        let dir = tempfile::tempdir().unwrap();
+        let discovered = dir.path().join(".opencode").join("bin");
         let resolver = SystemToolResolver::with_paths_and_env(
             vec![discovered.clone()],
             HashMap::new(),

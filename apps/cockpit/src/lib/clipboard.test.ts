@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../types";
-import { readClipboardText, writeClipboardText } from "./clipboard";
+import { readPaste, writeClipboardText } from "./clipboard";
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
@@ -8,7 +8,7 @@ vi.mock("../types", async (importOriginal) => {
     ...mod,
     api: {
       ...mod.api,
-      clipboardReadText: vi.fn(),
+      clipboardReadPaste: vi.fn(),
       clipboardWriteText: vi.fn(),
     },
   };
@@ -29,36 +29,23 @@ describe("clipboard helper", () => {
     });
   });
 
-  it("prefers Tauri native clipboard over navigator.clipboard", async () => {
-    vi.mocked(api.clipboardReadText).mockResolvedValueOnce("from-tauri");
+  it("prefers the native clipboard for writing", async () => {
     vi.mocked(api.clipboardWriteText).mockResolvedValueOnce(undefined);
-
-    expect(await readClipboardText()).toBe("from-tauri");
     await writeClipboardText("to-tauri");
-
     expect(api.clipboardWriteText).toHaveBeenCalledWith("to-tauri");
-    expect(webRead).not.toHaveBeenCalled();
     expect(webWrite).not.toHaveBeenCalled();
   });
 
-  it("falls back to navigator.clipboard when Tauri IPC fails", async () => {
-    vi.mocked(api.clipboardReadText).mockRejectedValueOnce(new Error("no tauri"));
+  it("falls back to navigator.clipboard when a native write fails", async () => {
     vi.mocked(api.clipboardWriteText).mockRejectedValueOnce(new Error("no tauri"));
-    webRead.mockResolvedValueOnce("from-web");
     webWrite.mockResolvedValueOnce(undefined);
-
-    expect(await readClipboardText()).toBe("from-web");
     await writeClipboardText("to-web");
     expect(webWrite).toHaveBeenCalledWith("to-web");
   });
 
-  it("throws when both native and web clipboard are unavailable", async () => {
-    vi.mocked(api.clipboardReadText).mockRejectedValueOnce(new Error("no tauri"));
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: undefined,
-    });
-
-    await expect(readClipboardText()).rejects.toThrow(/unavailable/i);
+  it("reports a failed read instead of asking the webview for its clipboard", async () => {
+    vi.mocked(api.clipboardReadPaste).mockRejectedValueOnce(new Error("busy"));
+    await expect(readPaste(true)).rejects.toThrow("busy");
+    expect(webRead).not.toHaveBeenCalled();
   });
 });

@@ -19,6 +19,7 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, Url, Webview, WebviewUrl,
 };
 
+use crate::browser_keys::BrowserKeys;
 use crate::browser_store::sanitize_favicon_url;
 use crate::memory::{LifecycleState, MemoryManager, ResourceId, ResourceKind};
 
@@ -36,6 +37,9 @@ pub const FIND_RESULT_EVENT: &str = "browser-find-result";
 pub const TAB_SLEPT_EVENT: &str = "browser-tab-slept";
 /// Event emitted to the `main` webview when a global Cockpit shortcut is pressed inside a child browser webview.
 pub const SHORTCUT_EVENT: &str = "browser-shortcut";
+
+/// Event emitted to the `main` webview when a browser tab receives the keyboard.
+pub const FOCUSED_EVENT: &str = "browser-focused";
 
 const LABEL_PREFIX: &str = "browser-";
 const TAB_SEPARATOR: &str = "__";
@@ -65,77 +69,6 @@ const INITIALIZATION_SCRIPT: &str = r#"(() => {
       }
     } catch (_) {}
   };
-
-  const isGlobalShortcut = (e) => {
-    const keyLower = (e.key || "").toLowerCase();
-    const code = e.code || "";
-    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || code === "Tab")) return true;
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (code === "KeyK" || keyLower === "k")) return true;
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (code === "KeyB" || keyLower === "b")) return true;
-    if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
-      if (
-        e.key === "ArrowLeft" || code === "ArrowLeft" ||
-        e.key === "ArrowRight" || code === "ArrowRight" ||
-        e.key === "ArrowUp" || code === "ArrowUp" ||
-        e.key === "ArrowDown" || code === "ArrowDown" ||
-        e.key === "[" || code === "BracketLeft" ||
-        e.key === "]" || code === "BracketRight" ||
-        code === "KeyR" || keyLower === "r" ||
-        code === "KeyF" || keyLower === "f" ||
-        /^(?:Digit|Numpad)[1-9]$/.test(code) ||
-        /^[1-9]$/.test(e.key || "")
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  let forwardedCtrlTab = false;
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (!isGlobalShortcut(e)) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || e.code === "Tab")) {
-        forwardedCtrlTab = true;
-      }
-      postMsg({
-        type: "shortcut",
-        event_type: "keydown",
-        key: String(e.key || "").slice(0, 64),
-        code: String(e.code || "").slice(0, 64),
-        ctrl_key: Boolean(e.ctrlKey),
-        shift_key: Boolean(e.shiftKey),
-        alt_key: Boolean(e.altKey),
-        meta_key: Boolean(e.metaKey),
-        repeat: Boolean(e.repeat),
-      });
-    },
-    true
-  );
-  window.addEventListener(
-    "keyup",
-    (e) => {
-      if (!forwardedCtrlTab) return;
-      if (e.key === "Control" || e.code === "ControlLeft" || e.code === "ControlRight" || !e.ctrlKey) {
-        forwardedCtrlTab = false;
-        postMsg({
-          type: "shortcut",
-          event_type: "keyup",
-          key: String(e.key || "").slice(0, 64),
-          code: String(e.code || "").slice(0, 64),
-          ctrl_key: Boolean(e.ctrlKey),
-          shift_key: Boolean(e.shiftKey),
-          alt_key: Boolean(e.altKey),
-          meta_key: Boolean(e.metaKey),
-          repeat: false,
-        });
-      }
-    },
-    true
-  );
 
   if (window.top !== window.self) return;
   let lastHref = null;
@@ -248,6 +181,12 @@ pub struct BrowserFindResultPayload {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserTabSleptPayload {
+    pub pane_id: String,
+    pub tab_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserFocusedPayload {
     pub pane_id: String,
     pub tab_id: String,
 }
@@ -401,28 +340,43 @@ fn thaw_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
 enum WebMessage {
     Favicon { href: String },
     FindResult { active_match: u32, total_matches: u32 },
-    Shortcut {
-        event_type: String,
-        key: String,
-        #[serde(default)]
-        code: String,
-        #[serde(default)]
-        ctrl_key: bool,
-        #[serde(default)]
-        shift_key: bool,
-        #[serde(default)]
-        alt_key: bool,
-        #[serde(default)]
-        meta_key: bool,
-        #[serde(default)]
-        repeat: bool,
-    },
 }
 
 pub fn focus_main_webview<R: Runtime>(app: &AppHandle<R>) {
     if let Some(main) = app.get_webview("main") {
         let _ = main.set_focus();
     }
+}
+
+/// Hands a shortcut to the main UI. A key press also hands over the keyboard, so the UI sees the
+/// keys that follow.
+fn forward_shortcut<R: Runtime>(app: &AppHandle<R>, payload: BrowserShortcutPayload) {
+    let is_release = payload.event_type == "keyup";
+    let sent = app.emit_to("main", SHORTCUT_EVENT, payload);
+    let log = |step: &str| {
+        if let Some(keys) = app.try_state::<BrowserKeys>() {
+            keys.log(step, "");
+        }
+    };
+    log(if sent.is_ok() { "sent" } else { "send failed" });
+    if is_release {
+        // The key press already moved the keyboard.
+        return;
+    }
+    // Not now: moving focus inside a native key callback re-enters the webview.
+    // `run_on_main_thread` would run at once here, because this already is the main thread.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let moved = app.get_webview("main").is_some_and(|main| main.set_focus().is_ok());
+        if let Some(keys) = app.try_state::<BrowserKeys>() {
+            keys.log(if moved { "focus moved" } else { "focus failed" }, "");
+        }
+    });
+}
+
+fn notify_focused<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
+    let payload = BrowserFocusedPayload { pane_id: pane_id.to_string(), tab_id: tab_id.to_string() };
+    let _ = app.emit_to("main", FOCUSED_EVENT, payload);
 }
 
 fn sanitize_label_part(raw: &str) -> String {
@@ -592,38 +546,6 @@ fn handle_web_message<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &st
                 },
             );
         }
-        WebMessage::Shortcut {
-            event_type,
-            key,
-            code,
-            ctrl_key,
-            shift_key,
-            alt_key,
-            meta_key,
-            repeat,
-        } => {
-            if !matches!(event_type.as_str(), "keydown" | "keyup") {
-                return;
-            }
-            if key.len() > 64 || code.len() > 64 {
-                return;
-            }
-            focus_main_webview(app);
-            let _ = app.emit_to(
-                "main",
-                SHORTCUT_EVENT,
-                BrowserShortcutPayload {
-                    event_type,
-                    key,
-                    code,
-                    ctrl_key,
-                    shift_key,
-                    alt_key,
-                    meta_key,
-                    repeat,
-                },
-            );
-        }
     }
 }
 
@@ -670,6 +592,8 @@ fn create<R: Runtime>(
     let popup_tab = tab_id.to_string();
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        // A new page must not take the keyboard; `browser_focus` gives it one when it should.
+        .focused(false)
         .initialization_script(INITIALIZATION_SCRIPT)
         .on_navigation(|url| matches!(url.scheme(), "http" | "https"))
         .on_document_title_changed(move |webview, title| {
@@ -873,6 +797,23 @@ pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Re
     };
     focus_main_webview(&app);
     res
+}
+
+/// Gives the keyboard to the main UI, taking it from any web page.
+#[tauri::command]
+pub async fn focus_cockpit(app: AppHandle) {
+    focus_main_webview(&app);
+}
+
+/// Gives the keyboard to a web page that is showing.
+#[tauri::command]
+pub async fn browser_focus(app: AppHandle, pane_id: String, tab_id: String) -> Result<(), String> {
+    // After any show or hide that is still running, since those move the focus too.
+    let _guard = SHOW_LOCK.lock().await;
+    match webview_for(&app, &pane_id, &tab_id) {
+        Some(webview) => webview.set_focus().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -1218,6 +1159,7 @@ pub fn close_for_panes<R: Runtime>(app: &AppHandle<R>, pane_ids: Vec<String>) {
 
 #[cfg(windows)]
 mod win_hooks {
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -1242,13 +1184,19 @@ mod win_hooks {
         COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
         COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+        COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
         ICoreWebView2, ICoreWebView2_3, ICoreWebView2_8, ICoreWebView2_19,
-        ICoreWebView2Controller,
+        ICoreWebView2AcceleratorKeyPressedEventArgs, ICoreWebView2Controller,
     };
     use webview2_com::{
-        HistoryChangedEventHandler, NavigationCompletedEventHandler,
+        AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
+        NavigationCompletedEventHandler,
         NavigationStartingEventHandler, TrySuspendCompletedHandler,
         WebMessageReceivedEventHandler, take_pwstr,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT,
     };
     use windows_core::{BOOL, Interface, PWSTR};
 
@@ -1307,8 +1255,10 @@ mod win_hooks {
 
     use super::{
         BrowserLoadErrorPayload, BrowserNavPayload, LOAD_ERROR_EVENT, NAV_EVENT, NavCaps,
-        classify_error_code, handle_web_message,
+        classify_error_code, forward_shortcut, handle_web_message, notify_focused,
     };
+    use crate::browser_keys::{BrowserKeys, HeldShortcut, KeyPress, char_from_vk, code_from_scan, key_name};
+    use tauri::Manager;
 
     unsafe fn query_nav_caps(core: &ICoreWebView2, caps: &NavCaps) -> (bool, bool) {
         let mut can_back = BOOL::default();
@@ -1382,6 +1332,77 @@ mod win_hooks {
         }
     }
 
+    /// The key and whether it went down.
+    unsafe fn key_press(
+        args: &ICoreWebView2AcceleratorKeyPressedEventArgs,
+    ) -> windows_core::Result<(KeyPress, bool)> {
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut vk = 0;
+        let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut vk)?;
+            args.PhysicalKeyStatus(&mut status)?;
+        }
+        let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+        let ctrl = down(VK_CONTROL.0);
+        let code = code_from_scan(status.ScanCode, status.IsExtendedKey.as_bool()).unwrap_or_default();
+        let press = KeyPress {
+            ctrl,
+            alt: down(VK_MENU.0),
+            shift: down(VK_SHIFT.0),
+            meta: down(VK_LWIN.0) || down(VK_RWIN.0),
+            // AltGr arrives as Ctrl plus the right Alt key.
+            alt_graph: ctrl && down(VK_RMENU.0),
+            repeat: status.WasKeyDown.as_bool(),
+            code: code.to_string(),
+            key: key_name(code, char_from_vk(vk)),
+        };
+        let is_down = kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+            || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+        Ok((press, is_down))
+    }
+
+    /// Runs before the page sees the key, whatever state the page is in.
+    fn attach_keys<R: Runtime>(
+        controller: &ICoreWebView2Controller,
+        app: &AppHandle<R>,
+        pane_id: &str,
+        tab_id: &str,
+    ) {
+        let held = Rc::new(HeldShortcut::default());
+        let key_app = app.clone();
+        let key_held = Rc::clone(&held);
+        let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
+            let (Some(args), Some(keys)) = (args, key_app.try_state::<BrowserKeys>()) else {
+                return Ok(());
+            };
+            let (press, is_down) = unsafe { key_press(&args) }?;
+            if is_down {
+                if let Some(payload) = keys.press(&key_held, &press) {
+                    unsafe { args.SetHandled(true) }?;
+                    forward_shortcut(&key_app, payload);
+                }
+            } else if let Some(payload) = keys.release(&key_held, &press) {
+                forward_shortcut(&key_app, payload);
+            }
+            Ok(())
+        }));
+
+        let (focus_app, pane_id, tab_id) = (app.clone(), pane_id.to_string(), tab_id.to_string());
+        let focus_handler = FocusChangedEventHandler::create(Box::new(move |_sender, _args| {
+            held.clear();
+            notify_focused(&focus_app, &pane_id, &tab_id);
+            Ok(())
+        }));
+
+        let (mut key_token, mut focus_token) = (0i64, 0i64);
+        unsafe {
+            let _ = controller.add_AcceleratorKeyPressed(&key_handler, &mut key_token);
+            let _ = controller.add_GotFocus(&focus_handler, &mut focus_token);
+        }
+    }
+
     pub fn attach<R: Runtime>(
         controller: &ICoreWebView2Controller,
         app: AppHandle<R>,
@@ -1389,6 +1410,8 @@ mod win_hooks {
         tab_id: String,
         caps: Arc<NavCaps>,
     ) {
+        attach_keys(controller, &app, &pane_id, &tab_id);
+
         let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
             return;
         };
@@ -1520,9 +1543,13 @@ mod win_hooks {
 
 #[cfg(target_os = "linux")]
 mod linux_hooks {
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
 
+    use gtk::gdk::{EventKey, ModifierType};
+    use gtk::glib::Propagation;
+    use gtk::prelude::WidgetExt;
     use tauri::{AppHandle, Emitter, Runtime};
     use webkit2gtk::{
         FindControllerExt, LoadEvent, UserContentManagerExt, WebView, WebViewExt,
@@ -1531,10 +1558,60 @@ mod linux_hooks {
     use super::{
         BrowserFindResultPayload, BrowserLoadErrorPayload, BrowserNavPayload, ErrorCategory,
         FIND_RESULT_EVENT, LOAD_ERROR_EVENT, NAV_EVENT, NavCaps, classify_error_code,
-        handle_web_message, tab_resource_id, workspace_of_pane,
+        forward_shortcut, handle_web_message, notify_focused, tab_resource_id, workspace_of_pane,
     };
+    use crate::browser_keys::{BrowserKeys, HeldShortcut, KeyPress, code_from_evdev, key_name};
     use crate::memory::MemoryManager;
     use tauri::Manager;
+
+    fn key_press(ev: &EventKey) -> KeyPress {
+        let state = ev.state();
+        let code = ev.hardware_keycode().checked_sub(8).and_then(code_from_evdev).unwrap_or_default();
+        KeyPress {
+            ctrl: state.contains(ModifierType::CONTROL_MASK),
+            alt: state.contains(ModifierType::MOD1_MASK),
+            shift: state.contains(ModifierType::SHIFT_MASK),
+            meta: state.intersects(ModifierType::SUPER_MASK | ModifierType::MOD4_MASK),
+            alt_graph: state.contains(ModifierType::MOD5_MASK),
+            // GTK does not say. The keyboard moves to the main UI long before a key repeats.
+            repeat: false,
+            code: code.to_string(),
+            key: key_name(code, ev.keyval().to_unicode()),
+        }
+    }
+
+    /// Runs before the page sees the key, whatever state the page is in.
+    fn attach_keys<R: Runtime>(inner: &WebView, app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
+        let held = Rc::new(HeldShortcut::default());
+
+        let (press_app, press_held) = (app.clone(), Rc::clone(&held));
+        inner.connect_key_press_event(move |_wv, ev| {
+            let keys = press_app.try_state::<BrowserKeys>();
+            match keys.and_then(|k| k.press(&press_held, &key_press(ev))) {
+                Some(payload) => {
+                    forward_shortcut(&press_app, payload);
+                    Propagation::Stop
+                }
+                None => Propagation::Proceed,
+            }
+        });
+
+        let (release_app, release_held) = (app.clone(), Rc::clone(&held));
+        inner.connect_key_release_event(move |_wv, ev| {
+            let keys = release_app.try_state::<BrowserKeys>();
+            if let Some(payload) = keys.and_then(|k| k.release(&release_held, &key_press(ev))) {
+                forward_shortcut(&release_app, payload);
+            }
+            Propagation::Proceed
+        });
+
+        let (focus_app, pane_id, tab_id) = (app.clone(), pane_id.to_string(), tab_id.to_string());
+        inner.connect_focus_in_event(move |_wv, _ev| {
+            held.clear();
+            notify_focused(&focus_app, &pane_id, &tab_id);
+            Propagation::Proceed
+        });
+    }
 
     pub fn attach<R: Runtime>(
         inner: &WebView,
@@ -1543,6 +1620,8 @@ mod linux_hooks {
         tab_id: String,
         caps: Arc<NavCaps>,
     ) {
+        attach_keys(inner, &app, &pane_id, &tab_id);
+
         let lc_app = app.clone();
         let lc_pane = pane_id.clone();
         let lc_tab = tab_id.clone();
@@ -1811,6 +1890,8 @@ mod gtk_layer {
             let vbox = child.parent()?.downcast::<gtk::Box>().ok()?;
             let child_widget = child.upcast_ref::<gtk::Widget>();
             let main = vbox.children().into_iter().find(|w| w != child_widget)?;
+            // Moving a widget to another parent drops its focus.
+            let main_had_focus = main.is_focus();
             let overlay = gtk::Overlay::new();
             overlay.connect_get_child_position(|_overlay, widget| {
                 let key = widget_key(widget);
@@ -1820,6 +1901,17 @@ mod gtk_layer {
             overlay.add(&main);
             vbox.pack_start(&overlay, true, true, 0);
             overlay.show_all();
+            if main_had_focus {
+                main.grab_focus();
+            }
+            // GTK windows move the focus to the next widget on Ctrl+Tab, even when the main UI
+            // handled the key. That gave the keyboard to the web page and closed the Workspace
+            // switcher. The webviews manage their own focus, so nothing else needs this.
+            if let Some(window) = overlay.toplevel() {
+                window.connect_move_focus(|window, _direction| {
+                    window.stop_signal_emission_by_name("move-focus");
+                });
+            }
             *slot.borrow_mut() = Some(overlay.clone());
             Some(overlay)
         })
@@ -1985,30 +2077,5 @@ mod tests {
         caps.failed.store(false, Ordering::Relaxed);
         caps.loading.store(true, Ordering::Relaxed);
         assert!(!caps.failed.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn shortcut_web_message_deserializes_from_child_webview() {
-        let raw = r#"{"type":"shortcut","event_type":"keydown","key":"k","code":"KeyK","ctrl_key":true,"shift_key":false,"alt_key":false,"meta_key":false,"repeat":false}"#;
-        let msg: WebMessage = serde_json::from_str(raw).expect("valid shortcut web message");
-        match msg {
-            WebMessage::Shortcut {
-                event_type,
-                key,
-                code,
-                ctrl_key,
-                shift_key,
-                alt_key,
-                meta_key,
-                repeat,
-            } => {
-                assert_eq!(event_type, "keydown");
-                assert_eq!(key, "k");
-                assert_eq!(code, "KeyK");
-                assert!(ctrl_key);
-                assert!(!shift_key && !alt_key && !meta_key && !repeat);
-            }
-            _ => panic!("expected WebMessage::Shortcut"),
-        }
     }
 }

@@ -43,7 +43,7 @@ async fn spawns_cmd_shim_from_path_with_spaces_through_cmd_exe() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
-            Ok(Some(PtyEvent::Output { pane_id, data })) => {
+            Ok(Some(PtyEvent::Output { pane_id, data, .. })) => {
                 answer_cursor_position_request(&registry, &pane_id, &data);
                 collected.push_str(&String::from_utf8_lossy(&data));
             }

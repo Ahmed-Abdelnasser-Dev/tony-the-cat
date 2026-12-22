@@ -4639,6 +4639,7 @@ name = "tony-pty"
 version = "0.2.8"
 dependencies = [
  "anyhow",
+ "libc",
  "portable-pty",
  "serde",
  "sysinfo",
@@ -4652,9 +4653,11 @@ name = "tony-the-cat-desktop"
 version = "0.2.8"
 dependencies = [
  "anyhow",
+ "arboard",
  "base64 0.22.1",
  "dirs",
  "gtk",
+ "png",
  "serde",
  "serde_json",
  "sysinfo",
@@ -4672,6 +4675,7 @@ dependencies = [
  "uuid",
  "webkit2gtk",
  "webview2-com",
+ "windows",
  "windows-core",
 ]
 

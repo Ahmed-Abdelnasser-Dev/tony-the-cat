@@ -13,5 +13,6 @@ This replaces the previous `<iframe>` routed through a local `curl` proxy (`web_
 - On Linux, Tauri packs child webviews into the window's vertical `GtkBox`, which stacks them. `browser.rs` moves the main webview and every browser webview into a `GtkOverlay` and positions children with margins.
 - Browser webviews get no IPC: the `default` capability is scoped to the `main` webview label.
 - `target=_blank` and `window.open` emit `browser-new-tab-requested` to `main` so the **Pane** opens a new tab in the same **Pane** (keyed by `(pane_id, tab_id)`) instead of opening native popups.
-- Keyboard focus inside a browser webview stays there; Cockpit shortcuts work again after clicking the Cockpit UI.
+- A focused browser webview gets the keys before the Cockpit does. `browser_keys.rs` holds the current shortcuts, and native handlers (`AcceleratorKeyPressed` on Windows, `key-press-event` on Linux) catch them before the page sees them, send `browser-shortcut` to `main`, then move the keyboard to the main webview. Every other key stays with the page.
+- GTK's own Ctrl+Tab binding (`move-focus`) is turned off for the window. It moved the keyboard to a visible page while the main UI was handling the same key.
 - A browser webview lives as long as its Pane: it is hidden when the Pane unmounts (Workspace switch) and closed when the Pane or Workspace is removed. (Superseded by ADR 0006: hidden tabs are frozen and later put to sleep by the memory policy.)

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Chord } from "./lib/shortcuts";
 
 export type AgentKind = "claude" | "gemini" | "codex" | "ollama" | "opencode";
 export type LayoutPreset = "split70_30" | "split50_50" | "focus";
@@ -140,8 +141,18 @@ export interface OpenPaneResult {
 export interface EnsurePtyResult {
   started: boolean;
   backlog_b64: string;
+  /** Session and byte position where the backlog ends. */
+  backlog_session?: number;
+  backlog_end?: number;
   restored_b64: string;
 }
+
+/** What the clipboard holds, as something that can be pasted. */
+export type PasteContent =
+  | { kind: "files"; paths: string[] }
+  | { kind: "text"; text: string }
+  | { kind: "image"; path: string }
+  | { kind: "empty" };
 
 /** Logical (CSS px) rectangle of a native browser webview inside the main window. */
 export type BrowserBounds = { x: number; y: number; width: number; height: number };
@@ -295,10 +306,22 @@ export interface DeactivateWorkspaceResult {
   blockers: IdleBlocker[];
 }
 
-export type BrowserTabSleptPayload = {
+export type BrowserTabRef = {
   pane_id: string;
   tab_id: string;
 };
+
+export type LineEnding = "lf" | "crlf";
+
+/** A file as the Text Editor sees it: `content` always uses `\n`. */
+export interface TextFile {
+  content: string;
+  version: string;
+  line_ending: LineEnding;
+  mixed_endings: boolean;
+}
+
+export type SaveOutcome = { status: "saved"; version: string } | { status: "conflict" };
 
 export interface DraftLoad {
   content: string;
@@ -306,6 +329,8 @@ export interface DraftLoad {
 }
 
 export const api = {
+  /** Something the user should know from before the window opened. Returned once. */
+  takeStartupNotice: () => invoke<string | null>("take_startup_notice"),
   getBootstrapState: () => invoke<BootstrapSnapshot>("get_bootstrap_state"),
   ensurePtyStarted: (paneId: string, cols: number, rows: number) =>
     invoke<EnsurePtyResult>("ensure_pty_started", { paneId, cols, rows }),
@@ -315,7 +340,9 @@ export const api = {
     invoke<void>("pty_resize", { paneId, cols, rows }),
   ptyHasActiveChild: (paneId: string) =>
     invoke<boolean>("pty_has_active_child", { paneId }),
-  clipboardReadText: () => invoke<string>("clipboard_read_text"),
+  clipboardReadPaste: (images: boolean) =>
+    invoke<PasteContent>("clipboard_read_paste", { images }),
+  revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   clipboardWriteText: (text: string) =>
     invoke<void>("clipboard_write_text", { text }),
   pickWorkspaceFolder: () => invoke<string | null>("pick_workspace_folder"),
@@ -443,10 +470,20 @@ export const api = {
     listen<BrowserLoadErrorPayload>("browser-load-error", (event) => handler(event.payload)),
   onBrowserNewTabRequested: (handler: (payload: BrowserNewTabPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserNewTabPayload>("browser-new-tab-requested", (event) => handler(event.payload)),
+  /** The keys that web pages hand to the Cockpit instead of handling them. */
+  browserSetShortcutKeys: (keys: Chord[]) =>
+    invoke<void>("browser_set_shortcut_keys", { keys }),
+  /** Takes the keyboard away from web pages. */
+  focusCockpit: () => invoke<void>("focus_cockpit"),
+  browserFocus: (paneId: string, tabId: string) =>
+    invoke<void>("browser_focus", { paneId, tabId }),
+  /** A web page received the keyboard. */
+  onBrowserFocused: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
+    listen<BrowserTabRef>("browser-focused", (event) => handler(event.payload)),
   onBrowserFindResult: (handler: (payload: BrowserFindResultPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserFindResultPayload>("browser-find-result", (event) => handler(event.payload)),
-  onBrowserTabSlept: (handler: (payload: BrowserTabSleptPayload) => void): Promise<UnlistenFn> =>
-    listen<BrowserTabSleptPayload>("browser-tab-slept", (event) => handler(event.payload)),
+  onBrowserTabSlept: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
+    listen<BrowserTabRef>("browser-tab-slept", (event) => handler(event.payload)),
   onPaneSlept: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
     listen<PaneSleptPayload>("pane-slept", (event) => handler(event.payload)),
   onMemoryState: (handler: (payload: MemoryStatePayload) => void): Promise<UnlistenFn> =>
@@ -467,11 +504,21 @@ export const api = {
   stopContainer: (idOrName: string) =>
     invoke<TelemetrySnapshot>("stop_container", { idOrName }),
   listDirEntries: (path: string) => invoke<DirEntryItem[]>("list_dir_entries", { path }),
-  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
-  writeTextFile: (path: string, content: string) =>
-    invoke<void>("write_text_file", { path, content }),
-  draftSave: (workspaceId: string, filePath: string, content: string) =>
-    invoke<void>("draft_save", { workspaceId, filePath, content }),
+  readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
+  /** `expectedVersion: null` overwrites whatever is on disk. */
+  writeTextFile: (
+    path: string,
+    content: string,
+    lineEnding: LineEnding,
+    expectedVersion: string | null
+  ) => invoke<SaveOutcome>("write_text_file", { path, content, lineEnding, expectedVersion }),
+  /** `baseVersion: null` keeps the version an existing draft started from. */
+  draftSave: (
+    workspaceId: string,
+    filePath: string,
+    content: string,
+    baseVersion: string | null
+  ) => invoke<void>("draft_save", { workspaceId, filePath, content, baseVersion }),
   draftLoad: (workspaceId: string, filePath: string) =>
     invoke<DraftLoad | null>("draft_load", { workspaceId, filePath }),
   draftClear: (workspaceId: string, filePath: string) =>

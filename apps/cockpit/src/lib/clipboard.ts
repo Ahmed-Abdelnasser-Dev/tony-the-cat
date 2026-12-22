@@ -1,24 +1,12 @@
-import { api } from "../types";
+import { api, type PasteContent } from "../types";
 
 /**
- * Reads plain text from the OS clipboard.
- *
- * Uses Tauri's native Rust clipboard plugin first so Linux (WebKitGTK / Wayland)
- * and Windows (WebView2) work without webview permission blocks, falling back to
- * the browser Clipboard API in non-Tauri environments (tests / web preview).
+ * Reads what the OS clipboard holds: copied files, text, or a picture. With `images`, a picture
+ * is saved as a file whose path can be pasted. Always native: the webview's own clipboard asks
+ * for permission or hangs when there is no text.
  */
-export async function readClipboardText(): Promise<string> {
-  if (typeof api.clipboardReadText === "function") {
-    try {
-      return await api.clipboardReadText();
-    } catch {
-      // Fall through to Web Clipboard API when not running inside Tauri or if IPC fails.
-    }
-  }
-  if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
-    return navigator.clipboard.readText();
-  }
-  throw new Error("Clipboard read is unavailable in this environment");
+export function readPaste(images: boolean): Promise<PasteContent> {
+  return api.clipboardReadPaste(images);
 }
 
 /**

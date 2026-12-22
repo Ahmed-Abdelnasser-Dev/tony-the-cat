@@ -37,6 +37,7 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                     role: PaneRole::Shell,
                     kitty_window_id: Some(100),
                     agent_session_id: None,
+                    target: None,
                     cwd: Some(PathBuf::from("/home/user/Programming/tony-the-cat")),
                 },
                 Pane {
@@ -45,6 +46,7 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                     role: PaneRole::Claude,
                     kitty_window_id: Some(101),
                     agent_session_id: None,
+                    target: None,
                     cwd: Some(PathBuf::from("/home/user/Programming/tony-the-cat")),
                 },
             ],
@@ -65,6 +67,7 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                 role: PaneRole::Shell,
                 kitty_window_id: Some(102),
                 agent_session_id: None,
+                target: None,
                 cwd: Some(PathBuf::from("/home/user/Projects/Fake MC Studio")),
             }],
         },
@@ -205,6 +208,7 @@ role = "shell"
                 role: PaneRole::Shell,
                 kitty_window_id: None,
                 agent_session_id: None,
+                target: None,
                 cwd: None,
             },
             Pane {
@@ -213,6 +217,7 @@ role = "shell"
                 role: PaneRole::Custom("files".into()),
                 kitty_window_id: None,
                 agent_session_id: None,
+                target: None,
                 cwd: None,
             },
             Pane {
@@ -221,6 +226,7 @@ role = "shell"
                 role: PaneRole::Resources,
                 kitty_window_id: None,
                 agent_session_id: None,
+                target: None,
                 cwd: None,
             },
         ],

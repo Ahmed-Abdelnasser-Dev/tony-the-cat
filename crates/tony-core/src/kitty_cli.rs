@@ -1,4 +1,8 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -28,13 +32,71 @@ pub struct SystemProcessRunner;
 
 impl ProcessRunner for SystemProcessRunner {
     fn run(&self, program: &str, args: &[String]) -> Result<CommandOutput, std::io::Error> {
-        let output = background_command(program).args(args).output()?;
-        Ok(CommandOutput {
-            status_code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+        run_with_timeout(program, args, PROCESS_TIMEOUT)
     }
+}
+
+/// Longest a helper program may run. `docker stop` alone waits 10 s before it kills a container.
+pub const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Runs `program` to completion, or kills it and returns `ErrorKind::TimedOut` after `timeout`.
+///
+/// Also returns on time when a grandchild keeps the output pipes open.
+pub fn run_with_timeout(program: &str, args: &[String], timeout: Duration) -> std::io::Result<CommandOutput> {
+    let deadline = Instant::now() + timeout;
+    let mut child = background_command(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = collect_output(child.stdout.take());
+    let stderr = collect_output(child.stderr.take());
+
+    let mut finish = || {
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                return Err(timed_out(program));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let text = |pipe: &mpsc::Receiver<Vec<u8>>| {
+            pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .map_err(|_| timed_out(program))
+        };
+        Ok(CommandOutput {
+            status_code: status.code(),
+            stdout: text(&stdout)?,
+            stderr: text(&stderr)?,
+        })
+    };
+    let result = finish();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+fn timed_out(program: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, format!("`{program}` did not finish in time"))
+}
+
+/// Reads a child's pipe to its end on a thread, so a full pipe never blocks the child.
+fn collect_output(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        let _ = tx.send(bytes);
+    });
+    rx
 }
 
 /// Real `KittyPort` implementation communicating with Kitty over `kitty @ --to unix:<socket>`.

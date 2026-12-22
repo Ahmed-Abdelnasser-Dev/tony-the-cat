@@ -21,6 +21,8 @@ import type {
   ShellOption,
 } from "../types";
 import type { LayoutPresetId } from "../layout";
+import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND, AgentBrandIcon } from "./BrandIcons";
 import { LayoutPicker } from "./LayoutPicker";
 
@@ -92,6 +94,8 @@ export function TopBar({
   onToggleFocus,
   onToggleTheme,
 }: TopBarProps) {
+  const shortcuts = useShortcutConfig();
+  const paletteKey = shortcutLabel(shortcuts, "palette");
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const wsContainerRef = useRef<HTMLDivElement | null>(null);
   const newContainerRef = useRef<HTMLDivElement | null>(null);
@@ -169,7 +173,7 @@ export function TopBar({
           onClick={onToggleSidebar}
           aria-label="Toggle sidebar"
           aria-expanded={sidebarOpen}
-          title="Toggle sidebar (Ctrl+B)"
+          title={withShortcut("Toggle sidebar", shortcuts, "sidebar")}
           className="flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-[6px] p-1.5 transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.97]"
           style={{ color: "var(--color-text-secondary)" }}
         >
@@ -292,8 +296,8 @@ export function TopBar({
         type="button"
         onClick={onOpenPalette}
         aria-label="Open command palette"
-        aria-keyshortcuts="Control+K"
-        title="Search commands (Ctrl+K)"
+        aria-keyshortcuts={paletteKey?.replace("Ctrl", "Control")}
+        title={withShortcut("Search commands", shortcuts, "palette")}
         className="flex h-[30px] min-w-[40px] flex-1 max-w-[300px] items-center gap-2 rounded-[7px] px-2.5 sm:px-3 text-left transition-colors hover:border-[var(--color-border-strong)] active:scale-[0.99]"
         style={{
           background: "var(--color-bg-canvas)",
@@ -305,15 +309,17 @@ export function TopBar({
         <span className="hidden sm:inline flex-1 truncate text-[12px]">
           Search commands...
         </span>
-        <span
-          className="hidden md:inline-block shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium"
-          style={{
-            background: "var(--color-bg-hover)",
-            color: "var(--color-text-secondary)",
-          }}
-        >
-          Ctrl+K
-        </span>
+        {paletteKey && (
+          <span
+            className="hidden md:inline-block shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium"
+            style={{
+              background: "var(--color-bg-hover)",
+              color: "var(--color-text-secondary)",
+            }}
+          >
+            {paletteKey}
+          </span>
+        )}
       </button>
 
       {/* Right: New Pane + Layout + Theme */}

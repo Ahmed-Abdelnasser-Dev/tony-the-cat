@@ -20,6 +20,10 @@ _Avoid_: tab, project tab
 Any content slot inside a **Workspace**, such as a terminal, AI CLI, webpage preview, file explorer, text editor, or system view.
 _Avoid_: terminal, window, widget, surface
 
+**Keyboard owner**:
+Who receives the keys: the focused **Pane**, or the **Cockpit** after a click outside the **Panes**.
+_Avoid_: defocus, active element
+
 **Resource**:
 Anything that holds meaningful memory on behalf of the user, such as an agent or shell process tree, a browser tab webview, an editor buffer, or a telemetry poller.
 _Avoid_: process, object

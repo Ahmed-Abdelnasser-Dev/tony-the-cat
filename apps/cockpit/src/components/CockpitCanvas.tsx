@@ -21,8 +21,11 @@ import {
   type SplitAxis,
   type ViewportSize,
 } from "../layout";
+import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND } from "./BrandIcons";
 import { PaneKindIcon } from "./Sidebar";
+import { ContextMenu } from "./ContextMenu";
 import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
@@ -54,6 +57,8 @@ export interface CockpitCanvasProps {
   onOpenDefaultTerminal: () => void;
   onFocusPane: (paneId: string) => void;
   focusRequestSeq?: number;
+  /** False while the Cockpit owns the keyboard: then no Pane is focused. */
+  keyboardInPanes?: boolean;
   onToggleFocus: () => void;
   onClosePane: (pane: DesktopPane) => void;
   onOpenFile: (path: string) => void;
@@ -141,6 +146,7 @@ export function CockpitCanvas({
   onOpenDefaultTerminal,
   onFocusPane,
   focusRequestSeq = 0,
+  keyboardInPanes = true,
   onToggleFocus,
   onClosePane,
   onOpenFile,
@@ -148,6 +154,7 @@ export function CockpitCanvas({
   onSwapPanes,
   onDirtyChange,
 }: CockpitCanvasProps) {
+  const shortcuts = useShortcutConfig();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<ViewportSize>(DEFAULT_VIEWPORT);
@@ -735,7 +742,7 @@ export function CockpitCanvas({
                     <Search size={13} aria-hidden="true" />
                     <span>Command Palette</span>
                     <span className="ml-1 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-                      Ctrl+K
+                      {shortcutLabel(shortcuts, "palette")}
                     </span>
                   </button>
                 )}
@@ -797,7 +804,8 @@ export function CockpitCanvas({
             {stablePanes.map((pane) => {
               const rect = solved.paneRects[pane.id];
               const focused =
-                visiblePanes.length === 1 || workspace.focused_pane_id === pane.id;
+                keyboardInPanes &&
+                (visiblePanes.length === 1 || workspace.focused_pane_id === pane.id);
               const isDropTarget =
                 isReordering &&
                 dropPreview?.target.kind === "swap" &&
@@ -1061,7 +1069,9 @@ function PaneContainer({
   className?: string;
   style?: React.CSSProperties;
 }) {
+  const shortcuts = useShortcutConfig();
   const agentBrand = pane.kind.type === "agent" ? AGENT_BRAND[pane.kind.agent] : null;
+  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
   const focusLabel = isFocusMode ? "Restore split" : "Focus pane";
   const isWebpage = pane.kind.type === "webpage";
   const headerTitle = isWebpage && webpageMeta?.title ? webpageMeta.title : pane.title;
@@ -1089,6 +1099,11 @@ function PaneContainer({
       className={`pane-enter flex min-w-0 flex-col overflow-hidden rounded-[10px] ${className}`}
     >
       <div
+        data-pane-header="true"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setHeaderMenu({ x: e.clientX, y: e.clientY });
+        }}
         onPointerDown={(e) => {
           if (!canReorder || e.button !== 0) return;
           const target = e.target as HTMLElement | null;
@@ -1150,7 +1165,7 @@ function PaneContainer({
               onToggleFocus();
             }}
             aria-label={focusLabel}
-            title={`${focusLabel} (Ctrl+Alt+F)`}
+            title={withShortcut(focusLabel, shortcuts, "focus-layout")}
             className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
             {isFocusMode ? (
@@ -1174,6 +1189,18 @@ function PaneContainer({
         </div>
       </div>
 
+      {headerMenu && (
+        <ContextMenu
+          label={`Actions for ${pane.title}`}
+          at={headerMenu}
+          onClose={() => setHeaderMenu(null)}
+          items={[
+            { label: focusLabel, onSelect: onToggleFocus },
+            { label: "Close", separated: true, onSelect: onClose },
+          ]}
+        />
+      )}
+
       <div
         className={`min-h-0 flex-1 overflow-hidden ${
           disableBodyPointerEvents ? "pointer-events-none" : ""
@@ -1182,6 +1209,7 @@ function PaneContainer({
         {(pane.kind.type === "terminal" || pane.kind.type === "agent") && (
           <TerminalPane
             paneId={pane.id}
+            isAgent={pane.kind.type === "agent"}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             theme={theme}

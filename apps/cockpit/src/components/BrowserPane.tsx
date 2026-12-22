@@ -26,6 +26,7 @@ import {
   parseBrowserInput,
 } from "../lib/browserUrl";
 import { writeClipboardText } from "../lib/clipboard";
+import { OVERLAY_SELECTOR } from "../lib/keyboardOwner";
 import {
   api,
   type BrowserFindResultPayload,
@@ -37,8 +38,6 @@ import {
 import { BrowserErrorCard, type BrowserErrorInfo } from "./BrowserErrorCard";
 import { BrowserHistoryMenu, filterHistoryEntries } from "./BrowserHistoryMenu";
 
-/** Native webviews draw above all HTML, so hide them while these are open. */
-const OVERLAY_SELECTOR = '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
 const LAYOUT_INTERACTING_SELECTOR = '[data-layout-interacting="true"]';
 
 const MIN_ZOOM = 0.5;
@@ -270,7 +269,7 @@ export function WebpageView({
   const [coveringKind, setCoveringKind] = useState<"layout" | "overlay" | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
 
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -289,10 +288,11 @@ export function WebpageView({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!focused || focusRequestSeq === 0) return;
-    inputRef.current?.focus();
-  }, [focused, focusRequestSeq]);
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const seenFocusRequestRef = useRef(0);
+  /** Set until the page, or the address bar when there is no page, has the keyboard. */
+  const wantsKeyboardRef = useRef(false);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -702,6 +702,10 @@ export function WebpageView({
       api.onBrowserTabSlept?.((payload) => {
         if (payload.pane_id !== paneId) return;
         createdTabsRef.current.delete(payload.tab_id);
+        // The keyboard must not stay with a page that no longer exists.
+        if (focusedRef.current && payload.tab_id === activeTabIdRef.current) {
+          void api.focusCockpit().catch(() => {});
+        }
         setAsleepTabs((prev) => new Set(prev).add(payload.tab_id));
         setRuntimes((prev) => {
           if (!(payload.tab_id in prev)) return prev;
@@ -759,7 +763,14 @@ export function WebpageView({
       const clippedWidth = Math.max(0, right - left);
       const clippedHeight = Math.max(0, bottom - top);
       const layoutInteracting = document.querySelector(LAYOUT_INTERACTING_SELECTOR) !== null;
-      const overlayCovered = document.querySelector(OVERLAY_SELECTOR) !== null;
+      const overlayCovered = Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+        (overlay) => {
+          // A right-click menu in another Pane leaves this page visible.
+          if (!overlay.matches("[data-context-menu]")) return true;
+          const r = overlay.getBoundingClientRect();
+          return r.left < right && r.right > left && r.top < bottom && r.bottom > top;
+        }
+      );
       const nextCoveringKind: "layout" | "overlay" | null = layoutInteracting
         ? "layout"
         : overlayCovered
@@ -817,6 +828,18 @@ export function WebpageView({
             handleVisibilityError
           );
         }
+      }
+
+      if (!wantsKeyboardRef.current || covered) return;
+      if (visible) {
+        wantsKeyboardRef.current = false;
+        void enqueueNative(() => {
+          if (disposed || !focusedRef.current) return;
+          return api.browserFocus(paneId, tabId);
+        });
+      } else if (targetUrl === null || hasErr) {
+        wantsKeyboardRef.current = false;
+        inputRef.current?.focus();
       }
     };
 
@@ -879,6 +902,16 @@ export function WebpageView({
   useEffect(() => {
     syncRef.current?.();
   }, [activeTab.url, activeError, historyOpen]);
+
+  // After the effect above it, so a page that just became visible is shown first.
+  useEffect(() => {
+    if (!focused) wantsKeyboardRef.current = false;
+    if (focusRequestSeq !== seenFocusRequestRef.current) {
+      seenFocusRequestRef.current = focusRequestSeq;
+      wantsKeyboardRef.current = focused;
+    }
+    if (wantsKeyboardRef.current) syncRef.current?.();
+  }, [focused, focusRequestSeq, hydrated]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -1152,6 +1185,9 @@ export function WebpageView({
       const currentTabs = tabsRef.current;
       const idx = currentTabs.findIndex((t) => t.id === tabId);
       if (idx < 0) return;
+      if (focusedRef.current && tabId === activeTabIdRef.current) {
+        void enqueueNative(() => api.focusCockpit());
+      }
 
       closedTabsRef.current.add(tabId);
       erroredTabsRef.current.delete(tabId);
@@ -1248,10 +1284,16 @@ export function WebpageView({
 
   const handleCopyUrl = useCallback(() => {
     if (!activeTab.url) return;
-    void writeClipboardText(activeTab.url).catch(() => {});
-    setCopied(true);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    const show = (result: "copied" | "failed") => {
+      if (!mountedRef.current) return;
+      setCopied(result);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(null), 1500);
+    };
+    void writeClipboardText(activeTab.url).then(
+      () => show("copied"),
+      () => show("failed")
+    );
   }, [activeTab.url]);
 
   const handleRetryError = useCallback(() => {
@@ -1694,17 +1736,24 @@ export function WebpageView({
             <button
               type="button"
               onClick={handleCopyUrl}
-              aria-label={copied ? "Copied URL" : "Copy URL"}
+              aria-label={copied === "copied" ? "Copied URL" : "Copy URL"}
               title="Copy URL"
               className="flex h-[20px] shrink-0 items-center gap-1 rounded-[4px] px-1 text-[11px] transition-colors hover:bg-[var(--color-bg-hover)]"
               style={{
-                color: copied ? "var(--color-status-ok)" : "var(--color-text-muted)",
+                color:
+                  copied === "copied"
+                    ? "var(--color-status-ok)"
+                    : copied === "failed"
+                      ? "var(--color-status-danger)"
+                      : "var(--color-text-muted)",
               }}
             >
               {copied ? (
                 <>
-                  <Check size={11} aria-hidden="true" />
-                  <span aria-live="polite">Copied</span>
+                  {copied === "copied" && <Check size={11} aria-hidden="true" />}
+                  <span aria-live="polite">
+                    {copied === "copied" ? "Copied" : "Copy failed"}
+                  </span>
                 </>
               ) : (
                 <Copy size={11} aria-hidden="true" />

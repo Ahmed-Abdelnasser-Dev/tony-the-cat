@@ -1,9 +1,13 @@
 pub mod cockpit;
 pub mod external_url;
 pub mod browser;
+pub mod browser_keys;
 pub mod browser_store;
+pub mod clipboard;
 pub mod drafts;
 pub mod memory;
+mod startup;
+mod text_files;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -22,11 +26,10 @@ use tony_core::{HostAdapters, LayoutNode, LayoutPreset, TelemetrySnapshot, ToolR
 use tony_daemon::adapters::LinuxHostAdapters;
 #[cfg(windows)]
 use tony_daemon::adapters::WindowsHostAdapters;
-use tony_daemon::persistence::{WorkspaceConfigStore, default_workspaces_config_path};
+use tony_daemon::persistence::default_workspaces_config_path;
 use tony_pty::{PtyEvent, PtyRegistry};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{mpsc, oneshot};
@@ -62,6 +65,8 @@ pub struct AppState {
 struct PtyOutputPayload {
     pane_id: String,
     data_b64: String,
+    session: u64,
+    end: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,6 +100,9 @@ fn get_bootstrap_state(
 pub struct EnsurePtyResult {
     pub started: bool,
     pub backlog_b64: String,
+    /// Session and byte position where `backlog_b64` ends: output up to there is already in it.
+    pub backlog_session: u64,
+    pub backlog_end: u64,
     pub restored_b64: String,
 }
 
@@ -115,7 +123,9 @@ fn ensure_pty_started(
         let backlog = state.pty.backlog(&pane_id);
         return Ok(EnsurePtyResult {
             started: false,
-            backlog_b64: BASE64.encode(&backlog),
+            backlog_b64: BASE64.encode(&backlog.data),
+            backlog_session: backlog.session,
+            backlog_end: backlog.end,
             restored_b64: String::new(),
         });
     }
@@ -137,6 +147,8 @@ fn ensure_pty_started(
         return Ok(EnsurePtyResult {
             started: false,
             backlog_b64: String::new(),
+            backlog_session: 0,
+            backlog_end: 0,
             restored_b64: String::new(),
         });
     };
@@ -171,12 +183,14 @@ fn ensure_pty_started(
     Ok(EnsurePtyResult {
         started: true,
         backlog_b64: String::new(),
+        backlog_session: 0,
+        backlog_end: 0,
         restored_b64: BASE64.encode(&restored),
     })
 }
 
 #[tauri::command]
-fn pty_write(
+async fn pty_write(
     pane_id: String,
     data_b64: String,
     state: State<'_, AppState>,
@@ -184,7 +198,12 @@ fn pty_write(
 ) -> Result<(), String> {
     mem.note_interaction(&pane_id, std::time::Instant::now());
     let bytes = BASE64.decode(data_b64).map_err(|e| e.to_string())?;
-    state.pty.write(&pane_id, &bytes).map_err(|e| e.to_string())
+    // Waits while the program is not reading its input, so it must not run on the main thread.
+    let pty = state.pty.clone();
+    tauri::async_runtime::spawn_blocking(move || pty.write(&pane_id, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -195,24 +214,6 @@ fn pty_resize(pane_id: String, cols: u16, rows: u16, state: State<'_, AppState>)
 #[tauri::command]
 fn pty_has_active_child(pane_id: String, state: State<'_, AppState>) -> Result<bool, String> {
     Ok(state.pty.has_active_child(&pane_id))
-}
-
-#[tauri::command]
-async fn clipboard_read_text(app: AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.clipboard().read_text().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn clipboard_write_text(text: String, app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.clipboard().write_text(text).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -468,6 +469,31 @@ fn integration_needs_visible_console(tool_id: &str) -> bool {
     matches!(tool_id, "nvim" | "micro" | "kb")
 }
 
+/// Terminal emulators and the arguments that make them run a program, most specific choice first.
+#[cfg(any(test, not(windows)))]
+const TERMINAL_EMULATORS: &[(&str, &[&str])] = &[
+    ("xdg-terminal-exec", &[]),
+    ("konsole", &["-e"]),
+    ("kitty", &[]),
+    ("alacritty", &["-e"]),
+    ("ghostty", &["-e"]),
+    ("wezterm", &["start", "--"]),
+    ("foot", &[]),
+    ("gnome-terminal", &["--"]),
+    ("xfce4-terminal", &["-x"]),
+    ("xterm", &["-e"]),
+];
+
+/// The command that opens a console program in a terminal emulator, where no console exists.
+#[cfg(any(test, not(windows)))]
+fn terminal_emulator_command(
+    resolver: &dyn ToolResolver,
+) -> Option<(PathBuf, &'static [&'static str])> {
+    TERMINAL_EMULATORS
+        .iter()
+        .find_map(|(name, args)| Some((resolver.resolve_binary(&[name])?, *args)))
+}
+
 #[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     let url = validate_external_url(&url)?;
@@ -476,91 +502,56 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Shows a file or folder in the system's file manager.
 #[tauri::command]
-fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    Ok(state.adapters.sample_telemetry())
+async fn reveal_path(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    if !path.is_absolute() || !path.exists() {
+        return Err(format!("{} does not exist", path.display()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Runs host adapter work (GPU probe, Docker CLI) off the main thread, since it can take seconds.
+async fn on_adapters<T: Send + 'static>(
+    state: State<'_, AppState>,
+    work: impl FnOnce(&dyn HostAdapters) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let adapters = Arc::clone(&state.adapters);
+    tauri::async_runtime::spawn_blocking(move || work(&*adapters))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn start_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    state
-        .adapters
-        .start_container(&id_or_name)
-        .map_err(|e| e.to_string())?;
-    Ok(state.adapters.sample_telemetry())
+async fn get_telemetry(state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, |a| Ok(a.sample_telemetry())).await
 }
 
 #[tauri::command]
-fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
-    state
-        .adapters
-        .stop_container(&id_or_name)
-        .map_err(|e| e.to_string())?;
-    Ok(state.adapters.sample_telemetry())
+async fn start_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, move |a| {
+        a.start_container(&id_or_name).map_err(|e| e.to_string())?;
+        Ok(a.sample_telemetry())
+    })
+    .await
 }
 
 #[tauri::command]
+async fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Result<TelemetrySnapshot, String> {
+    on_adapters(state, move |a| {
+        a.stop_container(&id_or_name).map_err(|e| e.to_string())?;
+        Ok(a.sample_telemetry())
+    })
+    .await
+}
+
+#[tauri::command(async)]
 fn list_dir_entries(path: String) -> Result<Vec<DirEntryItem>, String> {
     list_directory(&PathBuf::from(path)).map_err(|e| e.to_string())
-}
-
-const MAX_TEXT_FILE_BYTES: u64 = 16 * 1024 * 1024;
-
-#[tauri::command]
-fn read_text_file(path: String) -> Result<String, String> {
-    use std::io::Read as _;
-    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("cannot open non-regular file (device, pipe, socket, or directory)".into());
-    }
-    if meta.len() > MAX_TEXT_FILE_BYTES {
-        return Err(format!(
-            "file exceeds {} MiB editor limit",
-            MAX_TEXT_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::with_capacity(meta.len().min(MAX_TEXT_FILE_BYTES) as usize);
-    file.take(MAX_TEXT_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
-        return Err(format!(
-            "file exceeds {} MiB editor limit",
-            MAX_TEXT_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".into())
-}
-
-#[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
-    use std::io::Write as _;
-    let target = PathBuf::from(&path);
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let file_name = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp = parent.join(format!(".{file_name}.tony-{pid}-{nanos}.tmp"));
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, &target)?;
-        Ok(())
-    })();
-    if write_res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    write_res.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -581,7 +572,18 @@ fn launch_integration(tool_id: String, cwd: Option<String>) -> Result<(), String
 
     // Console tools need a visible console on Windows; hiding them would leave them running with no UI.
     let mut cmd = if integration_needs_visible_console(&tool_id) {
-        std::process::Command::new(bin)
+        #[cfg(windows)]
+        {
+            std::process::Command::new(bin)
+        }
+        #[cfg(not(windows))]
+        {
+            let (terminal, args) = terminal_emulator_command(&resolver)
+                .ok_or("No terminal emulator found to run it in")?;
+            let mut cmd = std::process::Command::new(terminal);
+            cmd.args(args).arg(bin);
+            cmd
+        }
     } else {
         background_command(bin)
     };
@@ -1085,7 +1087,7 @@ fn spawn_background_loops(
     tauri::async_runtime::spawn(async move {
         while let Some(ev) = pty_rx.recv().await {
             match ev {
-                PtyEvent::Output { pane_id, data } => {
+                PtyEvent::Output { pane_id, data, session, end } => {
                     // Every chunk counts toward the busy window, even for idle Workspaces.
                     if let Some(mem) = pty_app.try_state::<memory::MemoryManager>() {
                         mem.note_output(&pane_id, std::time::Instant::now());
@@ -1102,6 +1104,8 @@ fn spawn_background_loops(
                     let payload = PtyOutputPayload {
                         pane_id,
                         data_b64: BASE64.encode(&data),
+                        session,
+                        end,
                     };
                     let _ = pty_app.emit("pty-output", payload);
                 }
@@ -1167,20 +1171,24 @@ fn migrate_legacy_config(target: &std::path::Path) {
     }
 }
 
+/// Where to log the steps of each Cockpit shortcut pressed in a web page, when asked to.
+fn key_log_path() -> Option<std::path::PathBuf> {
+    (std::env::var_os("TONY_KEY_LOG")? == "1")
+        .then(|| browser_store::app_data_dir(None).join("key-log.txt"))
+}
+
 pub fn run() {
     let config_path = default_workspaces_config_path(None);
     migrate_legacy_config(&config_path);
-    let store = WorkspaceConfigStore::new(config_path.clone());
-    let manager = match CockpitManager::load(store) {
-        Ok(m) => m,
-        Err(err) => {
-            eprintln!("tony-the-cat: failed to load {}: {err}; backing up and resetting", config_path.display());
-            let backup = config_path.with_extension("toml.corrupt");
-            let _ = std::fs::rename(&config_path, &backup);
-            CockpitManager::load(WorkspaceConfigStore::new(config_path))
-                .expect("creating fresh workspaces.toml")
-        }
-    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let (manager, startup_notice) = startup::load_or_recover(
+        &config_path,
+        &[default_drafts_dir(None), default_terminal_history_dir(None)],
+        now_ms,
+    )
+    .expect("creating fresh workspaces.toml");
     let draft_store = drafts::DraftStore::new(default_drafts_dir(None));
     let known_ids: Vec<String> = manager.workspaces().iter().map(|w| w.id.clone()).collect();
     let _ = draft_store.retain_workspaces(&known_ids);
@@ -1212,7 +1220,9 @@ pub fn run() {
         })
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
+        .manage(browser_keys::BrowserKeys::new(key_log_path()))
         .manage(draft_store)
+        .manage(startup::StartupNotice(Mutex::new(startup_notice)))
         .setup(move |app| {
             // Seed the active Workspace so the first switch away records inactive_since.
             let active = app
@@ -1231,17 +1241,20 @@ pub fn run() {
                     app.state::<memory::MemoryManager>().set_keep_awake(&ws.id, true);
                 }
             }
+            tauri::async_runtime::spawn_blocking(clipboard::prune_saved_pictures);
             spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
+            startup::take_startup_notice,
             ensure_pty_started,
             pty_write,
             pty_resize,
             pty_has_active_child,
-            clipboard_read_text,
-            clipboard_write_text,
+            clipboard::clipboard_read_paste,
+            clipboard::clipboard_write_text,
+            reveal_path,
             pick_workspace_folder,
             create_workspace,
             switch_workspace,
@@ -1256,6 +1269,7 @@ pub fn run() {
             close_pane,
             update_pane_url,
             swap_panes,
+            browser_keys::browser_set_shortcut_keys,
             browser::browser_show,
             browser::browser_set_bounds,
             browser::browser_hide,
@@ -1271,6 +1285,8 @@ pub fn run() {
             browser::browser_clear_find,
             browser::browser_probe_local,
             browser::browser_close_tab,
+            browser::browser_focus,
+            browser::focus_cockpit,
             browser_store::browser_get_state,
             browser_store::browser_save_pane_state,
             browser_store::browser_record_history,
@@ -1282,8 +1298,8 @@ pub fn run() {
             start_container,
             stop_container,
             list_dir_entries,
-            read_text_file,
-            write_text_file,
+            text_files::read_text_file,
+            text_files::write_text_file,
             drafts::draft_save,
             drafts::draft_load,
             drafts::draft_clear,
@@ -1300,7 +1316,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::integration_needs_visible_console;
+    use super::{integration_needs_visible_console, terminal_emulator_command};
+    use std::path::PathBuf;
+    use tony_core::tools::FakeToolResolver;
+
+    #[test]
+    fn console_tools_open_in_an_installed_terminal_emulator() {
+        assert!(terminal_emulator_command(&FakeToolResolver::default()).is_none());
+        let resolver = FakeToolResolver::default()
+            .with_binary("xterm", "/bin/xterm")
+            .with_binary("konsole", "/bin/konsole");
+        let (program, args) = terminal_emulator_command(&resolver).unwrap();
+        assert_eq!(program, PathBuf::from("/bin/konsole"));
+        assert_eq!(args, ["-e"]);
+    }
 
     #[test]
     fn only_console_integrations_need_a_visible_console() {

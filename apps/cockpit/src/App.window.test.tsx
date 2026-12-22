@@ -71,6 +71,8 @@ vi.mock("./types", async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
+      browserSetShortcutKeys: vi.fn().mockResolvedValue(undefined),
+      takeStartupNotice: vi.fn().mockResolvedValue(null),
       getBootstrapState: vi.fn().mockResolvedValue(emptyBootstrap),
       getTelemetry: vi.fn().mockResolvedValue(defaultTelemetry),
     },

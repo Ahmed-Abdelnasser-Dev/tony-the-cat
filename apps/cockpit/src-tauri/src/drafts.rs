@@ -24,7 +24,7 @@ struct DraftFile {
     content: String,
 }
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         hash ^= u64::from(*b);
@@ -93,13 +93,22 @@ impl DraftStore {
         }
     }
 
-    pub fn save(&self, workspace_id: &str, file_path: &str, content: &str) -> io::Result<()> {
+    /// `base_version` is the file version the text was edited from. `None` keeps the version the
+    /// existing draft started from, or takes the one on disk for a new draft.
+    pub fn save(
+        &self,
+        workspace_id: &str,
+        file_path: &str,
+        content: &str,
+        base_version: Option<&str>,
+    ) -> io::Result<()> {
         create_private_dir(&self.dir)?;
         let path = self.path_for(workspace_id, file_path);
-        let base_hash = match Self::read_draft(&path) {
+        let base = base_version.and_then(|v| u64::from_str_radix(v, 16).ok());
+        let base_hash = base.unwrap_or_else(|| match Self::read_draft(&path) {
             Ok(Some(existing)) => existing.base_hash,
             _ => disk_hash(file_path),
-        };
+        });
         let draft = DraftFile {
             file_path: file_path.to_string(),
             base_hash,
@@ -187,8 +196,9 @@ pub fn draft_save(
     workspace_id: String,
     file_path: String,
     content: String,
+    base_version: Option<String>,
 ) -> Result<(), String> {
-    store.save(&workspace_id, &file_path, &content).map_err(|e| e.to_string())
+    store.save(&workspace_id, &file_path, &content, base_version.as_deref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -225,7 +235,7 @@ mod tests {
     fn save_then_load_roundtrip() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("ws", fp, "draft text").unwrap();
+        s.save("ws", fp, "draft text", None).unwrap();
         let d = s.load("ws", fp).unwrap().unwrap();
         assert_eq!(d.content, "draft text");
         assert!(!d.file_changed);
@@ -236,7 +246,7 @@ mod tests {
     #[test]
     fn draft_never_touches_real_file() {
         let (_t, s, f) = setup();
-        s.save("ws", f.to_str().unwrap(), "draft").unwrap();
+        s.save("ws", f.to_str().unwrap(), "draft", None).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "original");
     }
 
@@ -244,7 +254,7 @@ mod tests {
     fn file_changed_detected() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("ws", fp, "draft").unwrap();
+        s.save("ws", fp, "draft", None).unwrap();
         std::fs::write(&f, "changed elsewhere").unwrap();
         assert!(s.load("ws", fp).unwrap().unwrap().file_changed);
     }
@@ -253,20 +263,30 @@ mod tests {
     fn base_hash_kept_across_saves() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("ws", fp, "one").unwrap();
+        s.save("ws", fp, "one", None).unwrap();
         std::fs::write(&f, "changed elsewhere").unwrap();
-        s.save("ws", fp, "two").unwrap();
+        s.save("ws", fp, "two", None).unwrap();
         let d = s.load("ws", fp).unwrap().unwrap();
         assert_eq!(d.content, "two");
         assert!(d.file_changed);
     }
 
     #[test]
+    fn edit_made_between_opening_and_the_first_draft_is_detected() {
+        let (_t, s, f) = setup();
+        let fp = f.to_str().unwrap();
+        let opened = format!("{:016x}", fnv1a64(&std::fs::read(&f).unwrap()));
+        std::fs::write(&f, "agent edit").unwrap();
+        s.save("ws", fp, "draft", Some(&opened)).unwrap();
+        assert!(s.load("ws", fp).unwrap().unwrap().file_changed);
+    }
+
+    #[test]
     fn same_file_two_workspaces_do_not_collide() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("ws1", fp, "from one").unwrap();
-        s.save("ws2", fp, "from two").unwrap();
+        s.save("ws1", fp, "from one", None).unwrap();
+        s.save("ws2", fp, "from two", None).unwrap();
         assert_eq!(s.load("ws1", fp).unwrap().unwrap().content, "from one");
         assert_eq!(s.load("ws2", fp).unwrap().unwrap().content, "from two");
     }
@@ -275,9 +295,9 @@ mod tests {
     fn clear_workspace_removes_only_that_workspace() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("a", fp, "x").unwrap();
-        s.save("a__b", fp, "y").unwrap();
-        s.save("c", fp, "z").unwrap();
+        s.save("a", fp, "x", None).unwrap();
+        s.save("a__b", fp, "y", None).unwrap();
+        s.save("c", fp, "z", None).unwrap();
         s.clear_workspace("a").unwrap();
         assert!(s.load("a", fp).unwrap().is_none());
         assert!(s.load("a__b", fp).unwrap().is_some());
@@ -288,9 +308,9 @@ mod tests {
     fn retain_workspaces_removes_unknown_and_tmp_only() {
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("a", fp, "keep").unwrap();
-        s.save("a__b", fp, "orphan").unwrap();
-        s.save("gone", fp, "orphan").unwrap();
+        s.save("a", fp, "keep", None).unwrap();
+        s.save("a__b", fp, "orphan", None).unwrap();
+        s.save("gone", fp, "orphan", None).unwrap();
         std::fs::write(s.dir.join("a__0000000000000000.json.tmp"), "x").unwrap();
         s.retain_workspaces(&["a".to_string()]).unwrap();
         assert!(s.load("a", fp).unwrap().is_some());
@@ -312,7 +332,7 @@ mod tests {
         let blocker = t.path().join("blocker");
         std::fs::write(&blocker, "file").unwrap();
         let s = DraftStore::new(blocker.join("drafts"));
-        assert!(s.save("ws", "/nope", "x").is_err());
+        assert!(s.save("ws", "/nope", "x", None).is_err());
     }
 
     #[cfg(unix)]
@@ -321,7 +341,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (_t, s, f) = setup();
         let fp = f.to_str().unwrap();
-        s.save("ws", fp, "x").unwrap();
+        s.save("ws", fp, "x", None).unwrap();
         let dir_mode = std::fs::metadata(&s.dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(dir_mode, 0o700);
         let file_mode = std::fs::metadata(s.path_for("ws", fp)).unwrap().permissions().mode() & 0o777;

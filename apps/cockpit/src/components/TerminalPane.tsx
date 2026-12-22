@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ClipboardPaste, Copy, RotateCcw, Trash2 } from "lucide-react";
+import { ClipboardPaste, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../types";
-import { readClipboardText, writeClipboardText } from "../lib/clipboard";
+import { readPaste, writeClipboardText } from "../lib/clipboard";
+import { getCopyOnSelect } from "../lib/clipboardSettings";
+import { attachDragSelect } from "../lib/dragSelect";
+import { formatPaths, sanitizePastedText } from "../lib/pastePaths";
 import {
   bytesToBase64,
   chunkBytes,
@@ -13,11 +17,16 @@ import {
   detectTerminalPlatform,
   getShortcutLabels,
 } from "../lib/terminalShortcuts";
-import { isGlobalShortcutChord } from "../lib/shortcuts";
+import { classifyShortcut } from "../lib/shortcuts";
+import { getShortcutConfig } from "../lib/shortcutStore";
+import { ContextMenu } from "./ContextMenu";
+import { Notice, useNotice } from "./Notice";
 
 interface PtyOutputEvent {
   pane_id: string;
   data_b64: string;
+  session?: number;
+  end?: number;
 }
 
 interface PtyExitEvent {
@@ -28,7 +37,8 @@ interface PtyExitEvent {
 interface ContextMenuState {
   x: number;
   y: number;
-  hasSelection: boolean;
+  /** Kept from when the menu opened: the program may redraw under the selection. */
+  selection: string;
   mouseTrackingActive: boolean;
 }
 
@@ -97,13 +107,19 @@ function xtermTheme(theme: "dark" | "light") {
   };
 }
 
+function tracksMouse(term: Terminal): boolean {
+  return (term.modes?.mouseTrackingMode ?? "none") !== "none";
+}
+
 export function TerminalPane({
   paneId,
+  isAgent = false,
   focused,
   focusRequestSeq = 0,
   theme,
 }: {
   paneId: string;
+  isAgent?: boolean;
   focused: boolean;
   focusRequestSeq?: number;
   theme: "dark" | "light";
@@ -115,97 +131,93 @@ export function TerminalPane({
   const ptyReadyRef = useRef(false);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [exitedCode, setExitedCode] = useState<number | null>(null);
   const [ptyError, setPtyError] = useState<string | null>(null);
-  const [clipboardNotice, setClipboardNotice] = useState<{
-    text: string;
-    isError: boolean;
-  } | null>(null);
+  const [notice, showNotice] = useNotice();
+  /** Whether a drag selects text although the program tracks the mouse. */
+  const [dragSelects, setDragSelects] = useState(isAgent);
+  const dragSelectsRef = useRef(dragSelects);
+  dragSelectsRef.current = dragSelects;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const platform = useMemo(() => detectTerminalPlatform(), []);
   const shortcutLabels = useMemo(() => getShortcutLabels(platform), [platform]);
 
-  const showClipboardNotice = useCallback((text: string, isError = false) => {
-    setClipboardNotice({ text, isError });
-    if (noticeTimerRef.current !== null) {
-      clearTimeout(noticeTimerRef.current);
-    }
-    noticeTimerRef.current = setTimeout(
-      () => {
-        noticeTimerRef.current = null;
-        setClipboardNotice(null);
-      },
-      isError ? 2400 : 1200
-    );
+  const copyText = useCallback(
+    async (text: string) => {
+      if (!text) return;
+      try {
+        await writeClipboardText(text);
+        showNotice("Copied");
+      } catch {
+        showNotice("Copy failed", true);
+      }
+    },
+    [showNotice]
+  );
+
+  const pasteText = useCallback((term: Terminal, text: string) => {
+    if (text) term.paste(sanitizePastedText(text));
   }, []);
 
-  const copySelection = useCallback(async (): Promise<boolean> => {
+  /** The space keeps what is typed next apart from the path. */
+  const pastePaths = useCallback(
+    (term: Terminal, paths: string[]) => {
+      const text = formatPaths(paths, platform);
+      if (text) pasteText(term, `${text} `);
+      else showNotice("These file names cannot be pasted", true);
+    },
+    [pasteText, platform, showNotice]
+  );
+
+  const pasteFromClipboard = useCallback(async () => {
     const term = termRef.current;
-    if (!term) return false;
-    const selection = term.getSelection?.() ?? "";
-    if (!selection) return false;
+    if (!term) return;
     try {
-      await writeClipboardText(selection);
-      showClipboardNotice("Copied");
-      return true;
+      const content = await readPaste(true);
+      if (termRef.current !== term) return;
+      if (content.kind === "text") pasteText(term, content.text);
+      else if (content.kind === "files") pastePaths(term, content.paths);
+      else if (content.kind === "image") pastePaths(term, [content.path]);
+      else showNotice("Nothing to paste", true);
     } catch {
-      showClipboardNotice("Copy failed", true);
-      return false;
+      showNotice("Paste failed", true);
     }
-  }, [showClipboardNotice]);
+  }, [pastePaths, pasteText, showNotice]);
 
-  const pasteFromClipboard = useCallback(async (): Promise<boolean> => {
-    const term = termRef.current;
-    if (!term) return false;
+  // Files dropped on this terminal. The event reaches every Pane, so each checks the position.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
     try {
-      const text = await readClipboardText();
-      if (!text) return false;
-      if (typeof term.paste === "function") {
-        term.paste(text);
-      } else {
-        const encoder = new TextEncoder();
-        for (const chunk of chunkBytes(encoder.encode(text))) {
-          await api.ptyWrite(paneId, bytesToBase64(chunk));
-        }
-      }
-      return true;
+      void getCurrentWebview()
+        .onDragDropEvent(({ payload }) => {
+          const term = termRef.current;
+          if (payload.type !== "drop" || !term || payload.paths.length === 0) return;
+          // GTK reports CSS pixels, whatever the type says.
+          const scale = platform === "linux" ? 1 : window.devicePixelRatio || 1;
+          const x = payload.position.x / scale;
+          const y = payload.position.y / scale;
+          const host = containerRef.current;
+          if (!host?.contains(document.elementFromPoint(x, y))) return;
+          // Gives this Pane the keyboard, as a click in it would.
+          host.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          pastePaths(term, payload.paths);
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
     } catch {
-      showClipboardNotice("Paste failed", true);
-      return false;
+      // Not running inside Tauri.
     }
-  }, [paneId, showClipboardNotice]);
-
-  useEffect(() => {
     return () => {
-      if (noticeTimerRef.current !== null) {
-        clearTimeout(noticeTimerRef.current);
-        noticeTimerRef.current = null;
-      }
+      disposed = true;
+      unlisten?.();
     };
-  }, []);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        close();
-        termRef.current?.focus();
-      }
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("blur", close);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("blur", close);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [contextMenu]);
+  }, [pastePaths, platform]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -260,20 +272,24 @@ export function TerminalPane({
 
     // Platform-adapted clipboard & selection shortcuts + global Cockpit chord guard.
     term.attachCustomKeyEventHandler?.((ev) => {
-      if (isGlobalShortcutChord(ev)) {
+      if (classifyShortcut(ev, getShortcutConfig(), true)) {
         return false;
       }
       const hasSelection = Boolean(term.getSelection?.());
-      const action = classifyTerminalKeyEvent(ev, platform, hasSelection);
+      const action = classifyTerminalKeyEvent(ev, platform, hasSelection, isAgent);
       if (action === "passthrough") return true;
 
       ev.preventDefault();
       if (ev.type === "keydown") {
         if (action === "copy") {
-          if (!ev.repeat) void copySelection();
+          if (!ev.repeat) {
+            void copyText(term.getSelection());
+            // So that the next Ctrl+C interrupts the program again.
+            if (!ev.shiftKey && ev.ctrlKey) term.clearSelection?.();
+          }
         } else if (action === "paste") {
           lastHandledPasteAt = Date.now();
-          void pasteFromClipboard();
+          if (!ev.repeat) void pasteFromClipboard();
         } else if (action === "select-all") {
           if (!ev.repeat) term.selectAll?.();
         }
@@ -281,6 +297,15 @@ export function TerminalPane({
       // Always consume keydown/keypress/keyup for intercepted shortcuts so
       // Ctrl+Shift+C (even with no selection) never falls through as SIGINT.
       return false;
+    });
+
+    const detachDragSelect = attachDragSelect(el, {
+      takesDrag: () => dragSelectsRef.current && tracksMouse(term),
+      forceKey: platform === "macos" ? "altKey" : "shiftKey",
+      onSelected: () => {
+        if (!disposed && getCopyOnSelect()) void copyText(term.getSelection());
+      },
+      onClick: () => term.clearSelection?.(),
     });
 
     // Suppress duplicate native textarea paste events immediately following a
@@ -300,13 +325,7 @@ export function TerminalPane({
     const osc52Sub = term.parser?.registerOscHandler?.(52, (data) => {
       const decoded = decodeOsc52Payload(data);
       if (decoded !== null) {
-        void writeClipboardText(decoded)
-          .then(() => {
-            if (!disposed) showClipboardNotice("Copied");
-          })
-          .catch(() => {
-            if (!disposed) showClipboardNotice("Copy failed", true);
-          });
+        void copyText(decoded);
       }
       return true;
     });
@@ -317,7 +336,13 @@ export function TerminalPane({
     ptyReadyRef.current = false;
     // Output that arrives while ensurePtyStarted is pending is held back so it lands after
     // the restored history / backlog instead of before it.
-    let startupQueue: Uint8Array[] | null = [];
+    let startupQueue: { bytes: Uint8Array; session?: number; end?: number }[] | null = [];
+    // Output up to here was replayed from the backlog, so its events must not repeat it.
+    let replayed: { session?: number; end: number } | null = null;
+    const writeOutput = (out: { bytes: Uint8Array; session?: number; end?: number }) => {
+      if (replayed && out.session === replayed.session && (out.end ?? 0) <= replayed.end) return;
+      term.write(out.bytes);
+    };
 
     const readGridSize = () => ({
       cols: Math.max(20, term.cols || 80),
@@ -328,9 +353,10 @@ export function TerminalPane({
       try {
         const outUnlisten = await listen<PtyOutputEvent>("pty-output", (event) => {
           if (!disposed && event.payload.pane_id === paneId) {
-            const bytes = base64ToBytes(event.payload.data_b64);
-            if (startupQueue) startupQueue.push(bytes);
-            else term.write(bytes);
+            const { data_b64, session, end } = event.payload;
+            const out = { bytes: base64ToBytes(data_b64), session, end };
+            if (startupQueue) startupQueue.push(out);
+            else writeOutput(out);
           }
         });
         if (disposed) {
@@ -366,23 +392,19 @@ export function TerminalPane({
         if (disposed) return;
         ptyReadyRef.current = true;
 
-        let replayedBacklog = false;
         if (typeof result === "object" && result !== null) {
           if (result.started && result.restored_b64) {
             term.write(base64ToBytes(result.restored_b64));
             term.write(RESTORE_RESET);
             term.write(RESTORE_DIVIDER);
           } else if (!result.started && result.backlog_b64) {
-            // backlog_b64 already contains output emitted while ensurePtyStarted was in flight.
             term.write(base64ToBytes(result.backlog_b64));
-            replayedBacklog = true;
+            replayed = { session: result.backlog_session, end: result.backlog_end ?? 0 };
           }
         }
         const queued = startupQueue ?? [];
         startupQueue = null;
-        if (!replayedBacklog) {
-          for (const chunk of queued) term.write(chunk);
-        }
+        queued.forEach(writeOutput);
 
         try {
           fit.fit();
@@ -406,7 +428,7 @@ export function TerminalPane({
         // reach the terminal instead of piling up unseen.
         const pending = startupQueue;
         startupQueue = null;
-        if (pending && !disposed) for (const chunk of pending) term.write(chunk);
+        if (pending && !disposed) pending.forEach(writeOutput);
       }
     };
     void setup();
@@ -450,6 +472,7 @@ export function TerminalPane({
         clearTimeout(resizeTimer);
         resizeTimer = null;
       }
+      detachDragSelect();
       textarea?.removeEventListener("paste", onNativePaste, true);
       osc52Sub?.dispose();
       dataSub.dispose();
@@ -459,7 +482,7 @@ export function TerminalPane({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [paneId, platform, copySelection, pasteFromClipboard, showClipboardNotice]);
+  }, [paneId, platform, isAgent, copyText, pasteFromClipboard]);
 
   useEffect(() => {
     if (termRef.current) {
@@ -468,9 +491,8 @@ export function TerminalPane({
   }, [theme]);
 
   useEffect(() => {
-    if (focused && termRef.current) {
-      termRef.current.focus();
-    }
+    if (focused) termRef.current?.focus();
+    else termRef.current?.blur();
   }, [focused, focusRequestSeq]);
 
   const handleRestart = async () => {
@@ -491,28 +513,20 @@ export function TerminalPane({
   const handleContextMenu = (ev: React.MouseEvent<HTMLDivElement>) => {
     ev.preventDefault();
     const term = termRef.current;
-    const root = rootRef.current;
-    if (!term || !root) return;
+    if (!term) return;
     term.focus();
-    const rect = root.getBoundingClientRect();
-    const menuWidth = 216;
-    const menuHeight = 168;
-    const relX = ev.clientX - rect.left;
-    const relY = ev.clientY - rect.top;
-    const x = Math.max(8, Math.min(relX, Math.max(8, rect.width - menuWidth - 8)));
-    const y = Math.max(8, Math.min(relY, Math.max(8, rect.height - menuHeight - 8)));
-    const mouseMode = term.modes?.mouseTrackingMode;
     setContextMenu({
-      x,
-      y,
-      hasSelection: Boolean(term.getSelection?.()),
-      mouseTrackingActive: Boolean(mouseMode && mouseMode !== "none"),
+      x: ev.clientX,
+      y: ev.clientY,
+      selection: term.getSelection(),
+      mouseTrackingActive: tracksMouse(term),
     });
   };
 
   return (
     <div
       ref={rootRef}
+      data-terminal-pane="true"
       className="relative flex h-full w-full flex-col overflow-hidden"
       style={{
         background: focused
@@ -572,129 +586,64 @@ export function TerminalPane({
       )}
       <div
         ref={containerRef}
-        onMouseDown={() => {
-          setContextMenu(null);
-          termRef.current?.focus();
-        }}
+        onMouseDown={() => termRef.current?.focus()}
         onContextMenu={handleContextMenu}
         className="min-h-0 flex-1 w-full overflow-hidden"
       />
-      {clipboardNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none absolute right-3 top-2.5 z-30 flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px] font-medium shadow-md"
-          style={{
-            background: "var(--color-bg-shell)",
-            border: `1px solid ${
-              clipboardNotice.isError
-                ? "var(--color-status-danger)"
-                : "var(--color-border-strong)"
-            }`,
-            color: clipboardNotice.isError
-              ? "var(--color-status-danger)"
-              : "var(--color-text-primary)",
-          }}
-        >
-          {!clipboardNotice.isError && <Check size={11} aria-hidden="true" />}
-          <span>{clipboardNotice.text}</span>
-        </div>
-      )}
+      <Notice notice={notice} />
       {contextMenu && (
-        <div
-          role="menu"
-          aria-label="Terminal actions"
-          onMouseDown={(ev) => ev.stopPropagation()}
-          className="menu-enter absolute z-40 w-[216px] rounded-[8px] py-1 shadow-xl"
-          style={{
-            left: contextMenu.x,
-            top: contextMenu.y,
-            background: "var(--color-bg-shell)",
-            border: "1px solid var(--color-border-strong)",
-            color: "var(--color-text-primary)",
-          }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!contextMenu.hasSelection}
-            onClick={() => {
-              setContextMenu(null);
-              void copySelection();
-              termRef.current?.focus();
-            }}
-            className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <span className="flex items-center gap-2">
-              <Copy size={12} aria-hidden="true" />
-              <span>Copy</span>
-            </span>
-            <span className="text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-              {shortcutLabels.copy}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setContextMenu(null);
-              void pasteFromClipboard();
-              termRef.current?.focus();
-            }}
-            className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
-          >
-            <span className="flex items-center gap-2">
-              <ClipboardPaste size={12} aria-hidden="true" />
-              <span>Paste</span>
-            </span>
-            <span className="text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-              {shortcutLabels.paste}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setContextMenu(null);
-              termRef.current?.selectAll?.();
-              termRef.current?.focus();
-            }}
-            className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
-          >
-            <span>Select all</span>
-            <span className="text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-              {shortcutLabels.selectAll}
-            </span>
-          </button>
-          <div
-            className="my-1 h-px w-full"
-            style={{ background: "var(--color-border-subtle)" }}
-          />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setContextMenu(null);
-              termRef.current?.clear?.();
-              termRef.current?.focus();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]"
-          >
-            <Trash2 size={12} aria-hidden="true" />
-            <span>Clear terminal</span>
-          </button>
-          {contextMenu.mouseTrackingActive && (
-            <div
-              className="mt-1 border-t px-3 py-1.5 text-[10.5px]"
-              style={{
-                borderColor: "var(--color-border-subtle)",
-                color: "var(--color-text-muted)",
-              }}
-            >
-              Hold Shift + drag to select text
-            </div>
-          )}
-        </div>
+        <ContextMenu
+          label="Terminal actions"
+          at={contextMenu}
+          bounds={rootRef.current}
+          onClose={() => setContextMenu(null)}
+          hint={
+            contextMenu.mouseTrackingActive && !dragSelects
+              ? "Hold Shift + drag to select text"
+              : undefined
+          }
+          items={[
+            {
+              label: "Copy",
+              icon: <Copy size={12} />,
+              shortcut: shortcutLabels.copy,
+              disabled: !contextMenu.selection,
+              onSelect: () => void copyText(contextMenu.selection),
+            },
+            {
+              label: "Paste",
+              icon: <ClipboardPaste size={12} />,
+              shortcut: shortcutLabels.paste,
+              onSelect: () => void pasteFromClipboard(),
+            },
+            {
+              label: "Select all",
+              shortcut: shortcutLabels.selectAll,
+              onSelect: () => termRef.current?.selectAll(),
+            },
+            // An agent draws its own screen, so clearing it would only break the display.
+            ...(isAgent
+              ? []
+              : [
+                  {
+                    label: "Clear terminal",
+                    icon: <Trash2 size={12} />,
+                    separated: true,
+                    onSelect: () => termRef.current?.clear(),
+                  },
+                ]),
+            ...(contextMenu.mouseTrackingActive
+              ? [
+                  {
+                    label: "Drag selects text",
+                    checked: dragSelects,
+                    separated: true,
+                    onSelect: () => setDragSelects((on) => !on),
+                  },
+                ]
+              : []),
+          ]}
+        />
       )}
     </div>
   );

@@ -14,6 +14,8 @@ import type {
 import { AgentBrandIcon } from "./BrandIcons";
 import { basename } from "../lib/paths";
 import { useDialogFocus } from "../lib/dialogFocus";
+import { setCopyOnSelect, useCopyOnSelect } from "../lib/clipboardSettings";
+import { ShortcutSettings } from "./ShortcutSettings";
 
 export const useDialogEscapeAndRestore = useDialogFocus;
 
@@ -828,6 +830,7 @@ export function SettingsModal({
 }) {
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const copyOnSelect = useCopyOnSelect();
   const [appVersion, setAppVersion] = useState<string>(pkg.version);
   useDialogFocus(open, onClose, { containerRef: dialogRef, onFallbackFocus });
 
@@ -858,7 +861,7 @@ export function SettingsModal({
         aria-modal="true"
         aria-labelledby={headingId}
         onMouseDown={(e) => e.stopPropagation()}
-        className="modal-enter w-[400px] max-w-[92vw] rounded-[12px] p-5 shadow-2xl"
+        className="modal-enter max-h-[80vh] w-[560px] max-w-[92vw] overflow-y-auto rounded-[12px] p-5 shadow-2xl"
         style={{
           background: "var(--color-bg-surface)",
           border: "1px solid var(--color-border-strong)",
@@ -893,6 +896,15 @@ export function SettingsModal({
             {theme === "dark" ? "Dark" : "Light"}
           </button>
         </div>
+        <label className="flex items-center justify-between py-2">
+          <span className="text-[13px]">Copy text when it is selected in a terminal</span>
+          <input
+            type="checkbox"
+            checked={copyOnSelect}
+            onChange={(e) => setCopyOnSelect(e.target.checked)}
+          />
+        </label>
+        <ShortcutSettings />
         <div
           className="flex items-center justify-between py-2"
           style={{ borderTop: "1px solid var(--color-border-subtle)" }}
