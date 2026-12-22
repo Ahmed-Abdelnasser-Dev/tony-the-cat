@@ -176,7 +176,7 @@ fn ensure_pty_started(
 }
 
 #[tauri::command]
-fn pty_write(
+async fn pty_write(
     pane_id: String,
     data_b64: String,
     state: State<'_, AppState>,
@@ -184,7 +184,12 @@ fn pty_write(
 ) -> Result<(), String> {
     mem.note_interaction(&pane_id, std::time::Instant::now());
     let bytes = BASE64.decode(data_b64).map_err(|e| e.to_string())?;
-    state.pty.write(&pane_id, &bytes).map_err(|e| e.to_string())
+    // Waits while the program is not reading its input, so it must not run on the main thread.
+    let pty = state.pty.clone();
+    tauri::async_runtime::spawn_blocking(move || pty.write(&pane_id, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -1,3 +1,5 @@
+mod input;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -6,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
+use input::PtyInput;
 use tony_core::ToolResolver;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
@@ -259,7 +262,7 @@ impl HistoryWriter {
 
 struct ActivePty {
     master: Box<dyn MasterPty + Send>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    input: Arc<PtyInput>,
     child: Box<dyn Child + Send + Sync>,
     pid: Option<u32>,
     generation: u64,
@@ -380,15 +383,8 @@ impl PtyRegistry {
         drop(pair.slave);
 
         let pid = child.process_id();
-        let mut reader = match pair.master.try_clone_reader().context("cloning PTY reader") {
-            Ok(r) => r,
-            Err(err) => {
-                kill_child_and_group(&mut *child, pid);
-                return Err(err);
-            }
-        };
-        let writer = match pair.master.take_writer().context("taking PTY writer") {
-            Ok(w) => Arc::new(Mutex::new(w)),
+        let (mut reader, input) = match open_master_io(&*pair.master) {
+            Ok(io) => io,
             Err(err) => {
                 kill_child_and_group(&mut *child, pid);
                 return Err(err);
@@ -402,7 +398,7 @@ impl PtyRegistry {
                 config.pane_id.clone(),
                 ActivePty {
                     master: pair.master,
-                    writer,
+                    input,
                     child,
                     pid,
                     generation,
@@ -505,18 +501,20 @@ impl PtyRegistry {
     }
 
     /// Writes raw input bytes to the PTY associated with `pane_id`.
+    ///
+    /// Waits while the program is not reading, so call it off the UI thread. Fails once the
+    /// **Pane** is closed or the program has exited.
     pub fn write(&self, pane_id: &str, data: &[u8]) -> anyhow::Result<()> {
-        let writer = {
+        let input = {
             let map = self.sessions.lock().expect("pty registry lock");
             let Some(active) = map.get(pane_id) else {
                 anyhow::bail!("no active PTY for pane '{pane_id}'");
             };
-            Arc::clone(&active.writer)
+            Arc::clone(&active.input)
         };
-        let mut guard = writer.lock().expect("pty writer lock");
-        guard.write_all(data)?;
-        guard.flush()?;
-        Ok(())
+        input
+            .write_all(data)
+            .with_context(|| format!("writing to pane '{pane_id}'"))
     }
 
     /// Process id of the child running in `pane_id`, if it is active and the id is known.
@@ -570,6 +568,7 @@ impl PtyRegistry {
             backlogs.remove(pane_id);
         }
         if let Some(mut active) = removed {
+            active.input.cancel();
             kill_child_and_group(&mut *active.child, active.pid);
             true
         } else {
@@ -685,6 +684,30 @@ fn linux_pid_is_zombie(pid_str: &str) -> bool {
         return false;
     };
     matches!(after_comm.split_whitespace().next(), Some("Z" | "X" | "x"))
+}
+
+/// Opens both directions of a PTY master.
+fn open_master_io(master: &(dyn MasterPty + Send)) -> anyhow::Result<(Box<dyn Read + Send>, Arc<PtyInput>)> {
+    #[cfg(unix)]
+    {
+        use input::unix::{BlockingReader, Readiness, set_nonblocking};
+
+        let fd = master.as_raw_fd().context("PTY master has no file descriptor")?;
+        set_nonblocking(fd).context("making PTY non-blocking")?;
+        let reader = BlockingReader {
+            inner: master.try_clone_reader().context("cloning PTY reader")?,
+            ready: Readiness::of(fd).context("watching PTY output")?,
+        };
+        let writer = master.take_writer().context("taking PTY writer")?;
+        let ready = Readiness::of(fd).context("watching PTY input")?;
+        Ok((Box::new(reader), Arc::new(PtyInput::new(writer, ready))))
+    }
+    #[cfg(not(unix))]
+    {
+        let reader = master.try_clone_reader().context("cloning PTY reader")?;
+        let writer = master.take_writer().context("taking PTY writer")?;
+        Ok((reader, Arc::new(PtyInput::new(writer))))
+    }
 }
 
 /// Kills the child process and, on Unix, its entire process group (which `portable-pty` created
