@@ -5,7 +5,6 @@ import { noteEnded, noteStarted } from "../lib/agentStatus";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import {
   api,
-  type BrowserTabMetaPayload,
   type DesktopPane,
   type DesktopWorkspace,
   type LayoutNode,
@@ -725,53 +724,25 @@ describe("CockpitCanvas", () => {
     fireEvent.pointerUp(window, { clientX: 100, clientY: 100 });
   });
 
-  it("updates webpage pane header title and favicon on browser-tab-meta while keeping non-webpage headers unchanged", async () => {
-    let metaHandler: ((payload: BrowserTabMetaPayload) => void) | undefined;
-    vi.mocked(api.onBrowserTabMeta).mockImplementation(async (fn) => {
-      metaHandler = fn;
-      return () => {};
-    });
-
+  it("a browser has its tabs in the header, an editor its Save button", async () => {
+    vi.spyOn(api, "readTextFile").mockResolvedValue({ content: "a", version: "v", line_ending: "lf", mixed_endings: false });
+    vi.spyOn(api, "draftLoad").mockResolvedValue(null);
+    vi.spyOn(api, "draftSave").mockResolvedValue(undefined);
     const panes = [
       makePane("p-web", "Browser", { type: "webpage", url: "http://localhost:5173" }),
-      makePane("p-files", "File Explorer", { type: "files" }),
+      makePane("p-edit", "total.ts", { type: "editor", file_path: "/shop/total.ts" }),
     ];
     renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+    const header = (name: string) =>
+      within(screen.getByRole("region", { name }).querySelector<HTMLElement>("[data-pane-header]")!);
+    expect(header("Browser").getByRole("tab", { name: /localhost/ })).toBeInTheDocument();
+    expect(header("Browser").getByRole("button", { name: "New tab" })).toBeInTheDocument();
 
-    await waitFor(() => expect(metaHandler).toBeDefined());
-
-    const webRegion = screen.getByRole("region", { name: "Browser" });
-    const webHeader = screen.getByRole("button", { name: "Close Browser" }).parentElement!
-      .parentElement!;
-    const filesRegion = screen.getByRole("region", { name: "File Explorer" });
-    const filesHeader = screen.getByRole("button", { name: "Close File Explorer" }).parentElement!
-      .parentElement!;
-
-    // Non-webpage header keeps its title and has no favicon img
-    expect(filesHeader).toHaveTextContent("File Explorer");
-    expect(filesHeader.querySelector("img")).toBeNull();
-
-    act(() => {
-      metaHandler!({
-        pane_id: "p-web",
-        tab_id: "tab-1",
-        title: "Vite Dev App",
-        favicon_url: "http://localhost:5173/vite.svg",
-      });
-    });
-
-    await waitFor(() => expect(webHeader).toHaveTextContent("Vite Dev App"));
-    const headerImg = webHeader.querySelector('img[src="http://localhost:5173/vite.svg"]');
-    expect(headerImg).not.toBeNull();
-    expect(webRegion).toContainElement(webHeader);
-
-    // Non-webpage header remains untouched
-    expect(filesHeader).toHaveTextContent("File Explorer");
-    expect(filesHeader.querySelector("img")).toBeNull();
-    expect(filesRegion).toContainElement(filesHeader);
-
-    // Favicon falls back cleanly when image errors
-    fireEvent.error(headerImg!);
-    expect(webHeader.querySelector('img[src="http://localhost:5173/vite.svg"]')).toBeNull();
+    expect(header("total.ts").queryByRole("button", { name: "Save" })).toBeNull();
+    const text = await screen.findByRole("textbox", { name: "File editor" });
+    await waitFor(() => expect(text).toHaveValue("a"));
+    fireEvent.change(text, { target: { value: "ab" } });
+    expect(header("total.ts").getByText("Unsaved")).toBeInTheDocument();
+    expect(header("total.ts").getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });

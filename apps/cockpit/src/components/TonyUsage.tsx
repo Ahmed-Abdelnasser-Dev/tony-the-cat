@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { Box, ChevronDown, ChevronRight, X } from "lucide-react";
 import {
   api,
   type BootstrapSnapshot,
@@ -12,6 +12,7 @@ import {
 } from "../types";
 import { setTelemetry, useTelemetry } from "../lib/telemetryStore";
 import { useDialogEscapeAndRestore } from "./Overlays";
+import { Button, Meter } from "./ui";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -40,105 +41,43 @@ const cardStyle = {
   border: "1px solid var(--color-border-subtle)",
 } as const;
 
-function meterColor(percent: number): string {
-  if (percent >= 90) return "var(--color-status-danger)";
-  if (percent >= 75) return "var(--color-status-warn)";
-  return "var(--color-bg-primary)";
-}
-
-function MeterBar({ percent }: { percent: number | null }) {
-  const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
-  return (
-    <div
-      className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full"
-      style={{ background: "var(--color-border-subtle)" }}
-    >
-      {percent !== null && (
-        <div
-          className="h-full rounded-full transition-[width] duration-300"
-          style={{ width: `${clamped}%`, background: meterColor(clamped) }}
-        />
-      )}
-    </div>
-  );
-}
-
 export function PcStrip({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
-  if (!telemetry) {
-    return (
-      <div className="rounded-[8px] px-3 py-2 text-[12px]" style={{ ...cardStyle, ...mutedStyle }}>
-        PC: sampling...
-      </div>
-    );
-  }
-  const cpuPct = telemetry.cpu_percent;
-  const cpu = cpuPct === null ? "--" : `${cpuPct.toFixed(0)}%`;
-  const ramPct =
-    telemetry.ram_total_bytes > 0
-      ? (telemetry.ram_used_bytes / telemetry.ram_total_bytes) * 100
-      : null;
-  const gpuPct =
-    telemetry.gpu.status === "available" && telemetry.gpu.util_percent !== null
-      ? telemetry.gpu.util_percent
-      : null;
-  const gpu = gpuPct !== null ? `${gpuPct.toFixed(0)}%` : "n/a";
-
+  if (!telemetry) return <p className="pane-heading">Measuring this computer...</p>;
+  const { cpu_percent: cpu, ram_used_bytes: used, ram_total_bytes: total, gpu } = telemetry;
+  const graphics = gpu.status === "available" ? gpu.util_percent : null;
+  // Only what is measured: without a readable graphics card there is no number for it.
+  const parts: [name: string, value: string, percent: number | null][] = [
+    ["Processor", cpu === null ? "..." : `${cpu.toFixed(0)}%`, cpu],
+    ["Memory", `${(used / GIB).toFixed(1)} of ${(total / GIB).toFixed(1)} GB`, total > 0 ? (used / total) * 100 : null],
+  ];
+  if (graphics !== null) parts.push(["Graphics", `${graphics.toFixed(0)}%`, graphics]);
   return (
-    <div
-      className="grid grid-cols-3 gap-2 tabular-nums"
-      aria-label="Whole PC usage"
-    >
-      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
-            PC CPU
-          </span>
-          <span className="text-[13px] font-semibold">{cpu}</span>
+    <div role="group" aria-label="Whole PC usage" className="pc-strip">
+      {parts.map(([name, value, percent]) => (
+        <div key={name}>
+          <div className="pc-strip-text">
+            <span>{name}</span>
+            <b>{value}</b>
+          </div>
+          <Meter label={name} value={percent ?? 0} />
         </div>
-        <MeterBar percent={cpuPct} />
-      </div>
-      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
-            RAM
-          </span>
-          <span className="truncate text-[12px] font-semibold">
-            {formatBytes(telemetry.ram_used_bytes)} / {formatBytes(telemetry.ram_total_bytes)}
-          </span>
-        </div>
-        <MeterBar percent={ramPct} />
-      </div>
-      <div className="rounded-[8px] px-3 py-2" style={cardStyle}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wide" style={mutedStyle}>
-            GPU
-          </span>
-          <span className="text-[13px] font-semibold">{gpu}</span>
-        </div>
-        <MeterBar percent={gpuPct} />
-      </div>
+      ))}
     </div>
   );
 }
 
-function DockerSection({
-  telemetry,
-}: {
-  telemetry: TelemetrySnapshot | null;
-}) {
+/** The containers on this computer, with a button to start or stop each. */
+export function ContainerList({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-
   if (!telemetry) return null;
-  const docker = telemetry.docker;
+  const { docker } = telemetry;
 
-  const toggle = async (idOrName: string, isRunning: boolean) => {
-    setBusyId(idOrName);
+  const toggle = async (id: string, running: boolean) => {
+    setBusyId(id);
     setActionErr(null);
     try {
-      const next = isRunning ? await api.stopContainer(idOrName) : await api.startContainer(idOrName);
-      setTelemetry(next);
+      setTelemetry(running ? await api.stopContainer(id) : await api.startContainer(id));
     } catch (e) {
       setActionErr(String(e));
     } finally {
@@ -146,82 +85,46 @@ function DockerSection({
     }
   };
 
-  const summary =
-    docker.status === "off" ? "off or unreachable" : `${docker.running_count} running`;
-
+  if (docker.status === "off") return <p className="pane-heading">Docker is not running.</p>;
+  if (docker.containers.length === 0) return <p className="pane-heading">There are no containers.</p>;
   return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="flex min-h-[24px] items-center gap-1 rounded text-[12px] hover:bg-[var(--color-bg-hover)]"
-      >
-        {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-        <span>Docker: {summary}</span>
-      </button>
-      {open && (
-        <div className="mt-1.5 flex flex-col gap-1.5">
-          {actionErr && (
-            <div
-              role="alert"
-              className="rounded-[6px] px-2.5 py-1.5 text-[12px]"
-              style={{ ...cardStyle, border: "1px solid var(--color-status-danger)", color: "var(--color-status-danger)" }}
-            >
-              {actionErr}
-            </div>
-          )}
-          {docker.status === "off" ? (
-            <div className="rounded-[8px] p-2.5 text-[12px]" style={{ ...cardStyle, ...mutedStyle }}>
-              Docker daemon is off or unreachable.
-            </div>
-          ) : docker.containers.length === 0 ? (
-            <div className="rounded-[8px] p-2.5 text-[12px]" style={{ ...cardStyle, ...mutedStyle }}>
-              No containers found.
-            </div>
-          ) : (
-            docker.containers.map((c) => {
-              const isRunning = c.state.toLowerCase() === "running";
-              const isBusy = busyId === c.id;
-              const label = isBusy
-                ? isRunning
-                  ? `Stopping ${c.name}...`
-                  : `Starting ${c.name}...`
-                : isRunning
-                ? `Stop ${c.name}`
-                : `Start ${c.name}`;
-              return (
-                <div key={c.id} className="flex items-center gap-3 rounded-[8px] px-3 py-2" style={cardStyle}>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12.5px] font-medium">{c.name}</div>
-                    <div className="truncate text-[11.5px]" style={mutedStyle}>
-                      {c.image} · {c.status}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    aria-label={label}
-                    onClick={() => void toggle(c.id, isRunning)}
-                    className="min-h-[26px] rounded-[6px] px-3 py-0.5 text-[12px] font-medium disabled:opacity-50"
-                    style={
-                      isRunning
-                        ? {
-                            background: "var(--color-bg-surface)",
-                            border: "1px solid var(--color-border-strong)",
-                            color: "var(--color-text-primary)",
-                          }
-                        : { background: "var(--color-bg-primary)", color: "var(--color-text-on-primary)" }
-                    }
-                  >
-                    {isBusy ? (isRunning ? "Stopping..." : "Starting...") : isRunning ? "Stop" : "Start"}
-                  </button>
-                </div>
-              );
-            })
-          )}
+    <>
+      {actionErr && (
+        <div role="alert" className="pane-strip" data-bad="true">
+          {actionErr}
         </div>
       )}
+      {docker.containers.map((c) => {
+        const running = c.state.toLowerCase() === "running";
+        const busy = busyId === c.id;
+        return (
+          <div key={c.id} className="pane-row" title={`${c.image}, ${c.status}`}>
+            <Box size={16} aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{c.name}</span>
+            <span className="pane-faint">
+              {busy ? (running ? "Stopping..." : "Starting...") : running ? "Running" : "Stopped"}
+            </span>
+            <Button small disabled={busy} aria-label={`${running ? "Stop" : "Start"} ${c.name}`} onClick={() => void toggle(c.id, running)}>
+              {running ? "Stop" : "Start"}
+            </Button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function DockerSection({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
+  const [open, setOpen] = useState(false);
+  if (!telemetry) return null;
+  const { docker } = telemetry;
+  return (
+    <div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="pane-row">
+        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+        <span>Docker: {docker.status === "off" ? "not running" : `${docker.running_count} running`}</span>
+      </button>
+      {open && <ContainerList telemetry={telemetry} />}
     </div>
   );
 }

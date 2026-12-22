@@ -7,6 +7,7 @@ import "./components/ui/ui.css";
 import "./components/frame/frame.css";
 import "./components/cat/cat.css";
 import "./components/panes.css";
+import "./components/browser/browser.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

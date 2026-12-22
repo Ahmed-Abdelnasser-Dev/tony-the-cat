@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SessionList, type SessionListProps } from "./SessionList";
+import { DEFAULT_BROWSER_HOME_URL } from "../../lib/browserUrl";
 import { sessionLine } from "./sessionLine";
 import { pane, project } from "./testData";
 
@@ -51,6 +52,11 @@ describe("what a session is doing", () => {
     ["files", pane("f", { running: false, cwd: "/p", kind: { type: "files" } }), null, null, null, false, ""],
   ] as const)("says %s", (_, p, mark, question, code, dirty, line) => {
     expect(sessionLine(p, "/p", mark, question, code, dirty)).toBe(line);
+  });
+
+  it("calls a browser on its start page a new tab", () => {
+    const fresh = pane("w", { running: false, kind: { type: "webpage", url: DEFAULT_BROWSER_HOME_URL } });
+    expect(sessionLine(fresh, "/p", null, null, null, false)).toBe("New tab");
   });
 
   it("does not break on an address that is not one", () => {

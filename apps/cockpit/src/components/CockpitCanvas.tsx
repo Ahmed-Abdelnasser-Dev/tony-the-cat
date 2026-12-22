@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2, Minimize2, X } from "lucide-react";
+import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
 import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
@@ -23,6 +23,7 @@ import { IconButton, StatusMark } from "./ui";
 import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
 import { PaneKindIcon } from "./PaneKindIcon";
 import { ContextMenu } from "./ContextMenu";
+import { HeaderPlace } from "./InHeader";
 import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
@@ -177,10 +178,6 @@ export function CockpitCanvas({
   const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null);
   const [dragPointer, setDragPointer] = useState<{ x: number; y: number } | null>(null);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
-  const [webpageMetaByPaneId, setWebpageMetaByPaneId] = useState<
-    Record<string, { title: string; faviconUrl: string | null }>
-  >({});
-
   const hasPanes = Boolean(workspace && visiblePanes.length > 0);
 
   // Pane rect transitions must never run while the viewport or a divider is being
@@ -204,35 +201,6 @@ export function CockpitCanvas({
     },
     []
   );
-
-  const handleWebpageMetaChange = useCallback(
-    (paneId: string, meta: { title: string; faviconUrl: string | null }) => {
-      setWebpageMetaByPaneId((prev) => {
-        const cur = prev[paneId];
-        if (cur && cur.title === meta.title && cur.faviconUrl === meta.faviconUrl) {
-          return prev;
-        }
-        return { ...prev, [paneId]: meta };
-      });
-    },
-    []
-  );
-
-  useEffect(() => {
-    const activePaneIds = new Set((workspace?.panes ?? []).map((p) => p.id));
-    setWebpageMetaByPaneId((prev) => {
-      let changed = false;
-      const next: typeof prev = {};
-      for (const [id, meta] of Object.entries(prev)) {
-        if (activePaneIds.has(id)) {
-          next[id] = meta;
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [workspace?.panes]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -665,8 +633,7 @@ export function CockpitCanvas({
                   key={pane.id}
                   pane={pane}
                   workspaceId={workspace.id}
-                  webpageMeta={webpageMetaByPaneId[pane.id]}
-                  onWebpageMetaChange={(meta) => handleWebpageMetaChange(pane.id, meta)}
+                  sessions={workspace.panes}
                   focused={focused}
                   focusRequestSeq={focusRequestSeq}
                   theme={theme}
@@ -801,19 +768,10 @@ export function CockpitCanvas({
   );
 }
 
-function PaneHeaderIcon({ kind, faviconUrl }: { kind: PaneKind; faviconUrl: string | null }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (kind.type === "webpage" && faviconUrl && faviconUrl !== failedUrl) {
-    return <img src={faviconUrl} alt="" className="h-4 w-4 shrink-0 object-contain" onError={() => setFailedUrl(faviconUrl)} />;
-  }
-  return <PaneKindIcon kind={kind} />;
-}
-
 function PaneContainer({
   pane,
   workspaceId,
-  webpageMeta,
-  onWebpageMetaChange,
+  sessions,
   focused,
   focusRequestSeq,
   theme,
@@ -837,8 +795,7 @@ function PaneContainer({
 }: {
   pane: DesktopPane;
   workspaceId: string;
-  webpageMeta?: { title: string; faviconUrl: string | null };
-  onWebpageMetaChange?: (meta: { title: string; faviconUrl: string | null }) => void;
+  sessions: DesktopPane[];
   focused: boolean;
   focusRequestSeq: number;
   theme: "dark" | "light";
@@ -865,10 +822,10 @@ function PaneContainer({
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
   const focusLabel = isFocusMode ? "Show all sessions" : "Show only this session";
   const isWebpage = pane.kind.type === "webpage";
-  const headerTitle = isWebpage && webpageMeta?.title ? webpageMeta.title : pane.title;
-  const icon = (
-    <PaneHeaderIcon kind={pane.kind} faviconUrl={isWebpage ? (webpageMeta?.faviconUrl ?? null) : null} />
-  );
+  const isEditor = pane.kind.type === "editor";
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  // The tabs of a browser have icons of their own.
+  const icon = isWebpage ? <GripVertical size={14} aria-hidden="true" /> : <PaneKindIcon kind={pane.kind} />;
 
   return (
     <section
@@ -914,12 +871,15 @@ function PaneContainer({
             {icon}
           </button>
         ) : (
-          <span className="pane-grip">{icon}</span>
+          !isWebpage && <span className="pane-grip">{icon}</span>
         )}
-        <span className="min-w-0 truncate" title={headerTitle}>
-          {headerTitle}
-        </span>
+        {!isWebpage && (
+          <span className="min-w-0 truncate" title={(pane.kind.type === "editor" && pane.kind.file_path) || pane.title}>
+            {pane.title}
+          </span>
+        )}
         {mark !== "running" && <StatusMark status={mark} />}
+        <span ref={setPlace} className="pane-place" data-end={isEditor || undefined} />
         <span className="pane-actions">
           <IconButton
             small
@@ -962,6 +922,7 @@ function PaneContainer({
           disableBodyPointerEvents ? "pointer-events-none" : ""
         }`}
       >
+        <HeaderPlace.Provider value={place}>
         {(pane.kind.type === "terminal" || pane.kind.type === "agent") && (
           <TerminalPane
             paneId={pane.id}
@@ -991,6 +952,7 @@ function PaneContainer({
         {pane.kind.type === "system" && (
           <SystemView
             workspaceId={workspaceId}
+            panes={sessions}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onOpenUsage={onOpenUsage}
@@ -1004,9 +966,9 @@ function PaneContainer({
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onNavigate={onUpdateUrl}
-            onTabMetaChange={onWebpageMetaChange}
           />
         )}
+        </HeaderPlace.Provider>
       </div>
     </section>
   );

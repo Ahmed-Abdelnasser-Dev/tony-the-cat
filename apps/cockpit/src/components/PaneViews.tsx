@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, FileCode2, Folder, RefreshCw, Save } from "lucide-react";
+import { ArrowUp, FileText, Folder, RefreshCw } from "lucide-react";
 import { writeClipboardText } from "../lib/clipboard";
-import { isRoot, parentDir, relativePath } from "../lib/paths";
+import { basename, isRoot, parentDir, relativePath } from "../lib/paths";
 import {
   api,
+  type DesktopPane,
   type DirEntryItem,
   type DraftLoad,
   type LineEnding,
@@ -13,12 +14,22 @@ import {
 import { useTelemetry } from "../lib/telemetryStore";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { tell } from "../lib/news";
-import { PcStrip, UsageTree } from "./TonyUsage";
+import { ContainerList, formatBytes, PcStrip } from "./TonyUsage";
+import { InHeader } from "./InHeader";
+import { PaneKindIcon } from "./PaneKindIcon";
+import { Button, IconButton } from "./ui";
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Where a folder is, from the project down; the whole path when it is somewhere else. */
+function folderSteps(rootDir: string, dir: string): string[] {
+  const inside = relativePath(rootDir, dir);
+  if (inside === dir) return [dir];
+  return [basename(rootDir) || rootDir, ...(inside === "." ? [] : inside.split(/[\\/]/))];
 }
 
 export function FileExplorerView({
@@ -79,6 +90,7 @@ export function FileExplorerView({
   }, [currentDir, load]);
 
   const atRoot = isRoot(currentDir);
+  const steps = folderSteps(rootDir, currentDir);
 
   const goUp = () => {
     const parent = parentDir(currentDir);
@@ -138,78 +150,31 @@ export function FileExplorerView({
           onClose={() => setMenu(null)}
         />
       )}
-      <div
-        className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px]"
-        style={{
-          borderBottom: "1px solid var(--color-border-subtle)",
-          color: "var(--color-text-muted)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={goUp}
-          disabled={atRoot}
-          aria-label="Parent folder"
-          title={atRoot ? "Already at filesystem root" : "Parent folder"}
-          className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <ArrowUp size={13} aria-hidden="true" />
-        </button>
-        <span className="min-w-0 flex-1 truncate" title={currentDir}>
-          {currentDir}
+      <div className="pane-bar">
+        <IconButton small label="Parent folder" disabled={atRoot} onClick={goUp}>
+          <ArrowUp size={16} aria-hidden="true" />
+        </IconButton>
+        <span role="group" aria-label="Folder" title={currentDir} className="pane-path">
+          {steps.slice(0, -1).map((step) => `${step} / `).join("")}
+          <b>{steps[steps.length - 1]}</b>
         </span>
-        <button
-          type="button"
-          onClick={() => void load(currentDir)}
-          disabled={loading}
-          aria-label="Refresh folder"
-          title="Refresh folder"
-          className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-50"
-        >
-          <RefreshCw
-            size={12}
-            aria-hidden="true"
-            className={loading ? "animate-spin" : ""}
-          />
-        </button>
+        <IconButton small label="Refresh folder" disabled={loading} onClick={() => void load(currentDir)}>
+          <RefreshCw size={15} aria-hidden="true" className={loading ? "animate-spin" : ""} />
+        </IconButton>
       </div>
       {error ? (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-2 p-3 text-[12px]"
-          style={{ color: "var(--color-status-danger)" }}
-        >
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => void load(currentDir)}
-            className="min-h-[26px] rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium"
-            style={{
-              background: "var(--color-bg-hover)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      ) : loading && entries.length === 0 ? (
-        <div
-          className="flex flex-1 items-center justify-center p-4 text-[12px]"
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          Loading folder...
+        <div role="alert" className="pane-strip" data-bad="true">
+          <span className="min-w-0 flex-1">{error}</span>
+          <Button small onClick={() => void load(currentDir)}>
+            Try again
+          </Button>
         </div>
       ) : entries.length === 0 ? (
-        <div
-          className="flex flex-1 items-center justify-center p-4 text-[12px]"
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          Empty folder
-        </div>
+        <p className="pane-empty">{loading ? "Opening the folder..." : "This folder is empty."}</p>
       ) : (
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto p-1.5"
+          className="pane-list"
           onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             const buttons = Array.from(
@@ -230,33 +195,11 @@ export function FileExplorerView({
               onClick={() => openItem(item)}
               onContextMenu={(e) => openMenu(e, item)}
               title={item.path}
-              className="flex min-h-[28px] w-full items-center gap-2 rounded-[6px] px-2.5 py-1 text-left text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
-              style={{ color: "var(--color-text-secondary)" }}
+              className="pane-row"
             >
-              {item.is_dir ? (
-                <Folder
-                  size={14}
-                  aria-hidden="true"
-                  className="shrink-0"
-                  style={{ color: "var(--color-text-primary)" }}
-                />
-              ) : (
-                <FileCode2
-                  size={14}
-                  aria-hidden="true"
-                  className="shrink-0"
-                  style={{ color: "var(--color-text-muted)" }}
-                />
-              )}
+              {item.is_dir ? <Folder size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}
               <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              {!item.is_dir && (
-                <span
-                  className="shrink-0 text-[11px] tabular-nums"
-                  style={{ color: "var(--color-text-muted)" }}
-                >
-                  {formatSize(item.size_bytes)}
-                </span>
-              )}
+              {!item.is_dir && <span className="pane-faint">{formatSize(item.size_bytes)}</span>}
             </button>
           ))}
         </div>
@@ -266,6 +209,7 @@ export function FileExplorerView({
 }
 
 const DRAFT_DEBOUNCE_MS = 500;
+const RESTORED = "Restored unsaved changes";
 
 /** Drafts the user explicitly discarded; the unmount flush must not resurrect them. */
 const discardedDrafts = new Set<string>();
@@ -356,7 +300,7 @@ export function TextEditorView({
         if (cancelled) return;
         if (restored) {
           draftMayExistRef.current = true;
-          setStatus("Restored unsaved changes");
+          setStatus(RESTORED);
         } else {
           setStatus(null);
         }
@@ -368,7 +312,7 @@ export function TextEditorView({
         if (cancelled) return;
         if (draft) {
           draftMayExistRef.current = true;
-          setStatus("Restored unsaved changes");
+          setStatus(RESTORED);
           applyFile(
             { content: "", version: "", line_ending: "lf", mixed_endings: false },
             { ...draft, file_changed: true }
@@ -482,10 +426,9 @@ export function TextEditorView({
       <div
         ref={emptyRef}
         tabIndex={-1}
-        className="flex h-full items-center justify-center p-6 text-center text-[13px] outline-none"
-        style={{ color: "var(--color-text-muted)" }}
+        className="pane-empty outline-none"
       >
-        Select a file from File Explorer to edit.
+        Open a file from Files to edit it.
       </div>
     );
   }
@@ -502,103 +445,43 @@ export function TextEditorView({
         }
       }}
     >
-      <div
-        className="flex items-center gap-2 px-3 py-1.5 text-[12px]"
-        style={{
-          borderBottom: "1px solid var(--color-border-subtle)",
-          color: "var(--color-text-muted)",
-        }}
-      >
-        <span className="min-w-0 flex-1 truncate" title={filePath}>
-          {filePath}
+      <InHeader>
+        <span aria-live="polite" className="pane-faint pane-status">
+          {dirty ? (status === RESTORED ? status : "Unsaved") : status}
         </span>
         {dirty && (
-          <span
-            className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
-            style={{
-              background: "var(--color-bg-hover)",
-              color: "var(--color-status-warn)",
-            }}
-          >
-            Unsaved
-          </span>
+            <Button
+              kind="main"
+              small
+              data-tip="Save the file"
+              data-tip-key="Ctrl+S"
+              disabled={saving || !loaded || conflict}
+              onClick={() => void save()}
+            >
+              Save
+            </Button>
         )}
-        {status && (
-          <span aria-live="polite" style={{ color: "var(--color-status-ok)" }}>
-            {status}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={!dirty || saving || !loaded || conflict}
-          title="Save file (Ctrl+S)"
-          className="flex min-h-[26px] items-center gap-1 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-opacity disabled:opacity-40"
-          style={{
-            background: "var(--color-bg-primary)",
-            color: "var(--color-text-on-primary)",
-          }}
-        >
-          <Save size={12} aria-hidden="true" />
-          <span>{saving ? "Saving..." : dirty ? "Save" : "Saved"}</span>
-        </button>
-      </div>
+      </InHeader>
       {error && (
-        <div
-          role="alert"
-          className="px-3 py-1.5 text-[12px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-status-danger)",
-          }}
-        >
+        <div role="alert" className="pane-strip" data-bad="true">
           {error}
         </div>
       )}
       {conflict && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-status-warn)",
-          }}
-        >
-          <span className="min-w-0 flex-1">This file changed or was deleted on disk since you opened it.</span>
-          {(
-            [
-              ["Reload", reload],
-              ["Overwrite", () => save(true)],
-            ] as const
-          ).map(([label, run]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => void run()}
-              disabled={saving}
-              className="min-h-[24px] rounded-[6px] px-2.5 py-0.5 text-[11.5px] font-medium hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
-              style={{
-                border: "1px solid var(--color-border-strong)",
-                color: "var(--color-text-primary)",
-              }}
-            >
-              {label}
-            </button>
-          ))}
+        <div role="alert" className="pane-strip">
+          <span className="min-w-[180px] flex-1">This file changed or was deleted on disk since you opened it.</span>
+          <Button small disabled={saving} data-tip="Your changes here are lost" onClick={() => void reload()}>
+            Load the new file
+          </Button>
+          <Button small kind="quiet" disabled={saving} data-tip="Saves your text over the file on disk" onClick={() => void save(true)}>
+            Keep mine
+          </Button>
         </div>
       )}
       {mixedEndings && (
-        <div
-          className="px-3 py-1.5 text-[12px]"
-          style={{
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-text-muted)",
-          }}
-        >
+        <p className="pane-strip">
           Mixed line endings. Saving will use {lineEnding === "crlf" ? "CRLF" : "LF"} throughout.
-        </div>
+        </p>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
@@ -636,11 +519,14 @@ const SYSTEM_POLL_MS = 3000;
 
 export function SystemView({
   workspaceId,
+  panes = [],
   focused = false,
   focusRequestSeq = 0,
   onOpenUsage,
 }: {
   workspaceId: string;
+  /** The sessions of the project, for their icons. */
+  panes?: DesktopPane[];
   focused?: boolean;
   focusRequestSeq?: number;
   onOpenUsage: () => void;
@@ -678,39 +564,43 @@ export function SystemView({
     };
   }, [workspaceId]);
 
-  const mine = usage?.workspaces.filter((w) => w.id === workspaceId) ?? [];
+  const mine = usage?.workspaces.find((w) => w.id === workspaceId)?.panes ?? [];
 
   return (
-    <div ref={rootRef} tabIndex={-1} className="flex h-full flex-col gap-3 overflow-y-auto p-4 outline-none">
+    <div ref={rootRef} tabIndex={-1} className="system-pane">
       <PcStrip telemetry={telemetry} />
       {error && (
-        <div role="alert" className="text-[12px]" style={{ color: "var(--color-status-danger)" }}>
+        <div role="alert" className="pane-strip" data-bad="true">
           {error}
         </div>
       )}
-      {!usage ? (
-        <div className="text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-          Measuring Tony...
-        </div>
-      ) : mine.length === 0 ? (
-        <div className="text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-          No usage data for this project.
-        </div>
-      ) : (
-        <UsageTree key={workspaceId} workspaces={mine} defaultExpandedIds={[workspaceId]} />
-      )}
+      <section aria-label="This project">
+        <p className="pane-heading">This project</p>
+        {usage ? (
+          mine.map((session) => {
+            const pane = panes.find((p) => p.id === session.id);
+            return (
+              <div key={session.id} className="pane-row">
+                {pane && <PaneKindIcon kind={pane.kind} />}
+                <span className="min-w-0 flex-1 truncate">{session.title}</span>
+                {(session.state === "asleep" || session.bytes > 0) && (
+                  <span className="pane-faint">{session.state === "asleep" ? "Asleep" : formatBytes(session.bytes)}</span>
+                )}
+              </div>
+            );
+          })
+        ) : (
+          <p className="pane-heading">Measuring...</p>
+        )}
+      </section>
+      <section aria-label="Docker containers">
+        <p className="pane-heading">Docker containers</p>
+        <ContainerList telemetry={telemetry} />
+      </section>
       <div>
-        <button
-          type="button"
-          onClick={onOpenUsage}
-          className="min-h-[26px] rounded-[6px] px-3 py-0.5 text-[12px] font-medium hover:bg-[var(--color-bg-hover)]"
-          style={{
-            border: "1px solid var(--color-border-strong)",
-            color: "var(--color-text-primary)",
-          }}
-        >
+        <Button small onClick={onOpenUsage}>
           Open Tony usage
-        </button>
+        </Button>
       </div>
     </div>
   );

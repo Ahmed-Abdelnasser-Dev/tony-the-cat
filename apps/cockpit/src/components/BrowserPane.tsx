@@ -1,23 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  Copy,
-  ExternalLink,
-  Globe,
-  Loader2,
-  Lock,
-  Minus,
-  Plus,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
+import { Globe } from "lucide-react";
 import { hasRelevantMutation } from "../lib/relevantMutation";
 import {
   DEFAULT_BROWSER_HOME_URL,
@@ -38,13 +20,17 @@ import {
 } from "../types";
 import { BrowserErrorCard, type BrowserErrorInfo } from "./BrowserErrorCard";
 import { BrowserHistoryMenu, filterHistoryEntries } from "./BrowserHistoryMenu";
+import { BrowserBar } from "./browser/BrowserBar";
+import { BrowserFind } from "./browser/BrowserFind";
+import { BrowserStart } from "./browser/BrowserStart";
+import { BrowserTabs } from "./browser/BrowserTabs";
+import { InHeader } from "./InHeader";
 
 const LAYOUT_INTERACTING_SELECTOR = '[data-layout-interacting="true"]';
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.1;
-const QUICK_LOCAL_PORTS = [5173, 3000, 8080, 1420] as const;
 
 interface TabRuntimeState {
   loading: boolean;
@@ -168,7 +154,7 @@ function upsertLocalHistoryUrl(
 
 function createInitialTab(initialUrl: string): BrowserTabState {
   const trimmed = initialUrl.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed === DEFAULT_BROWSER_HOME_URL) {
     return {
       id: "tab-1",
       url: null,
@@ -193,50 +179,12 @@ function createNewTabState(url: string | null = null): BrowserTabState {
   };
 }
 
-function TabFavicon({
-  faviconUrl,
-  loading = false,
-  hasError = false,
-  isSearch = false,
-}: {
-  faviconUrl: string | null;
-  loading?: boolean;
-  hasError?: boolean;
-  isSearch?: boolean;
-}) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [faviconUrl]);
-
-  if (loading) {
-    return <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin" />;
-  }
-  if (hasError) {
-    return (
-      <span
-        aria-hidden="true"
-        className="h-2 w-2 shrink-0 rounded-full"
-        style={{ background: "var(--color-status-danger)" }}
-      />
-    );
-  }
-  if (faviconUrl && !imgFailed) {
-    return (
-      <img
-        src={faviconUrl}
-        alt=""
-        className="h-3.5 w-3.5 shrink-0 rounded-[2px] object-contain"
-        onError={() => setImgFailed(true)}
-      />
-    );
-  }
-  if (isSearch) {
-    return <Search size={12} aria-hidden="true" className="shrink-0" />;
-  }
-  return <Globe size={12} aria-hidden="true" className="shrink-0" />;
-}
+/**
+ * Tabs whose page had failed when their project was left. The system keeps such a page as a blank
+ * one, so it is loaded again when it is next shown.
+ */
+const failedWhenLeft = new Set<string>();
+const MOST_FAILED = 100;
 
 export interface WebpageViewProps {
   workspaceId?: string;
@@ -245,7 +193,6 @@ export interface WebpageViewProps {
   focused?: boolean;
   focusRequestSeq?: number;
   onNavigate?: (url: string) => void;
-  onTabMetaChange?: (meta: { title: string; faviconUrl: string | null }) => void;
 }
 
 export function WebpageView({
@@ -255,12 +202,10 @@ export function WebpageView({
   focused = false,
   focusRequestSeq = 0,
   onNavigate,
-  onTabMetaChange,
 }: WebpageViewProps) {
   const initialTab = useMemo(() => createInitialTab(initialUrl), [initialUrl]);
 
   const [tabs, setTabs] = useState<BrowserTabState[]>(() => [initialTab]);
-  const [tabsVisible, setTabsVisible] = useState(true);
   const [activeTabId, setActiveTabId] = useState<string>(() => initialTab.id);
   const [runtimes, setRuntimes] = useState<Record<string, TabRuntimeState>>({});
   const [historyEntries, setHistoryEntries] = useState<BrowserHistoryEntry[]>([]);
@@ -297,8 +242,6 @@ export function WebpageView({
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
-  const tabsVisibleRef = useRef(tabsVisible);
-  tabsVisibleRef.current = tabsVisible;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
 
@@ -317,8 +260,6 @@ export function WebpageView({
   const mountedRef = useRef(true);
   const syncRef = useRef<(() => void) | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onTabMetaChangeRef = useRef(onTabMetaChange);
-  onTabMetaChangeRef.current = onTabMetaChange;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -358,9 +299,10 @@ export function WebpageView({
   activeErrorRef.current = activeError;
 
   const persistPaneState = useCallback(
-    (nextTabs: BrowserTabState[], nextActiveId: string, nextVisible: boolean) => {
+    (nextTabs: BrowserTabState[], nextActiveId: string) => {
       const payload: BrowserPaneState = {
-        tabs_visible: nextVisible,
+        // Tabs are always shown now; older versions still read this.
+        tabs_visible: true,
         active_tab_id: nextActiveId,
         tabs: nextTabs,
       };
@@ -420,7 +362,6 @@ export function WebpageView({
             }
             tabsRef.current = savedPane.tabs;
             setTabs(savedPane.tabs);
-            setTabsVisible(savedPane.tabs_visible);
             setActiveTabId(validActive);
             const hydratedActive =
               savedPane.tabs.find((t) => t.id === validActive) ?? savedPane.tabs[0];
@@ -439,6 +380,14 @@ export function WebpageView({
     };
   }, [paneId, workspaceId]);
 
+  useEffect(
+    () => () => {
+      if (failedWhenLeft.size > MOST_FAILED) failedWhenLeft.clear();
+      for (const tabId of erroredTabsRef.current) failedWhenLeft.add(`${paneId} ${tabId}`);
+    },
+    [paneId]
+  );
+
   // Keep address bar input aligned with the active tab when switching tabs.
   useEffect(() => {
     setUrlError(null);
@@ -447,15 +396,10 @@ export function WebpageView({
     if (document.activeElement !== inputRef.current) {
       setUrlInput(activeTab.url ?? "");
     }
+    // The field of another tab may go away without losing the focus first.
+    setAddressFocused(false);
+    setHistoryOpen(false);
   }, [activeTab.id]);
-
-  // Notify parent pane container of active tab title & favicon updates.
-  useEffect(() => {
-    onTabMetaChangeRef.current?.({
-      title: activeTab.title || "New Tab",
-      faviconUrl: activeTab.favicon_url,
-    });
-  }, [activeTab.title, activeTab.favicon_url]);
 
   // Subscribe to native browser events with strict pane_id & tab_id scoping.
   useEffect(() => {
@@ -535,7 +479,7 @@ export function WebpageView({
           if (changed) {
             tabsRef.current = nextTabs;
             setTabs(nextTabs);
-            persistPaneState(nextTabs, activeTabIdRef.current, tabsVisibleRef.current);
+            persistPaneState(nextTabs, activeTabIdRef.current);
           }
 
           if (
@@ -605,7 +549,7 @@ export function WebpageView({
         if (changed) {
           tabsRef.current = nextTabs;
           setTabs(nextTabs);
-          persistPaneState(nextTabs, activeTabIdRef.current, tabsVisibleRef.current);
+          persistPaneState(nextTabs, activeTabIdRef.current);
         }
 
         if (
@@ -685,7 +629,7 @@ export function WebpageView({
         if (document.activeElement !== inputRef.current) {
           setUrlInput(payload.url);
         }
-        persistPaneState(nextTabs, created.id, tabsVisibleRef.current);
+        persistPaneState(nextTabs, created.id);
       })
     );
 
@@ -821,7 +765,9 @@ export function WebpageView({
                 next.delete(tabId);
                 return next;
               });
-              return api.browserShow(paneId, tabId, targetUrl, bounds);
+              const showing = api.browserShow(paneId, tabId, targetUrl, bounds);
+              if (!failedWhenLeft.delete(`${paneId} ${tabId}`)) return showing;
+              return showing.then(() => api.browserNavigate(paneId, tabId, targetUrl));
             },
             handleVisibilityError
           );
@@ -965,7 +911,7 @@ export function WebpageView({
       if (changed) {
         tabsRef.current = nextTabs;
         setTabs(nextTabs);
-        persistPaneState(nextTabs, activeTabIdRef.current, tabsVisibleRef.current);
+        persistPaneState(nextTabs, activeTabIdRef.current);
       }
       if (tabId === activeTabIdRef.current && document.activeElement !== inputRef.current) {
         setUrlInput(targetUrl);
@@ -1057,7 +1003,7 @@ export function WebpageView({
           progress: 0.1,
         },
       }));
-      persistPaneState(nextTabs, targetTab.id, tabsVisibleRef.current);
+      persistPaneState(nextTabs, targetTab.id);
 
       if (prevUrl !== null) {
         void enqueueNative(
@@ -1173,7 +1119,7 @@ export function WebpageView({
   const openBlankTab = useCallback(() => {
     mutatedTabsRef.current = true;
     setHydrated(true);
-    const created = createNewTabState(DEFAULT_BROWSER_HOME_URL);
+    const created = createNewTabState();
     const nextTabs = [...tabsRef.current, created];
     tabsRef.current = nextTabs;
     setTabs(nextTabs);
@@ -1181,12 +1127,10 @@ export function WebpageView({
     setFindOpen(false);
     setFindQuery("");
     setFindResult(null);
-    setUrlInput(DEFAULT_BROWSER_HOME_URL);
-    setRuntimes((prev) => ({
-      ...prev,
-      [created.id]: { ...DEFAULT_RUNTIME, loading: true, progress: 0.1 },
-    }));
-    persistPaneState(nextTabs, created.id, tabsVisibleRef.current);
+    setUrlInput("");
+    setUrlError(null);
+    wantsKeyboardRef.current = true;
+    persistPaneState(nextTabs, created.id);
   }, [persistPaneState]);
 
   const closeTab = useCallback(
@@ -1214,10 +1158,10 @@ export function WebpageView({
       }
 
       if (currentTabs.length === 1) {
-        // Last-tab reset invariant: keep pane open with a fresh Quick-Jump New Tab.
+        // The session stays open, on the start page.
         void enqueueNative(() => api.browserHide?.(paneId, tabId, false));
         void enqueueNative(() => api.browserCloseTab?.(paneId, tabId));
-        const resetTab = createNewTabState(DEFAULT_BROWSER_HOME_URL);
+        const resetTab = createNewTabState();
         const nextTabs = [resetTab];
         tabsRef.current = nextTabs;
         setTabs(nextTabs);
@@ -1227,8 +1171,8 @@ export function WebpageView({
         setFindOpen(false);
         setFindQuery("");
         setFindResult(null);
-        setUrlInput(DEFAULT_BROWSER_HOME_URL);
-        persistPaneState(nextTabs, resetTab.id, tabsVisibleRef.current);
+        setUrlInput("");
+        persistPaneState(nextTabs, resetTab.id);
         return;
       }
 
@@ -1252,16 +1196,10 @@ export function WebpageView({
         delete copy[tabId];
         return copy;
       });
-      persistPaneState(nextTabs, nextActiveId, tabsVisibleRef.current);
+      persistPaneState(nextTabs, nextActiveId);
     },
     [enqueueNative, paneId, persistPaneState]
   );
-
-  const toggleTabsVisible = useCallback(() => {
-    const next = !tabsVisibleRef.current;
-    setTabsVisible(next);
-    persistPaneState(tabsRef.current, activeTabIdRef.current, next);
-  }, [persistPaneState]);
 
   const applyZoom = useCallback(
     (nextZoom: number) => {
@@ -1327,8 +1265,7 @@ export function WebpageView({
     const key = e.key.toLowerCase();
     if (key === "l") {
       e.preventDefault();
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      focusAddress();
     } else if (key === "f") {
       e.preventDefault();
       openFindBar();
@@ -1350,870 +1287,230 @@ export function WebpageView({
     }
   };
 
-  const trust = classifyUrlTrust(activeTab.url);
-  const recentSearches = useMemo(
-    () => historyEntries.filter((e) => e.kind === "search").slice(0, 6),
-    [historyEntries]
-  );
-  const recentLinks = useMemo(
-    () => historyEntries.filter((e) => e.kind === "url").slice(0, 8),
-    [historyEntries]
-  );
+  const openPage = activeTab.url;
+  const leaveError = (tabId: string, over: Partial<TabRuntimeState> = {}) => {
+    erroredTabsRef.current.delete(tabId);
+    setRuntimes((prev) => ({
+      ...prev,
+      [tabId]: { ...(prev[tabId] ?? DEFAULT_RUNTIME), error: null, ...over },
+    }));
+  };
+  const command = (run: () => Promise<unknown>) =>
+    void enqueueNative(run, (err) => setCommandError(String(err)));
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    setHistorySelectedIndex(-1);
+  };
+  const openHistory = (filter: boolean, selected = -1) => {
+    setHistoryFilterActive(filter);
+    setHistorySelectedIndex(selected);
+    setHistoryOpen(true);
+  };
+  const focusAddress = () => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  };
+  const openExternal = (url: string) =>
+    void api.openExternalUrl(url).catch((err) => setCommandError(String(err)));
+  const find = (text: string, forward: boolean, again: boolean) =>
+    void api.browserFind?.(paneId, activeTab.id, text, forward, again)?.catch(() => {});
 
-  const iconButtonClass =
-    "flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.94] disabled:cursor-not-allowed disabled:opacity-40";
+  const handleAddressKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const count = filteredHistory.length;
+    if (e.key === "Escape" && historyOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeHistory();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!historyOpen) openHistory(historyFilterActive, count > 0 ? 0 : -1);
+      else if (count > 0) setHistorySelectedIndex((idx) => (idx + 1) % count);
+    } else if (e.key === "ArrowUp" && historyOpen && count > 0) {
+      e.preventDefault();
+      setHistorySelectedIndex((idx) => (idx <= 0 ? count - 1 : idx - 1));
+    } else if (e.key === "Enter" && historyOpen && filteredHistory[historySelectedIndex]) {
+      e.preventDefault();
+      handleSelectHistoryEntry(filteredHistory[historySelectedIndex]);
+    }
+  };
 
   return (
-    <div
-      ref={containerRef}
-      onKeyDown={handlePaneKeyDown}
-      className="flex h-full flex-col overflow-hidden"
-    >
-      {/* Collapsible Tab Strip */}
-      <div
-        className="browser-tab-strip shrink-0"
-        data-open={tabsVisible ? "true" : "false"}
-        aria-hidden={!tabsVisible}
-        style={{
-          background: "var(--color-bg-shell)",
-          borderBottom: "1px solid var(--color-border-subtle)",
-        }}
-      >
-        <div className="flex h-[32px] items-center gap-1 px-2 py-0.5">
-          <div
-            role="tablist"
-            aria-label="Browser tabs"
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          >
-            {tabs.map((tab) => {
-              const isSelected = tab.id === activeTab.id;
-              const rt = runtimes[tab.id] ?? DEFAULT_RUNTIME;
-              const isAsleep = asleepTabs.has(tab.id);
-              const tabTitle = `${tab.title || "New Tab"}${isAsleep ? " (asleep)" : ""}`;
-              return (
-                <div
-                  key={tab.id}
-                  className="browser-tab-enter group flex h-[24px] max-w-[170px] min-w-[80px] shrink-0 items-center rounded-[6px] pl-2 pr-1 transition-colors"
-                  style={{
-                    background: isSelected ? "var(--color-bg-surface)" : "transparent",
-                    border: `1px solid ${
-                      isSelected ? "var(--color-border-strong)" : "transparent"
-                    }`,
-                    color: isSelected
-                      ? "var(--color-text-primary)"
-                      : "var(--color-text-secondary)",
-                    opacity: isAsleep ? 0.55 : undefined,
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    tabIndex={tabsVisible ? 0 : -1}
-                    onClick={() => {
-                      activeTabIdRef.current = tab.id;
-                      setActiveTabId(tab.id);
-                      persistPaneState(tabsRef.current, tab.id, tabsVisibleRef.current);
-                    }}
-                    onMouseDown={(e) => {
-                      if (e.button === 1) {
-                        e.preventDefault();
-                        closeTab(tab.id);
-                      }
-                    }}
-                    title={tabTitle}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-medium outline-none"
-                  >
-                    <TabFavicon
-                      faviconUrl={tab.favicon_url}
-                      loading={rt.loading}
-                      hasError={rt.error !== null}
-                      isSearch={tab.url === null}
-                    />
-                    <span className="truncate">{tabTitle}</span>
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={tabsVisible ? 0 : -1}
-                    aria-label={`Close tab ${tab.title || "New Tab"}`}
-                    title="Close tab"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTab(tab.id);
-                    }}
-                    className="ml-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] opacity-70 transition-opacity hover:bg-[var(--color-bg-hover)] hover:opacity-100"
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </div>
-              );
-            })}
-
-            <button
-              type="button"
-              tabIndex={tabsVisible ? 0 : -1}
-              aria-label="New tab"
-              title="New tab (Ctrl+T)"
-              onClick={openBlankTab}
-              className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.94]"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              <Plus size={13} aria-hidden="true" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            tabIndex={tabsVisible ? 0 : -1}
-            aria-label="Collapse tabs"
-            title="Collapse tab strip"
-            onClick={toggleTabsVisible}
-            className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.94]"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <ChevronUp size={13} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* Browser Toolbar */}
-      <form
-        onSubmit={handleSubmitUrl}
-        className="flex h-[38px] shrink-0 items-center gap-1 px-2.5"
-        style={{
-          background: "var(--color-bg-surface)",
-          borderBottom: "1px solid var(--color-border-subtle)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            const tabId = activeTab.id;
-            erroredTabsRef.current.delete(tabId);
-            setRuntimes((prev) => {
-              const cur = prev[tabId];
-              if (!cur?.error) return prev;
-              return { ...prev, [tabId]: { ...cur, error: null } };
-            });
-            void enqueueNative(
-              () => api.browserGoBack(paneId, tabId),
-              (err) => setCommandError(String(err))
-            );
+    <div ref={containerRef} onKeyDown={handlePaneKeyDown} className="browser">
+      <InHeader>
+        <BrowserTabs
+          tabs={tabs}
+          activeId={activeTab.id}
+          loading={(id) => runtimes[id]?.loading ?? false}
+          failed={(id) => Boolean(runtimes[id]?.error)}
+          asleep={asleepTabs}
+          onSelect={(id) => {
+            activeTabIdRef.current = id;
+            setActiveTabId(id);
+            persistPaneState(tabsRef.current, id);
           }}
-          disabled={!activeRuntime.canGoBack || activeTab.url === null}
-          aria-label="Back"
-          title="Back"
-          className={iconButtonClass}
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          <ArrowLeft size={13} aria-hidden="true" />
-        </button>
+          onClose={closeTab}
+          onNew={openBlankTab}
+        />
+      </InHeader>
 
-        <button
-          type="button"
-          onClick={() => {
-            const tabId = activeTab.id;
-            erroredTabsRef.current.delete(tabId);
-            setRuntimes((prev) => {
-              const cur = prev[tabId];
-              if (!cur?.error) return prev;
-              return { ...prev, [tabId]: { ...cur, error: null } };
-            });
-            void enqueueNative(
-              () => api.browserGoForward(paneId, tabId),
-              (err) => setCommandError(String(err))
-            );
+      {openPage !== null && (
+        <BrowserBar
+          canGoBack={activeRuntime.canGoBack}
+          canGoForward={activeRuntime.canGoForward}
+          loading={activeRuntime.loading}
+          onBack={() => {
+            leaveError(activeTab.id);
+            command(() => api.browserGoBack(paneId, activeTab.id));
           }}
-          disabled={!activeRuntime.canGoForward || activeTab.url === null}
-          aria-label="Forward"
-          title="Forward"
-          className={iconButtonClass}
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          <ArrowRight size={13} aria-hidden="true" />
-        </button>
-
-        {activeRuntime.loading ? (
-          <button
-            type="button"
-            onClick={() =>
-              void enqueueNative(
-                () => api.browserStop(paneId, activeTab.id),
-                (err) => setCommandError(String(err))
-              )
-            }
-            aria-label="Stop loading"
-            title="Stop loading"
-            className={iconButtonClass}
-            style={{ color: "var(--color-text-primary)" }}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              const tabId = activeTab.id;
-              erroredTabsRef.current.delete(tabId);
-              setRuntimes((prev) => ({
-                ...prev,
-                [tabId]: {
-                  ...(prev[tabId] ?? DEFAULT_RUNTIME),
-                  error: null,
-                  loading: true,
-                  progress: 0.1,
-                },
-              }));
-              void enqueueNative(
-                () => api.browserReload(paneId, tabId),
-                (err) => setCommandError(String(err))
-              );
-            }}
-            disabled={activeTab.url === null}
-            aria-label="Reload page"
-            title="Reload page"
-            className={iconButtonClass}
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <RefreshCw size={13} aria-hidden="true" />
-          </button>
-        )}
-
-        {/* Smart Address Bar */}
-        <div
-          ref={addressBoxRef}
-          onBlur={(e) => {
-            if (!addressBoxRef.current?.contains(e.relatedTarget as Node | null)) {
-              setAddressFocused(false);
-              setHistoryOpen(false);
-              setHistorySelectedIndex(-1);
-            }
+          onForward={() => {
+            leaveError(activeTab.id);
+            command(() => api.browserGoForward(paneId, activeTab.id));
           }}
-          className="relative ml-1 flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-2"
-          style={{
-            background: "var(--color-bg-canvas)",
-            border: `1px solid ${
-              urlError ? "var(--color-status-danger)" : "var(--color-border-subtle)"
-            }`,
+          onReload={() => {
+            leaveError(activeTab.id, { loading: true, progress: 0.1 });
+            command(() => api.browserReload(paneId, activeTab.id));
           }}
-        >
-          {trust === "local" ? (
-            <span
-              title="Local development server"
-              className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide"
-              style={{
-                background: "var(--color-bg-hover)",
-                color: "var(--color-status-ok)",
-              }}
-            >
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full animate-pulse"
-                style={{ background: "var(--color-status-ok)" }}
-              />
-              LOCAL
-            </span>
-          ) : trust === "https" ? (
-            <Lock
-              size={12}
-              aria-hidden="true"
-              className="shrink-0"
-              style={{ color: "var(--color-status-ok)" }}
+          onStop={() => command(() => api.browserStop(paneId, activeTab.id))}
+          address={urlInput}
+          invalid={urlError !== null}
+          unencrypted={classifyUrlTrust(openPage) === "http"}
+          inputRef={inputRef}
+          boxRef={addressBoxRef}
+          onAddress={(text) => {
+            setUrlInput(text);
+            setUrlError(null);
+            openHistory(true);
+          }}
+          onAddressFocus={() => {
+            setAddressFocused(true);
+            openHistory(false);
+          }}
+          onAddressKeyDown={handleAddressKeyDown}
+          onLeave={() => {
+            setAddressFocused(false);
+            closeHistory();
+          }}
+          onClear={
+            addressFocused && urlInput
+              ? () => {
+                  setUrlInput("");
+                  setUrlError(null);
+                  openHistory(false);
+                  inputRef.current?.focus();
+                }
+              : null
+          }
+          onSubmit={handleSubmitUrl}
+          historyOpen={historyOpen}
+          onHistory={() => {
+            if (historyOpen) return closeHistory();
+            inputRef.current?.focus();
+            openHistory(false);
+          }}
+          history={
+            <BrowserHistoryMenu
+              entries={historyEntries}
+              query={historyQuery}
+              open={historyOpen}
+              selectedIndex={historySelectedIndex}
+              onSelect={handleSelectHistoryEntry}
+              onDeleteEntry={handleDeleteHistoryEntry}
+              onClearAll={handleClearWorkspaceHistory}
+              onClose={closeHistory}
             />
-          ) : trust === "http" ? (
-            <AlertTriangle
-              size={12}
-              aria-hidden="true"
-              className="shrink-0"
-              style={{ color: "var(--color-status-warn)" }}
-            />
-          ) : (
-            <Search
-              size={12}
-              aria-hidden="true"
-              className="shrink-0"
-              style={{ color: "var(--color-text-muted)" }}
-            />
-          )}
-
-          <input
-            ref={inputRef}
-            type="text"
-            aria-label="Page URL"
-            aria-invalid={urlError ? "true" : undefined}
-            aria-expanded={historyOpen}
-            aria-haspopup="menu"
-            value={urlInput}
-            onFocus={(e) => {
-              e.currentTarget.select();
-              setAddressFocused(true);
-              setHistoryFilterActive(false);
-              setHistorySelectedIndex(-1);
-              setHistoryOpen(true);
-            }}
-            onChange={(e) => {
-              setUrlInput(e.target.value);
-              if (urlError) setUrlError(null);
-              setHistoryFilterActive(true);
-              setHistorySelectedIndex(-1);
-              setHistoryOpen(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                if (historyOpen) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setHistoryOpen(false);
-                  setHistorySelectedIndex(-1);
-                }
-              } else if (e.key === "ArrowDown") {
-                e.preventDefault();
-                if (!historyOpen) {
-                  setHistoryOpen(true);
-                  setHistorySelectedIndex(filteredHistory.length > 0 ? 0 : -1);
-                } else if (filteredHistory.length > 0) {
-                  setHistorySelectedIndex((idx) => (idx + 1) % filteredHistory.length);
-                }
-              } else if (e.key === "ArrowUp") {
-                if (historyOpen && filteredHistory.length > 0) {
-                  e.preventDefault();
-                  setHistorySelectedIndex((idx) =>
-                    idx <= 0 ? filteredHistory.length - 1 : idx - 1
-                  );
-                }
-              } else if (e.key === "Enter") {
-                if (
-                  historyOpen &&
-                  historySelectedIndex >= 0 &&
-                  historySelectedIndex < filteredHistory.length
-                ) {
-                  e.preventDefault();
-                  handleSelectHistoryEntry(filteredHistory[historySelectedIndex]);
-                }
-              }
-            }}
-            placeholder="Search or enter URL (e.g. localhost:5173)"
-            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none select-text"
-            style={{ color: "var(--color-text-primary)" }}
-          />
-
-          {addressFocused && urlInput.length > 0 && (
-            <button
-              type="button"
-              tabIndex={-1}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setUrlInput("");
-                setUrlError(null);
-                setHistoryFilterActive(false);
-                setHistorySelectedIndex(-1);
-                setHistoryOpen(true);
-                inputRef.current?.focus();
-              }}
-              aria-label="Clear URL"
-              title="Clear URL"
-              className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)]"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              <X size={11} aria-hidden="true" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (historyOpen) {
-                setHistoryOpen(false);
-                setHistorySelectedIndex(-1);
-              } else {
-                setHistoryFilterActive(false);
-                setHistorySelectedIndex(-1);
-                setHistoryOpen(true);
-                inputRef.current?.focus();
-              }
-            }}
-            aria-label="History of this project"
-            aria-expanded={historyOpen}
-            aria-haspopup="menu"
-            title="History of this project"
-            className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)]"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <ChevronDown size={11} aria-hidden="true" />
-          </button>
-
-          {activeTab.url !== null && (
-            <button
-              type="button"
-              onClick={handleCopyUrl}
-              aria-label={copied === "copied" ? "Copied URL" : "Copy URL"}
-              title="Copy URL"
-              className="flex h-[20px] shrink-0 items-center gap-1 rounded-[4px] px-1 text-[11px] transition-colors hover:bg-[var(--color-bg-hover)]"
-              style={{
-                color:
-                  copied === "copied"
-                    ? "var(--color-status-ok)"
-                    : copied === "failed"
-                      ? "var(--color-status-danger)"
-                      : "var(--color-text-muted)",
-              }}
-            >
-              {copied ? (
-                <>
-                  {copied === "copied" && <Check size={11} aria-hidden="true" />}
-                  <span aria-live="polite">
-                    {copied === "copied" ? "Copied" : "Copy failed"}
-                  </span>
-                </>
-              ) : (
-                <Copy size={11} aria-hidden="true" />
-              )}
-            </button>
-          )}
-
-          <BrowserHistoryMenu
-            entries={historyEntries}
-            query={historyQuery}
-            open={historyOpen}
-            selectedIndex={historySelectedIndex}
-            onSelect={handleSelectHistoryEntry}
-            onDeleteEntry={handleDeleteHistoryEntry}
-            onClearAll={handleClearWorkspaceHistory}
-            onClose={() => {
-              setHistoryOpen(false);
-              setHistorySelectedIndex(-1);
-            }}
-          />
-        </div>
-
-        {/* Right Controls Cluster */}
-        {!tabsVisible && (
-          <button
-            type="button"
-            onClick={toggleTabsVisible}
-            aria-label="Show tabs"
-            aria-expanded={false}
-            title="Show tab strip"
-            className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.96]"
-            style={{
-              background: "var(--color-bg-shell)",
-              border: "1px solid var(--color-border-subtle)",
-              color: "var(--color-text-secondary)",
-            }}
-          >
-            <span>
-              {tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
-            </span>
-            <ChevronDown size={11} aria-hidden="true" />
-          </button>
-        )}
-
-        <div
-          className="hidden sm:flex items-center rounded-[5px] px-0.5"
-          style={{
-            background: "var(--color-bg-shell)",
-            border: "1px solid var(--color-border-subtle)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => applyZoom(activeRuntime.zoom - ZOOM_STEP)}
-            disabled={activeTab.url === null || activeRuntime.zoom <= MIN_ZOOM}
-            aria-label="Zoom out"
-            title="Zoom out (Ctrl+-)"
-            className="flex h-[22px] w-[20px] items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <Minus size={11} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={() => applyZoom(1)}
-            disabled={activeTab.url === null}
-            aria-label="Reset zoom"
-            title="Reset zoom (Ctrl+0)"
-            className="h-[22px] px-1 text-[10.5px] font-medium tabular-nums transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
-            style={{ color: "var(--color-text-secondary)" }}
-          >
-            {Math.round(activeRuntime.zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            onClick={() => applyZoom(activeRuntime.zoom + ZOOM_STEP)}
-            disabled={activeTab.url === null || activeRuntime.zoom >= MAX_ZOOM}
-            aria-label="Zoom in"
-            title="Zoom in (Ctrl++)"
-            className="flex h-[22px] w-[20px] items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <Plus size={11} aria-hidden="true" />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => (findOpen ? closeFindBar() : openFindBar())}
-          disabled={activeTab.url === null}
-          aria-label="Toggle find in page"
-          aria-pressed={findOpen}
-          title="Find in page (Ctrl+F)"
-          className={iconButtonClass}
-          style={{
-            color: findOpen ? "var(--color-accent)" : "var(--color-text-muted)",
-          }}
-        >
-          <Search size={13} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
+          }
+          copied={copied}
+          onCopy={handleCopyUrl}
+          zoom={activeRuntime.zoom}
+          canZoomIn={activeRuntime.zoom < MAX_ZOOM}
+          canZoomOut={activeRuntime.zoom > MIN_ZOOM}
+          onZoom={(step) => applyZoom(step === 0 ? 1 : activeRuntime.zoom + step * ZOOM_STEP)}
+          onFind={openFindBar}
+          onDevtools={() =>
             void api
               .browserToggleDevtools?.(paneId, activeTab.id)
               ?.catch((err) => setCommandError(String(err)))
           }
-          disabled={activeTab.url === null}
-          aria-label="Toggle DevTools"
-          title="Toggle DevTools"
-          className={iconButtonClass}
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          <Code2 size={13} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (activeTab.url) {
-              void api
-                .openExternalUrl(activeTab.url)
-                .catch((err) => setCommandError(String(err)));
-            }
-          }}
-          disabled={activeTab.url === null}
-          aria-label="Open in external browser"
-          title="Open in external browser"
-          className={iconButtonClass}
-          style={{ color: "var(--color-text-muted)" }}
-        >
-          <ExternalLink size={13} aria-hidden="true" />
-        </button>
-      </form>
-
-      {/* Edge-anchored Loading Progress Bar */}
-      <div
-        aria-hidden="true"
-        className="relative h-[2px] w-full shrink-0 overflow-hidden"
-        style={{ background: "transparent" }}
-      >
-        {activeRuntime.loading &&
-          (activeRuntime.progress > 0 && activeRuntime.progress < 1 ? (
-            <div
-              className="h-full transition-[width,opacity] duration-150 ease-out"
-              style={{
-                width: `${Math.max(8, Math.round(activeRuntime.progress * 100))}%`,
-                background: "var(--color-accent)",
-              }}
-            />
-          ) : (
-            <div className="browser-progress-indeterminate h-full w-full" />
-          ))}
-      </div>
-
-      {/* Inline Find-in-Page Strip */}
-      {findOpen && (
-        <div
-          className="flex h-[34px] shrink-0 items-center gap-1.5 px-3"
-          style={{
-            background: "var(--color-bg-shell)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-          }}
-        >
-          <Search
-            size={12}
-            aria-hidden="true"
-            className="shrink-0"
-            style={{ color: "var(--color-text-muted)" }}
-          />
-          <input
-            ref={findInputRef}
-            type="text"
-            aria-label="Find in page"
-            value={findQuery}
-            onChange={(e) => {
-              const q = e.target.value;
-              setFindQuery(q);
-              if (!q.trim()) {
-                setFindResult(null);
-                void api.browserClearFind?.(paneId, activeTab.id)?.catch(() => {});
-              } else {
-                void api
-                  .browserFind?.(paneId, activeTab.id, q, true, false)
-                  ?.catch(() => {});
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                closeFindBar();
-              } else if (e.key === "Enter" && findQuery.trim()) {
-                e.preventDefault();
-                void api
-                  .browserFind?.(paneId, activeTab.id, findQuery, !e.shiftKey, true)
-                  ?.catch(() => {});
-              }
-            }}
-            placeholder="Find in page..."
-            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none select-text"
-            style={{ color: "var(--color-text-primary)" }}
-          />
-          {findResult && findQuery.trim() && (
-            <span
-              aria-live="polite"
-              className="shrink-0 text-[11px] tabular-nums"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              {findResult.active_match} / {findResult.total_matches}
-            </span>
-          )}
-          <button
-            type="button"
-            aria-label="Previous match"
-            disabled={!findQuery.trim()}
-            onClick={() =>
-              void api
-                .browserFind?.(paneId, activeTab.id, findQuery, false, true)
-                ?.catch(() => {})
-            }
-            className={iconButtonClass}
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <ChevronUp size={13} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Next match"
-            disabled={!findQuery.trim()}
-            onClick={() =>
-              void api
-                .browserFind?.(paneId, activeTab.id, findQuery, true, true)
-                ?.catch(() => {})
-            }
-            className={iconButtonClass}
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <ChevronDown size={13} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Close find"
-            onClick={closeFindBar}
-            className={iconButtonClass}
-            style={{ color: "var(--color-text-muted)" }}
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
+          onExternal={() => openExternal(openPage)}
+        />
       )}
 
-      {/* Validation / Command Alert Banner */}
-      {(urlError ?? commandError) && (
-        <div
-          role="alert"
-          className="shrink-0 px-3 py-1.5 text-[11.5px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-status-danger)",
+      {openPage !== null && findOpen && (
+        <BrowserFind
+          query={findQuery}
+          result={findResult}
+          inputRef={findInputRef}
+          onQuery={(text) => {
+            setFindQuery(text);
+            if (text.trim()) return find(text, true, false);
+            setFindResult(null);
+            void api.browserClearFind?.(paneId, activeTab.id)?.catch(() => {});
           }}
-        >
+          onStep={(forward) => find(findQuery, forward, true)}
+          onClose={closeFindBar}
+        />
+      )}
+
+      {(urlError ?? commandError) && (
+        <div role="alert" className="pane-strip" data-bad="true">
           {urlError ?? commandError}
         </div>
       )}
 
-      {/* Viewport Host (Quick-Jump New Tab, BrowserErrorCard, Skeleton, or Native Webview) */}
+      <div aria-hidden="true" className="browser-progress">
+        {activeRuntime.loading &&
+          (activeRuntime.progress > 0 && activeRuntime.progress < 1 ? (
+            <div style={{ width: `${Math.max(8, Math.round(activeRuntime.progress * 100))}%` }} />
+          ) : (
+            <div className="browser-progress-indeterminate" />
+          ))}
+      </div>
+
       <div
         ref={hostRef}
         data-browser-page="true"
         data-testid="browser-host"
-        className="relative min-h-0 w-full flex-1 overflow-hidden"
-        style={{ background: "var(--color-bg-canvas)" }}
+        className="browser-page"
+        data-inset={(openPage !== null && activeError === null) || undefined}
       >
-        {activeTab.url === null ? (
-          <div className="pane-enter flex h-full w-full flex-col overflow-y-auto p-6">
-            <div className="mx-auto w-full max-w-[520px] space-y-5">
-              <div>
-                <h2
-                  className="text-[14px] font-semibold"
-                  style={{ color: "var(--color-text-primary)" }}
-                >
-                  Quick Jump
-                </h2>
-                <p
-                  className="mt-0.5 text-[12px]"
-                  style={{ color: "var(--color-text-muted)" }}
-                >
-                  Local development ports and recent activity in this project
-                </p>
-              </div>
-
-              <div>
-                <div
-                  className="mb-2 text-[11px] font-medium uppercase tracking-wider"
-                  style={{ color: "var(--color-text-muted)" }}
-                >
-                  Local Servers
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {QUICK_LOCAL_PORTS.map((port) => {
-                    const url = `http://localhost:${port}`;
-                    return (
-                      <button
-                        key={port}
-                        type="button"
-                        onClick={() => navigateTabTo(url, "url", url)}
-                        className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[12px] font-medium transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.98]"
-                        style={{
-                          background: "var(--color-bg-surface)",
-                          border: "1px solid var(--color-border-subtle)",
-                          color: "var(--color-text-primary)",
-                        }}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ background: "var(--color-status-ok)" }}
-                        />
-                        <span className="truncate font-mono-code text-[11.5px]">
-                          localhost:{port}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {recentLinks.length > 0 && (
-                <div>
-                  <div
-                    className="mb-2 text-[11px] font-medium uppercase tracking-wider"
-                    style={{ color: "var(--color-text-muted)" }}
-                  >
-                    Recent Visited Links
-                  </div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {recentLinks.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => handleSelectHistoryEntry(entry)}
-                        className="flex min-w-0 items-center gap-2.5 rounded-[8px] px-3 py-2 text-left transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
-                        style={{
-                          background: "var(--color-bg-surface)",
-                          border: "1px solid var(--color-border-subtle)",
-                        }}
-                      >
-                        <TabFavicon faviconUrl={entry.favicon_url} />
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="truncate text-[12px] font-medium"
-                            style={{ color: "var(--color-text-primary)" }}
-                          >
-                            {entry.title || entry.query_or_url}
-                          </div>
-                          <div
-                            className="truncate text-[11px]"
-                            style={{ color: "var(--color-text-muted)" }}
-                          >
-                            {entry.resolved_url}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {recentSearches.length > 0 && (
-                <div>
-                  <div
-                    className="mb-2 text-[11px] font-medium uppercase tracking-wider"
-                    style={{ color: "var(--color-text-muted)" }}
-                  >
-                    Recent Searches
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {recentSearches.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        onClick={() => handleSelectHistoryEntry(entry)}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-[9999px] px-3 py-1.5 text-[12px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.98]"
-                        style={{
-                          background: "var(--color-bg-surface)",
-                          border: "1px solid var(--color-border-subtle)",
-                          color: "var(--color-text-secondary)",
-                        }}
-                      >
-                        <Search size={11} aria-hidden="true" className="shrink-0" />
-                        <span className="truncate">{entry.query_or_url}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+        {openPage === null ? (
+          <BrowserStart
+            address={urlInput}
+            invalid={urlError !== null}
+            inputRef={inputRef}
+            history={historyEntries}
+            entries={filterHistoryEntries(historyEntries, urlInput)}
+            onAddress={(text) => {
+              setUrlInput(text);
+              setUrlError(null);
+            }}
+            onSubmit={handleSubmitUrl}
+            onOpen={(url) => navigateTabTo(url, "url", url)}
+            onEntry={handleSelectHistoryEntry}
+          />
         ) : activeError !== null ? (
           <BrowserErrorCard
             error={activeError}
             autoRetry={activeAutoRetry}
             retrying={retryingTabId === activeTab.id}
             onToggleAutoRetry={() =>
-              setAutoRetryByTab((prev) => ({
-                ...prev,
-                [activeTab.id]: !prev[activeTab.id],
-              }))
+              setAutoRetryByTab((prev) => ({ ...prev, [activeTab.id]: !prev[activeTab.id] }))
             }
             onRetry={handleRetryError}
-            onFocusUrl={() => {
-              inputRef.current?.focus();
-              inputRef.current?.select();
-            }}
-            onOpenExternal={() => {
-              void api
-                .openExternalUrl(activeError.url)
-                .catch((err) => setCommandError(String(err)));
-            }}
+            onFocusUrl={focusAddress}
+            onOpenExternal={() => openExternal(activeError.url)}
           />
         ) : coveringKind !== null ? (
-          <div
-            className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center"
-            style={{
-              background: "var(--color-bg-canvas)",
-              color: "var(--color-text-muted)",
-            }}
-          >
-            <Globe size={20} aria-hidden="true" style={{ color: "var(--color-accent)" }} />
-            <div className="max-w-full truncate text-[12px] font-medium" style={{ color: "var(--color-text-primary)" }}>
-              {activeTab.url}
-            </div>
-            <div className="text-[11px]">
-              {coveringKind === "layout" ? "Adjusting layout..." : "Menu open..."}
-            </div>
+          <div className="browser-wait">
+            <Globe size={20} aria-hidden="true" />
+            <span className="max-w-full truncate">{openPage}</span>
+            {coveringKind === "layout" && <small>Adjusting layout...</small>}
           </div>
         ) : (
           activeRuntime.loading &&
           !activeRuntime.hasCommittedFirstPaint && (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-6">
-              <div
-                className="browser-skeleton h-3 w-48 rounded-full"
-                style={{ background: "var(--color-bg-hover)" }}
-              />
-              <div className="text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-                Connecting to {deriveFallbackTitle(activeTab.url)}...
-              </div>
+            <div className="browser-wait">
+              <small>Connecting to {deriveFallbackTitle(openPage)}...</small>
             </div>
           )
         )}

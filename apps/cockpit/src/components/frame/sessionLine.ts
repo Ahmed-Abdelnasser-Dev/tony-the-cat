@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_HOME_URL } from "../../lib/browserUrl";
 import type { DesktopPane } from "../../types";
 import type { SessionMark } from "../ui";
 
@@ -33,7 +34,7 @@ export function sessionLine(
       if (dirty) return "Unsaved changes";
       return inside(rootDir, kind.file_path ?? "").replace(/[\\/]?[^\\/]*$/, "");
     case "webpage":
-      return address(kind.url);
+      return kind.url === DEFAULT_BROWSER_HOME_URL ? "New tab" : address(kind.url);
     case "files":
     case "system":
       return "";
