@@ -42,6 +42,7 @@ async fn spawns_pty_reads_output_resizes_and_closes() {
             program,
             args,
             env: vec![],
+            env_remove: vec![],
             cols: 80,
             rows: 24,
         })
@@ -101,6 +102,7 @@ async fn writes_stdin_to_interactive_pty_and_closes() {
             program,
             args,
             env: vec![],
+            env_remove: vec![],
             cols: 80,
             rows: 24,
         })
@@ -165,6 +167,7 @@ fn spawn_cmd(registry: &PtyRegistry, pane_id: &str) {
             program: "cmd.exe".into(),
             args: vec![],
             env: vec![],
+            env_remove: vec![],
             cols: 80,
             rows: 24,
         })
@@ -223,6 +226,7 @@ mod busy_program {
                 program: "/bin/sh".into(),
                 args: vec!["-c".into(), script.into()],
                 env: vec![],
+                env_remove: vec![],
                 cols: 80,
                 rows: 24,
             })
@@ -325,6 +329,7 @@ async fn backlog_and_output_events_agree_on_the_byte_position() {
                 program: "/bin/sh".into(),
                 args: vec!["-c".into(), "for i in 1 2 3; do echo $i; sleep 0.05; done; sleep 5".into()],
                 env: vec![],
+                env_remove: vec![],
                 cols: 80,
                 rows: 24,
             })
@@ -354,4 +359,45 @@ async fn backlog_and_output_events_agree_on_the_byte_position() {
     }
     assert_ne!(sessions[0], sessions[1]);
     registry.close("pos");
+}
+
+/// Runs `echo` in a shell and returns what it printed. cargo sets CARGO_PKG_NAME for every test.
+#[cfg(unix)]
+async fn printed_package_name(env: Vec<(String, String)>, env_remove: Vec<String>) -> String {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let registry = PtyRegistry::new(tx);
+    registry
+        .spawn(PtySpawnConfig {
+            pane_id: "env".into(),
+            cwd: None,
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "echo \"[$CARGO_PKG_NAME]\"; sleep 0.2".into()],
+            env,
+            env_remove,
+            cols: 80,
+            rows: 24,
+        })
+        .expect("spawn pty");
+    let mut seen = String::new();
+    while !seen.contains(']') {
+        match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            Ok(Some(PtyEvent::Output { data, .. })) => seen.push_str(&String::from_utf8_lossy(&data)),
+            other => panic!("no output: {other:?}"),
+        }
+    }
+    seen.trim().to_string()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn env_remove_hides_variable() {
+    assert_eq!(printed_package_name(vec![], vec![]).await, "[tony-pty]");
+    assert_eq!(printed_package_name(vec![], vec!["CARGO_PKG_NAME".into()]).await, "[]");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn env_wins_over_env_remove() {
+    let own = vec![("CARGO_PKG_NAME".to_string(), "mine".to_string())];
+    assert_eq!(printed_package_name(own, vec!["CARGO_PKG_NAME".into()]).await, "[mine]");
 }

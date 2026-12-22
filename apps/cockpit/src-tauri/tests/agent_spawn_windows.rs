@@ -33,6 +33,7 @@ async fn spawns_cmd_shim_from_path_with_spaces_through_cmd_exe() {
             program,
             args,
             env: vec![],
+            env_remove: vec![],
             cols: 80,
             rows: 24,
         })

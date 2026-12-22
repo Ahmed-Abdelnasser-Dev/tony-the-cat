@@ -5,6 +5,7 @@ pub mod browser_keys;
 pub mod browser_store;
 pub mod clipboard;
 pub mod drafts;
+pub mod graphics;
 pub mod memory;
 mod pty_batch;
 mod startup;
