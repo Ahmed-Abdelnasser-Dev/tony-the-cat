@@ -74,6 +74,13 @@ impl KeyPress {
 #[derive(Default)]
 pub struct HeldShortcut(Cell<bool>);
 
+impl HeldShortcut {
+    /// Call when the page receives the keyboard: a release may have gone elsewhere meanwhile.
+    pub fn clear(&self) {
+        self.0.set(false);
+    }
+}
+
 /// Managed state: the keys the Cockpit wants, and the optional diagnostic log.
 pub struct BrowserKeys {
     active: Mutex<Vec<NativeChord>>,
@@ -386,6 +393,17 @@ mod tests {
         let ctrl = keys.release(&held, &press("ctrl", "ControlLeft", "Control")).unwrap();
         assert_eq!((ctrl.event_type.as_str(), ctrl.ctrl_key), ("keyup", false));
         assert!(keys.release(&held, &press("ctrl", "ControlLeft", "Control")).is_none());
+    }
+
+    #[test]
+    fn a_missed_release_does_not_outlive_the_focus() {
+        let keys = BrowserKeys::new(None);
+        keys.set(vec![chord("ctrl", "KeyK", "k")]).unwrap();
+        let held = HeldShortcut::default();
+        // The main UI took the keyboard, so the page never saw Ctrl go up.
+        keys.press(&held, &press("ctrl", "KeyK", "k")).unwrap();
+        held.clear();
+        assert!(keys.release(&held, &press("shift", "ShiftLeft", "Shift")).is_none());
     }
 
     #[test]

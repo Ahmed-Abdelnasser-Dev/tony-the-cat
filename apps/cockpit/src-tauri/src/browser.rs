@@ -348,8 +348,10 @@ pub fn focus_main_webview<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Hands a shortcut to the main UI, then the keyboard, so the UI sees the keys that follow.
+/// Hands a shortcut to the main UI. A key press also hands over the keyboard, so the UI sees the
+/// keys that follow.
 fn forward_shortcut<R: Runtime>(app: &AppHandle<R>, payload: BrowserShortcutPayload) {
+    let is_release = payload.event_type == "keyup";
     let sent = app.emit_to("main", SHORTCUT_EVENT, payload);
     let log = |step: &str| {
         if let Some(keys) = app.try_state::<BrowserKeys>() {
@@ -357,6 +359,10 @@ fn forward_shortcut<R: Runtime>(app: &AppHandle<R>, payload: BrowserShortcutPayl
         }
     };
     log(if sent.is_ok() { "sent" } else { "send failed" });
+    if is_release {
+        // The key press already moved the keyboard.
+        return;
+    }
     // Not now: moving focus inside a native key callback re-enters the webview.
     // `run_on_main_thread` would run at once here, because this already is the main thread.
     let app = app.clone();
@@ -586,6 +592,8 @@ fn create<R: Runtime>(
     let popup_tab = tab_id.to_string();
 
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        // A new page must not take the keyboard; `browser_focus` gives it one when it should.
+        .focused(false)
         .initialization_script(INITIALIZATION_SCRIPT)
         .on_navigation(|url| matches!(url.scheme(), "http" | "https"))
         .on_document_title_changed(move |webview, title| {
@@ -1364,17 +1372,18 @@ mod win_hooks {
     ) {
         let held = Rc::new(HeldShortcut::default());
         let key_app = app.clone();
+        let key_held = Rc::clone(&held);
         let key_handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_sender, args| {
             let (Some(args), Some(keys)) = (args, key_app.try_state::<BrowserKeys>()) else {
                 return Ok(());
             };
             let (press, is_down) = unsafe { key_press(&args) }?;
             if is_down {
-                if let Some(payload) = keys.press(&held, &press) {
+                if let Some(payload) = keys.press(&key_held, &press) {
                     unsafe { args.SetHandled(true) }?;
                     forward_shortcut(&key_app, payload);
                 }
-            } else if let Some(payload) = keys.release(&held, &press) {
+            } else if let Some(payload) = keys.release(&key_held, &press) {
                 forward_shortcut(&key_app, payload);
             }
             Ok(())
@@ -1382,6 +1391,7 @@ mod win_hooks {
 
         let (focus_app, pane_id, tab_id) = (app.clone(), pane_id.to_string(), tab_id.to_string());
         let focus_handler = FocusChangedEventHandler::create(Box::new(move |_sender, _args| {
+            held.clear();
             notify_focused(&focus_app, &pane_id, &tab_id);
             Ok(())
         }));
@@ -1586,10 +1596,10 @@ mod linux_hooks {
             }
         });
 
-        let release_app = app.clone();
+        let (release_app, release_held) = (app.clone(), Rc::clone(&held));
         inner.connect_key_release_event(move |_wv, ev| {
             let keys = release_app.try_state::<BrowserKeys>();
-            if let Some(payload) = keys.and_then(|k| k.release(&held, &key_press(ev))) {
+            if let Some(payload) = keys.and_then(|k| k.release(&release_held, &key_press(ev))) {
                 forward_shortcut(&release_app, payload);
             }
             Propagation::Proceed
@@ -1597,6 +1607,7 @@ mod linux_hooks {
 
         let (focus_app, pane_id, tab_id) = (app.clone(), pane_id.to_string(), tab_id.to_string());
         inner.connect_focus_in_event(move |_wv, _ev| {
+            held.clear();
             notify_focused(&focus_app, &pane_id, &tab_id);
             Propagation::Proceed
         });
@@ -1879,6 +1890,8 @@ mod gtk_layer {
             let vbox = child.parent()?.downcast::<gtk::Box>().ok()?;
             let child_widget = child.upcast_ref::<gtk::Widget>();
             let main = vbox.children().into_iter().find(|w| w != child_widget)?;
+            // Moving a widget to another parent drops its focus.
+            let main_had_focus = main.is_focus();
             let overlay = gtk::Overlay::new();
             overlay.connect_get_child_position(|_overlay, widget| {
                 let key = widget_key(widget);
@@ -1888,6 +1901,9 @@ mod gtk_layer {
             overlay.add(&main);
             vbox.pack_start(&overlay, true, true, 0);
             overlay.show_all();
+            if main_had_focus {
+                main.grab_focus();
+            }
             // GTK windows move the focus to the next widget on Ctrl+Tab, even when the main UI
             // handled the key. That gave the keyboard to the web page and closed the Workspace
             // switcher. The webviews manage their own focus, so nothing else needs this.

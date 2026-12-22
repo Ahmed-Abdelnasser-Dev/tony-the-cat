@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { resetAllShortcuts } from "./lib/shortcutStore";
+import { resetAllShortcuts, setBinding } from "./lib/shortcutStore";
 import { api, type BootstrapSnapshot, type DesktopPane } from "./types";
 
 const events = vi.hoisted(() => new Map<string, Set<(ev: { payload: unknown }) => void>>());
@@ -337,5 +337,76 @@ describe("App keyboard owner", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  describe("after a shortcut pressed in a web page", () => {
+    const forward = (event_type: string, over: Record<string, unknown>) =>
+      emit("browser-shortcut", {
+        event_type,
+        key: "b",
+        code: "KeyB",
+        ctrl_key: true,
+        shift_key: false,
+        alt_key: false,
+        meta_key: false,
+        ...over,
+      });
+    const release = { key: "Control", code: "ControlLeft" };
+    const startOnPage = async () => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+        x: 0, y: 0, left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400,
+        toJSON: () => ({}),
+      });
+      await start([webpage]);
+      await emit("browser-focused", { pane_id: "web", tab_id: "any" });
+      vi.mocked(api.browserFocus).mockClear();
+    };
+    afterEach(() => {
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+    });
+
+    it.each([
+      ["the window", () => act(async () => void fireEvent.keyUp(window, release))],
+      [
+        "the window on GTK, which still reports the released key as held",
+        () => act(async () => void fireEvent.keyUp(window, { ...release, ctrlKey: true })),
+      ],
+      ["the page", () => forward("keyup", { ...release, ctrl_key: false })],
+    ])("gives the page the keyboard back on a release seen by %s", async (_name, let_go) => {
+      await startOnPage();
+      await forward("keydown", {});
+      expect(api.browserFocus).not.toHaveBeenCalled();
+      await let_go();
+      await settle();
+      expect(api.browserFocus).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits until every modifier is up", async () => {
+      await startOnPage();
+      await forward("keydown", { key: "f", code: "KeyF", alt_key: true });
+      const alt = { key: "Alt", code: "AltLeft", altKey: true, ctrlKey: true };
+      await act(async () => void fireEvent.keyUp(window, alt));
+      expect(api.browserFocus).not.toHaveBeenCalled();
+      await act(async () => void fireEvent.keyUp(window, { ...release, ctrlKey: true }));
+      await waitFor(() => expect(api.browserFocus).toHaveBeenCalledTimes(1));
+    });
+
+    it("gives it back after a key without modifiers", async () => {
+      setBinding("sidebar", "everywhere", {
+        ctrl: false, alt: false, shift: false, meta: false, code: "F8", key: "F8",
+      });
+      await startOnPage();
+      await forward("keydown", { key: "F8", code: "F8", ctrl_key: false });
+      await waitFor(() => expect(api.browserFocus).toHaveBeenCalledTimes(1));
+    });
+
+    it("leaves it with a dialog that the shortcut opened", async () => {
+      await startOnPage();
+      await forward("keydown", { key: "k", code: "KeyK" });
+      await act(async () => void fireEvent.keyUp(window, release));
+      await settle();
+      expect(palette()).toBeInTheDocument();
+      expect(api.browserFocus).not.toHaveBeenCalled();
+    });
   });
 });

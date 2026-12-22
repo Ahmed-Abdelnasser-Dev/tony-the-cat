@@ -844,6 +844,7 @@ export function App() {
     handleFocusPane,
     handleToggleFocus,
     givePaneKeyboard,
+    restoreKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   });
@@ -858,6 +859,7 @@ export function App() {
     handleFocusPane,
     handleToggleFocus,
     givePaneKeyboard,
+    restoreKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   };
@@ -1025,7 +1027,21 @@ export function App() {
       }
     };
 
+    // A shortcut pressed in a web page takes the keyboard from it, whatever the shortcut does.
+    let borrowedFromPage = false;
+    let returnTimer: ReturnType<typeof setTimeout> | undefined;
+    const returnBorrowedKeyboard = () => {
+      if (!borrowedFromPage) return;
+      borrowedFromPage = false;
+      // A dialog, a menu or the switcher gives it back itself when it closes.
+      if (dialogOpenRef.current || switcherRef.current.open || isOverlayOpen()) return;
+      shortcutCtxRef.current.restoreKeyboard();
+    };
+
     const handleKeyUp = (e: ShortcutEvent) => {
+      // Not while keys are still down: the page would take the key repeat as new presses.
+      const allUp = heldModifiers(e).every((m) => isHoldReleased(e, [m]));
+      if (allUp && !switcherRef.current.open) returnBorrowedKeyboard();
       if (!switcherRef.current.open) return;
       const current = switcherRef.current;
       if (isHoldReleased(e, current.held)) {
@@ -1076,6 +1092,12 @@ export function App() {
         lastForwardedAt = Date.now();
         // The page has the keyboard, whatever the DOM still says is focused.
         handleKeyDown(synthetic, false);
+        borrowedFromPage = !switcherRef.current.open;
+        clearTimeout(returnTimer);
+        // A key such as F8 has no modifier whose release could be waited for.
+        if (heldModifiers(synthetic).length === 0) {
+          returnTimer = setTimeout(returnBorrowedKeyboard, FOCUS_HANDOVER_MS);
+        }
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -1084,6 +1106,7 @@ export function App() {
 
     return () => {
       disposed = true;
+      clearTimeout(returnTimer);
       unlistenBrowserShortcut?.();
       window.removeEventListener("keydown", onWindowKeyDown, true);
       window.removeEventListener("keyup", handleKeyUp, true);
