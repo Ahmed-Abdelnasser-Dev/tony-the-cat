@@ -22,6 +22,7 @@ import { getShortcutConfig } from "../lib/shortcutStore";
 import { noteStarted } from "../lib/agentStatus";
 import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
 import { ContextMenu } from "./ContextMenu";
+import { Button } from "./ui";
 import { tell } from "../lib/news";
 
 interface ContextMenuState {
@@ -167,7 +168,7 @@ export function TerminalPane({
       fontSize: 13,
       lineHeight: 1.42,
       fontFamily: TERMINAL_FONT,
-      theme: terminalTheme(theme),
+      theme: terminalTheme(theme, focusedRef.current),
       minimumContrastRatio: terminalContrast(theme),
       scrollback: 5000,
       allowProposedApi: false,
@@ -289,6 +290,7 @@ export function TerminalPane({
     });
 
     const setup = async () => {
+      let exited = false;
       try {
         const stop = await subscribePty(paneId, {
           onOutput: ({ data_b64, session, end }) => {
@@ -299,8 +301,8 @@ export function TerminalPane({
           },
           onExit: ({ code }) => {
             if (disposed) return;
+            exited = true;
             setExitedCode(code ?? 0);
-            term.writeln(`\r\n\x1b[90m[Process exited with code ${code ?? 0}]\x1b[0m`);
           },
         });
         if (disposed) {
@@ -324,7 +326,7 @@ export function TerminalPane({
         ptyReadyRef.current = true;
 
         if (typeof result === "object" && result !== null) {
-          if (result.started) noteStarted(paneId);
+          if (result.started && !exited) noteStarted(paneId);
           if (result.started && result.restored_b64) {
             term.write(base64ToBytes(result.restored_b64));
             term.write(RESTORE_RESET);
@@ -433,10 +435,10 @@ export function TerminalPane({
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = terminalTheme(theme);
+      termRef.current.options.theme = terminalTheme(theme, focused);
       termRef.current.options.minimumContrastRatio = terminalContrast(theme);
     }
-  }, [theme]);
+  }, [theme, focused]);
 
   useEffect(() => {
     if (focused) termRef.current?.focus();
@@ -476,68 +478,24 @@ export function TerminalPane({
       ref={rootRef}
       data-terminal-pane="true"
       className="relative flex h-full w-full flex-col overflow-hidden"
-      style={{
-        background: focused
-          ? "var(--color-bg-surface)"
-          : "var(--color-bg-surface-inactive)",
-      }}
     >
-      {ptyError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-status-danger)",
-            color: "var(--color-status-danger)",
-          }}
-        >
-          <span className="truncate">{ptyError}</span>
-          <button
-            type="button"
-            onClick={() => void handleRestart()}
-            className="min-h-[24px] rounded px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: "var(--color-bg-hover)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-      {exitedCode !== null && !ptyError && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-text-secondary)",
-          }}
-        >
-          <span>Process exited with code {exitedCode}</span>
-          <button
-            type="button"
-            onClick={() => void handleRestart()}
-            className="flex min-h-[24px] items-center gap-1 rounded-[5px] px-2.5 py-0.5 text-[11px] font-medium hover:bg-[var(--color-bg-hover)]"
-            style={{
-              background: "var(--color-bg-surface)",
-              border: "1px solid var(--color-border-strong)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            <RotateCcw size={11} aria-hidden="true" />
-            <span>Restart</span>
-          </button>
-        </div>
-      )}
       <div
         ref={containerRef}
         onMouseDown={() => termRef.current?.focus()}
         onContextMenu={handleContextMenu}
         className="min-h-0 flex-1 w-full overflow-hidden"
       />
+      {(ptyError || exitedCode !== null) && (
+        <div role={ptyError ? "alert" : "status"} className="pane-note" data-bad={Boolean(ptyError) || undefined}>
+          <span className="min-w-0 flex-1">
+            {ptyError ?? (exitedCode === 0 ? "This session ended." : `This session ended with code ${exitedCode}.`)}
+          </span>
+          <Button small onClick={() => void handleRestart()}>
+            <RotateCcw size={14} aria-hidden="true" />
+            {ptyError ? "Try again" : "Restart"}
+          </Button>
+        </div>
+      )}
       {contextMenu && (
         <ContextMenu
           label="Terminal actions"

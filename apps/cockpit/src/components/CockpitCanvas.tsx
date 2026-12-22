@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
+import { Maximize2, Minimize2, X } from "lucide-react";
 import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
@@ -16,9 +16,10 @@ import {
   type SplitAxis,
   type ViewportSize,
 } from "../layout";
-import { withShortcut } from "../lib/shortcuts";
+import { shortcutLabel } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
-import { AGENT_BRAND } from "./BrandIcons";
+import { useMark } from "../lib/agentStatus";
+import { IconButton, StatusMark } from "./ui";
 import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
 import { PaneKindIcon } from "./PaneKindIcon";
 import { ContextMenu } from "./ContextMenu";
@@ -752,8 +753,8 @@ export function CockpitCanvas({
                   >
                     <div
                       className={`${
-                        isCol ? "h-10 w-[2px]" : "h-[2px] w-10"
-                      } rounded-full bg-[var(--color-border-strong)] transition-colors group-hover:bg-[var(--color-accent)] group-focus-visible:bg-[var(--color-accent)]`}
+                        isCol ? "h-full w-[4px]" : "h-[4px] w-full"
+                      } rounded-full transition-colors group-hover:bg-[var(--color-accent)] group-focus-visible:bg-[var(--color-accent)]`}
                       style={isActive ? { background: "var(--color-accent)" } : undefined}
                     />
                   </div>
@@ -763,26 +764,15 @@ export function CockpitCanvas({
             {isReordering && dropPreview && (
               <div
                 data-testid="drop-zone-ghost"
-                className="drop-zone-ghost pointer-events-none absolute z-20 flex items-center justify-center rounded-[10px]"
+                className="drop-zone-ghost drop-place"
                 style={{
                   left: dropPreview.rect.x,
                   top: dropPreview.rect.y,
                   width: dropPreview.rect.width,
                   height: dropPreview.rect.height,
-                  border: "2px dashed var(--color-accent)",
-                  background: "rgba(59, 130, 246, 0.14)",
                 }}
               >
-                <span
-                  className="rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium shadow-sm"
-                  style={{
-                    background: "var(--color-bg-surface)",
-                    border: "1px solid var(--color-accent)",
-                    color: "var(--color-text-primary)",
-                  }}
-                >
-                  {dropPreview.label}
-                </span>
+                {dropPreview.label}
               </div>
             )}
           </div>
@@ -794,52 +784,28 @@ export function CockpitCanvas({
           role="status"
           aria-live="polite"
           data-testid="pane-drag-ghost"
-          className="drag-ghost-enter pointer-events-none fixed z-50 flex max-w-[260px] flex-col gap-0.5 rounded-[8px] px-3 py-2 shadow-xl"
+          className="drag-ghost-enter drag-ghost"
           style={{
             left: Math.max(8, Math.min(dragPointer.x + 14, Math.max(8, window.innerWidth - 260))),
-            top: Math.max(8, Math.min(dragPointer.y + 14, Math.max(8, window.innerHeight - 64))),
-            background: "var(--color-bg-surface)",
-            border: "1px solid var(--color-accent)",
-            color: "var(--color-text-primary)",
+            top: Math.max(8, Math.min(dragPointer.y + 14, Math.max(8, window.innerHeight - 90))),
           }}
         >
-          <div className="flex items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-2 font-medium">
             <PaneKindIcon kind={draggingPane.kind} />
-            <span className="truncate text-[12.5px] font-medium">{draggingPane.title}</span>
-          </div>
-          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-            Drop on edge to split, center to swap
+            <span className="truncate">{draggingPane.title}</span>
           </span>
+          <small>Drop on an edge to split, in the middle to swap</small>
         </div>
       )}
     </main>
   );
 }
 
-function PaneHeaderIcon({
-  kind,
-  faviconUrl,
-}: {
-  kind: PaneKind;
-  faviconUrl: string | null;
-}) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [faviconUrl]);
-
-  if (kind.type === "webpage" && faviconUrl && !imgFailed) {
-    return (
-      <img
-        src={faviconUrl}
-        alt=""
-        className="h-3.5 w-3.5 shrink-0 rounded-[2px] object-contain transition-opacity duration-150"
-        onError={() => setImgFailed(true)}
-      />
-    );
+function PaneHeaderIcon({ kind, faviconUrl }: { kind: PaneKind; faviconUrl: string | null }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (kind.type === "webpage" && faviconUrl && faviconUrl !== failedUrl) {
+    return <img src={faviconUrl} alt="" className="h-4 w-4 shrink-0 object-contain" onError={() => setFailedUrl(faviconUrl)} />;
   }
-
   return <PaneKindIcon kind={kind} />;
 }
 
@@ -895,36 +861,30 @@ function PaneContainer({
   style?: React.CSSProperties;
 }) {
   const shortcuts = useShortcutConfig();
-  const agentBrand = pane.kind.type === "agent" ? AGENT_BRAND[pane.kind.agent] : null;
+  const mark = useMark(pane);
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
-  const focusLabel = isFocusMode ? "Restore split" : "Focus pane";
+  const focusLabel = isFocusMode ? "Show all sessions" : "Show only this session";
   const isWebpage = pane.kind.type === "webpage";
   const headerTitle = isWebpage && webpageMeta?.title ? webpageMeta.title : pane.title;
-  const headerFaviconUrl = isWebpage ? webpageMeta?.faviconUrl ?? null : null;
+  const icon = (
+    <PaneHeaderIcon kind={pane.kind} faviconUrl={isWebpage ? (webpageMeta?.faviconUrl ?? null) : null} />
+  );
 
   return (
     <section
       aria-label={pane.title}
       data-pane-id={pane.id}
+      data-active={focused}
+      data-dragging={isDragging || undefined}
+      data-drop={isDropTarget || undefined}
       onMouseDown={onFocus}
-      style={{
-        ...style,
-        background: focused ? "var(--color-bg-surface)" : "var(--color-bg-surface-inactive)",
-        border: `1px solid ${
-          isDropTarget
-            ? "var(--color-accent)"
-            : focused
-              ? "var(--color-border-focus)"
-              : "var(--color-border-subtle)"
-        }`,
-        outline: isDropTarget ? "2px solid var(--color-accent)" : undefined,
-        outlineOffset: isDropTarget ? "-1px" : undefined,
-        opacity: isDragging ? 0.72 : 1,
-      }}
-      className={`pane-enter flex min-w-0 flex-col overflow-hidden rounded-[10px] ${className}`}
+      style={style}
+      className={`pane pane-enter ${className}`}
     >
       <div
         data-pane-header="true"
+        data-movable={canReorder || undefined}
+        className="pane-header"
         onContextMenu={(e) => {
           e.preventDefault();
           setHeaderMenu({ x: e.clientX, y: e.clientY });
@@ -935,83 +895,54 @@ function PaneContainer({
           if (target?.closest("button, input, a")) return;
           onStartDrag(e.clientX, e.clientY);
         }}
-        className={`flex h-[34px] shrink-0 items-center justify-between gap-2 px-3 ${
-          canReorder ? "cursor-grab active:cursor-grabbing" : ""
-        }`}
-        style={{ borderBottom: "1px solid var(--color-border-subtle)" }}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          {canReorder && (
-            <button
-              type="button"
-              aria-label={`Reorder ${pane.title}`}
-              title="Drag to move this session, or press Arrow keys / Home"
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.stopPropagation();
-                onStartDrag(e.clientX, e.clientY);
-              }}
-              onKeyDown={(e) => {
-                if (onReorderKeyDown(e.key)) {
-                  e.preventDefault();
-                }
-              }}
-              className="flex min-h-[24px] min-w-[24px] shrink-0 cursor-grab items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)] active:cursor-grabbing"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              <GripVertical size={13} aria-hidden="true" />
-            </button>
-          )}
-          <PaneHeaderIcon kind={pane.kind} faviconUrl={headerFaviconUrl} />
-          <span
-            className="truncate text-[12.5px] font-medium"
-            title={headerTitle}
-            style={{
-              color: focused ? "var(--color-text-primary)" : "var(--color-text-secondary)",
-            }}
-          >
-            {headerTitle}
-          </span>
-          {agentBrand && (
-            <span
-              className="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium"
-              style={{ background: agentBrand.softBg, color: agentBrand.color }}
-            >
-              CLI
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1" style={{ color: "var(--color-text-muted)" }}>
+        {canReorder ? (
           <button
             type="button"
+            aria-label={`Reorder ${pane.title}`}
+            data-tip="Drag to move, or press the arrow keys"
+            className="pane-grip"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              onStartDrag(e.clientX, e.clientY);
+            }}
+            onKeyDown={(e) => {
+              if (onReorderKeyDown(e.key)) e.preventDefault();
+            }}
+          >
+            {icon}
+          </button>
+        ) : (
+          <span className="pane-grip">{icon}</span>
+        )}
+        <span className="min-w-0 truncate" title={headerTitle}>
+          {headerTitle}
+        </span>
+        {mark !== "running" && <StatusMark status={mark} />}
+        <span className="pane-actions">
+          <IconButton
+            small
+            label={focusLabel}
+            shortcut={shortcutLabel(shortcuts, "focus-layout")}
             onClick={(e) => {
               e.stopPropagation();
               onToggleFocus();
             }}
-            aria-label={focusLabel}
-            title={withShortcut(focusLabel, shortcuts, "focus-layout")}
-            className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
-            {isFocusMode ? (
-              <Minimize2 size={13} aria-hidden="true" />
-            ) : (
-              <Maximize2 size={13} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
+            {isFocusMode ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+          </IconButton>
+          <IconButton
+            small
+            label={`Close ${pane.title}`}
             onClick={(e) => {
               e.stopPropagation();
               onClose();
             }}
-            aria-label={`Close ${pane.title}`}
-            title={`Close ${pane.title}`}
-            className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
+            <X size={15} aria-hidden="true" />
+          </IconButton>
+        </span>
       </div>
 
       {headerMenu && (

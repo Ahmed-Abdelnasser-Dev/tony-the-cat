@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, afterEach } from "vitest";
+import { noteEnded, noteStarted } from "../lib/agentStatus";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import {
   api,
@@ -9,6 +10,9 @@ import {
   type DesktopWorkspace,
   type LayoutNode,
 } from "../types";
+
+// The real one needs a canvas; it has its own tests.
+vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
@@ -148,6 +152,33 @@ describe("CockpitCanvas", () => {
     rerender(<CockpitCanvas {...props} waking="field-notes" />);
     act(() => void vi.advanceTimersByTime(1000));
     expect(screen.getByRole("region", { name: "Files" })).toBe(session);
+  });
+
+  it("the active session is lighter; nothing gets an outline", () => {
+    const panes = [makePane("p1", "Files", { type: "files" }), makePane("p2", "Shell", { type: "terminal", shell_id: null })];
+    const { rerender, props } = renderCanvas({ workspace: { ...makeWorkspace(panes), focused_pane_id: "p1" }, visiblePanes: panes });
+    const session = (name: string) => screen.getByRole("region", { name });
+    expect(session("Files")).toHaveAttribute("data-active", "true");
+    expect(session("Shell")).toHaveAttribute("data-active", "false");
+    expect(session("Files").style.border).toBe("");
+    rerender(<CockpitCanvas {...props} keyboardInPanes={false} />);
+    expect(session("Files")).toHaveAttribute("data-active", "false");
+  });
+
+  it("its header has the icon to move it by, the title, the status and the actions", async () => {
+    const user = userEvent.setup();
+    const panes = [makePane("p1", "Files", { type: "files" }), makePane("p2", "Shell", { type: "terminal", shell_id: null })];
+    const { props } = renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+    act(() => noteEnded("p2", 1));
+    const shell = within(screen.getByRole("region", { name: "Shell" }));
+    expect(shell.getByRole("img", { name: "Ended with an error" })).toBeInTheDocument();
+    act(() => noteStarted("p2"));
+    // In the tab order although they only show when needed.
+    const close = shell.getByRole("button", { name: "Close Shell" });
+    expect(close).not.toHaveAttribute("tabindex", "-1");
+    expect(shell.getByRole("button", { name: "Reorder Shell" }).querySelector("svg")).not.toBeNull();
+    await user.click(shell.getByRole("button", { name: "Show only this session" }));
+    expect(props.onToggleFocus).toHaveBeenCalledTimes(1);
   });
 
   it("renders pane region labels, accessible close buttons, and keyboard-resizable split divider", async () => {
@@ -324,7 +355,7 @@ describe("CockpitCanvas", () => {
     const colBar = colDivider.firstElementChild as HTMLElement;
     expect(colDivider.className).not.toContain("focus-visible:outline-none");
     expect(colDivider.className).toContain("focus-visible:outline-2");
-    expect(colBar.className).toContain("bg-[var(--color-border-strong)]");
+    expect(colBar.className).not.toContain("bg-[var(--color-border-strong)]");
     expect(colBar.className).toContain("group-hover:bg-[var(--color-accent)]");
     expect(colBar.className).toContain("group-focus-visible:bg-[var(--color-accent)]");
     expect(colBar.style.background).toBe("");
@@ -689,7 +720,7 @@ describe("CockpitCanvas", () => {
 
     const dragGhost = screen.getByTestId("pane-drag-ghost");
     expect(parseFloat(dragGhost.style.left)).toBe(Math.max(8, window.innerWidth - 260));
-    expect(parseFloat(dragGhost.style.top)).toBe(Math.max(8, window.innerHeight - 64));
+    expect(parseFloat(dragGhost.style.top)).toBe(Math.max(8, window.innerHeight - 90));
 
     fireEvent.pointerUp(window, { clientX: 100, clientY: 100 });
   });

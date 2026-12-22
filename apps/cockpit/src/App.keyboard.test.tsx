@@ -103,7 +103,7 @@ function snapshot(panes: DesktopPane[], focused = panes[0].id): BootstrapSnapsho
 
 const pane = (id: string) => document.querySelector<HTMLElement>(`[data-pane-id="${id}"]`)!;
 const input = (id: string) => pane(id).querySelector("textarea")!;
-const highlighted = (id: string) => pane(id).style.border.includes("--color-border-focus");
+const highlighted = (id: string) => pane(id).dataset.active === "true";
 const palette = () => screen.queryByRole("dialog", { name: "Search" });
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
 const emit = (name: string, payload: unknown) =>

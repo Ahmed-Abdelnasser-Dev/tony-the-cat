@@ -7,8 +7,10 @@ import { setCopyOnSelect } from "../lib/clipboardSettings";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 import { getNews } from "../lib/news";
+import { endedCode, noteEnded } from "../lib/agentStatus";
 
 interface MockTerminalRecord {
+  options: Record<string, unknown>;
   writes: string[];
   bytes: number[];
   pasted: string[];
@@ -41,13 +43,15 @@ vi.mock("@xterm/xterm", () => {
       ) => { dispose: () => void };
     };
 
-    constructor() {
+    constructor(options: Record<string, unknown>) {
+      Object.assign(this.options, options);
       const textarea = document.createElement("textarea");
       const modes = { bracketedPasteMode: true, mouseTrackingMode: "none" };
       const oscHandlers = new Map<number, (data: string) => boolean>();
       this.modes = modes;
       this.textarea = textarea;
       this.instance = {
+        options: this.options,
         writes: [],
         bytes: [],
         pasted: [],
@@ -269,6 +273,19 @@ describe("TerminalPane startup and remount behavior", () => {
     expect(iOld).toBeGreaterThanOrEqual(0);
     expect(iDivider).toBeGreaterThan(iOld);
     expect(iNew).toBeGreaterThan(iDivider);
+  });
+
+  it("a session that fails at once stays marked as ended", async () => {
+    // Its end can arrive before the answer that it started.
+    vi.mocked(api.ensurePtyStarted).mockImplementationOnce(async (paneId) => {
+      noteEnded(paneId, 127);
+      emitEvent("pty-exit", { pane_id: paneId, code: 127 });
+      return { started: true, backlog_b64: "", restored_b64: "" };
+    });
+    render(<TerminalPane paneId="fails" focused theme="dark" />);
+    expect(await screen.findByText("This session ended with code 127.")).toBeInTheDocument();
+    await act(async () => {});
+    expect(endedCode("fails")).toBe(127);
   });
 
   it("keeps writing live output after ensurePtyStarted rejects", async () => {
@@ -623,6 +640,17 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     render(<TerminalPane paneId="vim" focused={true} theme="dark" />);
     expect(press(terminalInstances[0], "v")).toBe(true);
     expect(api.clipboardReadPaste).not.toHaveBeenCalled();
+  });
+
+  it("takes the quiet background when it is not active, without starting again", () => {
+    const { rerender } = render(<TerminalPane paneId="quiet" focused theme="dark" />);
+    const inst = terminalInstances[0];
+    const background = () => (inst.options.theme as { background: string }).background;
+    expect(background()).toBe("#1c1c1c");
+    rerender(<TerminalPane paneId="quiet" focused={false} theme="dark" />);
+    expect(background()).toBe("#0d0d0d");
+    expect(terminalInstances).toHaveLength(1);
+    expect(inst.disposed).toBe(false);
   });
 
   it("says so when there is nothing to paste, and never pastes escape characters", async () => {
