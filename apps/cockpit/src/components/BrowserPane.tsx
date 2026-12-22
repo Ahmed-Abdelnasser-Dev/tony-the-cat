@@ -18,6 +18,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { hasRelevantMutation } from "../lib/relevantMutation";
 import {
   DEFAULT_BROWSER_HOME_URL,
   classifyUrlTrust,
@@ -866,7 +867,11 @@ export function WebpageView({
     }
 
     const mo =
-      typeof MutationObserver === "function" ? new MutationObserver(scheduleSync) : null;
+      typeof MutationObserver === "function"
+        ? new MutationObserver((records) => {
+            if (hasRelevantMutation(records)) scheduleSync();
+          })
+        : null;
     if (mo && document.body) {
       mo.observe(document.body, {
         childList: true,

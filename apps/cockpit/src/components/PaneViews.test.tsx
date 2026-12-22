@@ -454,6 +454,45 @@ describe("PaneViews", () => {
       await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
     });
 
+    it("is not measured again for terminal output, but follows every other change", async () => {
+      const pane = document.createElement("div");
+      pane.innerHTML = `<div class="xterm"><div></div></div>`;
+      document.body.appendChild(pane);
+      const frames = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
+      render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      await frames();
+      const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+
+      measure.mockClear();
+      pane.querySelector(".xterm > div")!.append(document.createElement("span"));
+      await frames();
+      expect(measure).not.toHaveBeenCalled();
+
+      let x = 40;
+      const moves = async (change: () => void) => {
+        x += 10;
+        measure.mockReturnValue({ ...rect, x, left: x, toJSON: () => rect } as DOMRect);
+        change();
+        await waitFor(() =>
+          expect(api.browserSetBounds).toHaveBeenLastCalledWith(
+            "pane-7",
+            expect.any(String),
+            expect.objectContaining({ x })
+          )
+        );
+      };
+      await moves(() => pane.setAttribute("style", "width: 10px"));
+      await moves(() => window.dispatchEvent(new Event("resize")));
+
+      const menu = document.createElement("div");
+      menu.setAttribute("role", "menu");
+      document.body.appendChild(menu);
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalled());
+      menu.remove();
+      pane.remove();
+    });
+
     it("hides the webview and renders a styled placeholder notice while layout is interacting", async () => {
       render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
       await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
