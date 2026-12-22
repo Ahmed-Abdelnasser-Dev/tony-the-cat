@@ -130,7 +130,7 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: true });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
-      expect(await screen.findByText(/file changed on disk/)).toBeInTheDocument();
+      expect(await screen.findByText(/file changed or was deleted on disk/)).toBeInTheDocument();
     });
 
     it("clears a draft equal to the file", async () => {
@@ -236,7 +236,7 @@ describe("PaneViews", () => {
       fireEvent.change(editor, { target: { value: "mine" } });
       ctrlS(editor);
       expect(
-        await screen.findByText("This file changed on disk since you opened it.")
+        await screen.findByText("This file changed or was deleted on disk since you opened it.")
       ).toBeInTheDocument();
       return editor;
     };
@@ -287,6 +287,29 @@ describe("PaneViews", () => {
       await waitFor(() =>
         expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "mine", null)
       );
+    });
+
+    it("restores the draft of a deleted file and can recreate it", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
+      vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("mine"));
+      expect(screen.getByText("No such file")).toBeInTheDocument();
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
+      await user.click(screen.getByRole("button", { name: "Overwrite" }));
+      expect(api.writeTextFile).toHaveBeenCalledWith("/tmp/n.md", "mine", "lf", null);
+      await waitFor(() => expect(screen.queryByText("No such file")).toBeNull());
+    });
+
+    it("stays read-only when the file cannot be read and has no draft", async () => {
+      vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
+      const editor = openEditor();
+      await screen.findByText("No such file");
+      expect(editor).toHaveAttribute("readonly");
+      expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
     });
 
     it("warns that saving unifies mixed line endings", async () => {

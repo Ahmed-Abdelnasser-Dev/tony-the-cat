@@ -306,8 +306,19 @@ export function TextEditorView({
         }
         applyFile(file, restored);
       })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
+      .catch(async (e) => {
+        // The file may be deleted or unreadable, but unsaved text must stay reachable.
+        const draft = await api.draftLoad(workspaceId, filePath).catch(() => null);
+        if (cancelled) return;
+        if (draft) {
+          draftMayExistRef.current = true;
+          setStatus("Restored unsaved changes");
+          applyFile(
+            { content: "", version: "", line_ending: "lf", mixed_endings: false },
+            { ...draft, file_changed: true }
+          );
+        }
+        setError(String(e));
       });
     return () => {
       cancelled = true;
@@ -499,7 +510,7 @@ export function TextEditorView({
             color: "var(--color-status-warn)",
           }}
         >
-          <span className="min-w-0 flex-1">This file changed on disk since you opened it.</span>
+          <span className="min-w-0 flex-1">This file changed or was deleted on disk since you opened it.</span>
           {(
             [
               ["Reload", reload],

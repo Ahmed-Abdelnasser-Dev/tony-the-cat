@@ -92,6 +92,10 @@ pub fn save_text(
     if permissions.as_ref().is_some_and(std::fs::Permissions::readonly) {
         return Err("file is read-only".into());
     }
+    if permissions.is_some() {
+        // The rename below needs only the folder's permission, so ask for the file's own first.
+        std::fs::OpenOptions::new().write(true).open(&target).map_err(|e| e.to_string())?;
+    }
     if let Some(expected) = expected_version {
         match std::fs::read(&target) {
             Ok(bytes) if version_of(&bytes) == expected => {}
@@ -234,6 +238,24 @@ mod tests {
             perms.set_readonly(false);
             std::fs::set_permissions(&path, perms).unwrap();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_only_others_may_write_is_refused() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "old").unwrap();
+        // Like a file owned by root: some write bit is set, but not for this user.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o464)).unwrap();
+        let inode = std::fs::metadata(&path).unwrap().ino();
+
+        let error = save_text(&path, "new", LineEnding::Lf, None).unwrap_err();
+        assert!(error.contains("ermission denied"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temp files left");
     }
 
     #[test]
