@@ -57,6 +57,13 @@ Run this on the dual-boot Windows 11 against a CI-built artifact. Tick each item
 - [ ] If Neovim or micro is installed, launching it from the integrations menu opens it in a visible console window.
   Notes:
 
+## Large pastes and safe saving
+
+- [ ] In a PowerShell **Pane**, run `Start-Sleep 60` and paste about 1 MB of text. The window keeps responding, and closing the **Pane** works while the paste is stuck.
+  Notes:
+- [ ] Open a file with Windows line endings in the Text Editor, edit one line and save. Only that line shows as changed in `git diff`.
+  Notes:
+
 ## Portable
 
 - [ ] The portable exe launches from `C:\Users\<you>\Downloads\Tony The Cat\` (a folder with spaces).
