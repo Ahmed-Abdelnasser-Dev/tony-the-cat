@@ -37,6 +37,7 @@ sysinfo.workspace = true
 # native navigation/error/favicon signals on Linux and Windows.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+libc = "0.2"
 webkit2gtk = "2.0"
 
 [target.'cfg(windows)'.dependencies]

@@ -62,7 +62,10 @@ def tony_processes(app_pid):
 def memory(app_pid):
     total = {"app": 0.0, "web": 0.0}
     for pid, kind in tony_processes(app_pid).items():
-        total[kind] += parse_rollup(Path(f"/proc/{pid}/smaps_rollup").read_text())
+        try:
+            total[kind] += parse_rollup(Path(f"/proc/{pid}/smaps_rollup").read_text())
+        except OSError:
+            continue  # it ended just now
     return total
 
 
@@ -184,7 +187,7 @@ def main():
     p.add_argument("--scale", default="1", help="its scale; the window is maximized when this is given")
     p.add_argument("--out")
     p.add_argument("--shot", help="save a picture of the window here")
-    p.add_argument("--only", choices=list(long_session.ACTIVITIES), help="long only: repeat one activity")
+    p.add_argument("--only", nargs="+", choices=list(long_session.ACTIVITIES), help="long only: repeat just these, in this order")
     p.add_argument("--rounds", type=int, default=1, help="long only: how often to repeat it")
     p.add_argument("--minutes", type=float, default=0.5, help="stable only: how long to go on")
     p.add_argument("--root", help=argparse.SUPPRESS)
@@ -200,7 +203,7 @@ def main():
         prepare(root, args.scenario, port)
         inner = [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "--app",
                  str(Path(args.app).resolve()), "--scenario", args.scenario, "--graphics", args.graphics, "--port", str(port), "--scale", args.scale]
-        inner += ["--rounds", str(args.rounds), "--minutes", str(args.minutes)] + (["--only", args.only] if args.only else [])
+        inner += ["--rounds", str(args.rounds), "--minutes", str(args.minutes)] + (["--only", *args.only] if args.only else [])
         if args.shot:
             inner += ["--shot", str(Path(args.shot).resolve())]
         cmd = ["dbus-run-session", "--", "kwin_wayland", "--virtual", "--width", width, "--height", height, "--scale", args.scale,
@@ -210,7 +213,7 @@ def main():
             display = subprocess.Popen(cmd, stdout=log, stderr=log, start_new_session=True,
                                        env={**os.environ, "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1"})
             try:
-                display.wait(150 + args.minutes * 60)
+                display.wait(150 + args.minutes * 60 + args.rounds * 60)
             finally:
                 try:
                     os.killpg(display.pid, signal.SIGKILL)

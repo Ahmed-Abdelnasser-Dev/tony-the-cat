@@ -4657,6 +4657,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "gtk",
+ "libc",
  "png",
  "serde",
  "serde_json",

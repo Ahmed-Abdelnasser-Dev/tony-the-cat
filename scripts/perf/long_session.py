@@ -113,6 +113,20 @@ def settled(app, memory):
     return memory(app.pid)
 
 
+WATCH_TERMINALS = """
+    window.__terminals = [];
+    const add = (n) => [n, ...(n.querySelectorAll?.('.xterm') ?? [])].forEach((x) =>
+        x.classList?.contains('xterm') && window.__terminals.push(new WeakRef(x)));
+    new MutationObserver((r) => r.forEach((m) => m.addedNodes.forEach(add)))
+        .observe(document.body, { childList: true, subtree: true });"""
+# Makes garbage first, so the web view cleans up. A terminal that is kept but not shown is a leak.
+TERMINALS = """
+    let junk; for (let i = 0; i < 300; i++) junk = new Array(200000).fill(i).map((x) => ({ x }));
+    const kept = new Set(window.__terminals.map((r) => r.deref()).filter(Boolean));
+    return { opened: window.__terminals.length, kept: kept.size,
+             shown: document.querySelectorAll('.xterm').length }"""
+
+
 def run(app, port, memory, summary, only=None, rounds=1):
     serve(port)
     # Everything that has a limit is filled once first, so only real growth is counted.
@@ -121,11 +135,12 @@ def run(app, port, memory, summary, only=None, rounds=1):
     app.open_workspace(1)
     flood(app, "perf-0-pane-1")
     visit_all(app)
+    app.run(WATCH_TERMINALS)
     start = end = settled(app, memory)
     steps = []
     for _ in range(rounds):
-        for name in [only] if only else ACTIVITIES:
+        for name in only or ACTIVITIES:
             ACTIVITIES[name](app, port)
             end = settled(app, memory)
             steps.append([name, round(end["app"]), round(end["web"])])
-    return {**summary(start, end), "steps": steps}
+    return {**summary(start, end), "steps": steps, "terminals": app.run(TERMINALS)}
