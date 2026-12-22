@@ -33,17 +33,32 @@ export interface BrowserShortcutPayload {
   repeat?: boolean;
 }
 
+export type HeldModifier = "ctrl" | "alt" | "meta";
+
+const HELD_MODIFIERS: Record<HeldModifier, { flag: "ctrlKey" | "altKey" | "metaKey"; key: string; label: string }> = {
+  ctrl: { flag: "ctrlKey", key: "Control", label: "Ctrl" },
+  alt: { flag: "altKey", key: "Alt", label: "Alt" },
+  meta: { flag: "metaKey", key: "Meta", label: "Meta" },
+};
+
+/** The modifiers whose release finishes a held shortcut. Shift only reverses the direction. */
+export function heldModifiers(e: KeyEventLike): HeldModifier[] {
+  return (Object.keys(HELD_MODIFIERS) as HeldModifier[]).filter((m) => e[HELD_MODIFIERS[m].flag]);
+}
+
 /**
- * Returns true if a keyup event represents releasing the Control modifier,
- * even when Linux/Wayland reports `Unidentified` in `e.key`.
+ * True when a keyup releases one of `held`, even when Linux/Wayland reports `Unidentified`
+ * in `e.key`, or when one of them turns out to be up already.
  */
-export function isControlReleaseEvent(e: KeyEventLike): boolean {
-  return (
-    e.key === "Control" ||
-    e.code === "ControlLeft" ||
-    e.code === "ControlRight" ||
-    !e.ctrlKey
-  );
+export function isHoldReleased(e: KeyEventLike, held: HeldModifier[]): boolean {
+  return held.some((m) => {
+    const { flag, key } = HELD_MODIFIERS[m];
+    return e.key === key || e.code === `${key}Left` || e.code === `${key}Right` || !e[flag];
+  });
+}
+
+export function formatHeld(held: HeldModifier[]): string {
+  return held.map((m) => HELD_MODIFIERS[m].label).join("+");
 }
 
 export type ShortcutId =
@@ -319,80 +334,13 @@ export function shortcutLabel(config: ShortcutConfig, id: ShortcutId): string | 
   return shown && formatChord(shown);
 }
 
-/**
- * Classifies a keyboard event into a Cockpit-level global shortcut action.
- *
- * Uses terminal-safe modifier chords so bash/zsh readline keys (like Alt+Left/Right
- * or Ctrl+C) continue to reach the PTY untouched. Matches physical `e.code` in
- * addition to `e.key` so non-Latin layouts and Linux `Ctrl+Alt` remappings work reliably.
- */
-export function classifyGlobalShortcut(e: KeyEventLike): GlobalShortcutAction | null {
-  const keyLower = e.key.toLowerCase();
-  const code = e.code ?? "";
-
-  // Ctrl+Tab / Ctrl+Shift+Tab: deferred MRU workspace switcher
-  if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Tab" || code === "Tab")) {
-    return { type: "workspace-switcher", delta: e.shiftKey ? -1 : 1 };
-  }
-
-  // Ctrl/Cmd+K: Command Palette
-  if (
-    (e.ctrlKey || e.metaKey) &&
-    !e.altKey &&
-    !e.shiftKey &&
-    (code === "KeyK" || keyLower === "k")
-  ) {
-    return { type: "toggle-palette" };
-  }
-
-  // Ctrl/Cmd+B: Toggle Sidebar
-  if (
-    (e.ctrlKey || e.metaKey) &&
-    !e.altKey &&
-    !e.shiftKey &&
-    (code === "KeyB" || keyLower === "b")
-  ) {
-    return { type: "toggle-sidebar" };
-  }
-
-  // Ctrl+Alt+* navigation & Cockpit commands
-  if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
-    if (e.key === "ArrowLeft" || code === "ArrowLeft") {
-      return { type: "pane-focus-dir", direction: "left" };
-    }
-    if (e.key === "ArrowRight" || code === "ArrowRight") {
-      return { type: "pane-focus-dir", direction: "right" };
-    }
-    if (e.key === "ArrowUp" || code === "ArrowUp") {
-      return { type: "pane-focus-dir", direction: "up" };
-    }
-    if (e.key === "ArrowDown" || code === "ArrowDown") {
-      return { type: "pane-focus-dir", direction: "down" };
-    }
-
-    if (e.key === "[" || code === "BracketLeft") {
-      return { type: "pane-cycle", delta: -1 };
-    }
-    if (e.key === "]" || code === "BracketRight") {
-      return { type: "pane-cycle", delta: 1 };
-    }
-
-    if (code === "KeyR" || keyLower === "r") return { type: "open-usage" };
-    if (code === "KeyF" || keyLower === "f") return { type: "toggle-focus" };
-
-    const digitIdx = parseDigitIndex(e);
-    if (digitIdx !== null) {
-      return { type: "workspace-jump", index: digitIdx };
-    }
-  }
-
-  return null;
+/** Adds the current key to a tooltip: `Toggle sidebar (Ctrl+B)`. */
+export function withShortcut(text: string, config: ShortcutConfig, id: ShortcutId): string {
+  const label = shortcutLabel(config, id);
+  return label ? `${text} (${label})` : text;
 }
 
-/**
- * Returns true if the event matches a global Cockpit shortcut that xterm.js
- * should never forward to the PTY.
- */
-export function isGlobalShortcutChord(e: KeyEventLike): boolean {
-  return classifyGlobalShortcut(e) !== null;
+/** True when the keyboard is really in a terminal or agent, not just in the highlighted Pane. */
+export function isTerminalFocused(): boolean {
+  return Boolean(document.activeElement?.closest('[data-terminal-pane="true"]'));
 }

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalPane } from "./TerminalPane";
+import { resetAllShortcuts, setShortcutsEnabled } from "../lib/shortcutStore";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 
@@ -423,6 +424,22 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
       disconnect() {}
       unobserve() {}
     } as unknown as typeof ResizeObserver;
+  });
+
+  it("passes Ctrl+K and Ctrl+B to the program and keeps the Cockpit's own keys", async () => {
+    const { container } = render(<TerminalPane paneId="pane-keys" focused={true} theme="dark" />);
+    await waitFor(() => expect(terminalInstances).toHaveLength(1));
+    expect(container.querySelector('[data-terminal-pane="true"]')).toBe(container.firstChild);
+    const press = (init: KeyboardEventInit) =>
+      terminalInstances[0].keyHandler?.(new KeyboardEvent("keydown", { ctrlKey: true, ...init }));
+
+    expect(press({ key: "k", code: "KeyK" })).toBe(true);
+    expect(press({ key: "b", code: "KeyB" })).toBe(true);
+    expect(press({ key: "Tab", code: "Tab" })).toBe(false);
+    expect(press({ key: "P", code: "KeyP", shiftKey: true })).toBe(false);
+    setShortcutsEnabled(false);
+    expect(press({ key: "Tab", code: "Tab" })).toBe(true);
+    resetAllShortcuts();
   });
 
   it("blocks Ctrl+Shift+C with empty selection from falling through as SIGINT", async () => {

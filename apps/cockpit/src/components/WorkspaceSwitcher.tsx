@@ -10,6 +10,8 @@ export interface WorkspaceSwitcherProps {
   workspaces: DesktopWorkspace[];
   activeWorkspaceId: string | null;
   selectedIndex: number;
+  /** The modifiers whose release opens the selection, such as "Ctrl". */
+  holdLabel: string;
   asleepWorkspaceIds: ReadonlySet<string>;
   onSelectIndex: (index: number) => void;
   onCommit: (workspaceId: string) => void;
@@ -20,7 +22,7 @@ export interface WorkspaceSwitcherProps {
  * Deferred MRU workspace switcher (Ctrl+Tab / Ctrl+Shift+Tab).
  *
  * Displays workspaces in Most Recently Used order without activating or waking
- * intermediate sleeping workspaces. Commits only when the user releases Ctrl,
+ * intermediate sleeping workspaces. Commits only when the user releases the held modifier,
  * presses Enter, or clicks a row.
  */
 export function WorkspaceSwitcher({
@@ -28,6 +30,7 @@ export function WorkspaceSwitcher({
   workspaces,
   activeWorkspaceId,
   selectedIndex,
+  holdLabel,
   asleepWorkspaceIds,
   onSelectIndex,
   onCommit,
@@ -68,7 +71,7 @@ export function WorkspaceSwitcher({
           >
             Switch Workspace
           </span>
-          <span>Tab cycle · Release Ctrl to open · Esc cancel</span>
+          <span>Tab cycle · Release {holdLabel} to open · Esc cancel</span>
         </div>
 
         <div

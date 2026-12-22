@@ -49,16 +49,35 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
 import { resolveWorkspaceActivityState } from "./lib/workspaceAppearance";
 import {
-  classifyGlobalShortcut,
-  isControlReleaseEvent,
+  classifyShortcut,
+  formatHeld,
+  heldModifiers,
+  isHoldReleased,
+  isTerminalFocused,
+  shortcutLabel,
   type BrowserShortcutPayload,
+  type HeldModifier,
 } from "./lib/shortcuts";
+import { getShortcutConfig, useShortcutConfig } from "./lib/shortcutStore";
 import {
   cyclePane,
   findAdjacentPane,
   reconcileWorkspaceMru,
 } from "./lib/paneNavigation";
 import { appWindow } from "./lib/window";
+
+/** Moving the keyboard from a web page to the main UI blurs the window for a moment. */
+const FOCUS_HANDOVER_MS = 300;
+
+interface SwitcherState {
+  open: boolean;
+  order: string[];
+  index: number;
+  /** Releasing one of these opens the selected Workspace. */
+  held: HeldModifier[];
+}
+
+const CLOSED_SWITCHER: SwitcherState = { open: false, order: [], index: 0, held: [] };
 
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
@@ -141,13 +160,14 @@ export function App() {
   const [windowFocused, setWindowFocused] = useState(true);
   const [focusRequestSeq, setFocusRequestSeq] = useState(0);
   const [workspaceMru, setWorkspaceMru] = useState<string[]>([]);
-  const [switcherState, setSwitcherState] = useState<{
-    open: boolean;
-    order: string[];
-    index: number;
-  }>({ open: false, order: [], index: 0 });
+  const [switcherState, setSwitcherState] = useState(CLOSED_SWITCHER);
+  // Read by key handlers, which can run several times before React renders again.
   const switcherRef = useRef(switcherState);
-  switcherRef.current = switcherState;
+  const updateSwitcher = useCallback((next: SwitcherState) => {
+    switcherRef.current = next;
+    setSwitcherState(next);
+  }, []);
+  const shortcuts = useShortcutConfig();
 
   const requestPaneFocus = useCallback(() => {
     setFocusRequestSeq((n) => n + 1);
@@ -750,20 +770,20 @@ export function App() {
 
   const commitWorkspaceSwitcher = useCallback(
     (workspaceId: string) => {
-      setSwitcherState({ open: false, order: [], index: 0 });
+      updateSwitcher(CLOSED_SWITCHER);
       if (workspaceId && workspaceId !== activeWs?.id) {
         void handleSwitchWorkspace(workspaceId);
       } else {
         requestPaneFocus();
       }
     },
-    [activeWs?.id, handleSwitchWorkspace, requestPaneFocus]
+    [activeWs?.id, handleSwitchWorkspace, requestPaneFocus, updateSwitcher]
   );
 
   const cancelWorkspaceSwitcher = useCallback(() => {
-    setSwitcherState({ open: false, order: [], index: 0 });
+    updateSwitcher(CLOSED_SWITCHER);
     requestPaneFocus();
-  }, [requestPaneFocus]);
+  }, [requestPaneFocus, updateSwitcher]);
 
   // Keep latest shortcut context in a ref so global listeners attach once with zero teardown gaps.
   const nonPaletteModalOpen =
@@ -821,28 +841,25 @@ export function App() {
       stopPropagation?: () => void;
     };
 
-    const handleKeyDown = (e: ShortcutEvent) => {
-      const ctx = shortcutCtxRef.current;
+    let lastForwardedAt = -Infinity;
 
-      // Active deferred MRU workspace switcher intercepts navigation until Ctrl keyup / Enter / Esc
+    const handleKeyDown = (e: ShortcutEvent, terminalFocused: boolean) => {
+      const ctx = shortcutCtxRef.current;
+      const action = classifyShortcut(e, getShortcutConfig(), terminalFocused);
+
+      // The open switcher takes every key until its modifier is released, or Enter or Esc.
       if (switcherRef.current.open) {
         const current = switcherRef.current;
-        if (e.key === "Tab" || e.code === "Tab") {
+        let delta = 0;
+        if (action?.type === "workspace-switcher") delta = action.delta;
+        else if (e.key === "Tab" || e.code === "Tab") delta = e.shiftKey ? -1 : 1;
+        else if (e.key === "ArrowDown") delta = 1;
+        else if (e.key === "ArrowUp") delta = -1;
+        if (delta !== 0) {
           e.preventDefault?.();
           e.stopPropagation?.();
-          const delta = e.shiftKey ? -1 : 1;
-          const nextIdx =
-            (current.index + delta + current.order.length) % current.order.length;
-          setSwitcherState({ ...current, index: nextIdx });
-          return;
-        }
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault?.();
-          e.stopPropagation?.();
-          const delta = e.key === "ArrowDown" ? 1 : -1;
-          const nextIdx =
-            (current.index + delta + current.order.length) % current.order.length;
-          setSwitcherState({ ...current, index: nextIdx });
+          const count = current.order.length;
+          updateSwitcher({ ...current, index: (current.index + delta + count) % count });
           return;
         }
         if (e.key === "Escape") {
@@ -859,15 +876,15 @@ export function App() {
           else ctx.cancelWorkspaceSwitcher();
           return;
         }
-        // If Control keyup was missed while focus shifted, recover instead of trapping shortcuts.
-        if (!e.ctrlKey) {
+        // If the release was missed while focus shifted, recover instead of trapping shortcuts.
+        const down = heldModifiers(e);
+        if (!current.held.every((m) => down.includes(m))) {
           ctx.cancelWorkspaceSwitcher();
         } else {
           return;
         }
       }
 
-      const action = classifyGlobalShortcut(e);
       if (!action) return;
 
       if (action.type === "toggle-palette") {
@@ -901,7 +918,13 @@ export function App() {
             liveWs?.id ?? null
           );
           const initialIdx = action.delta === 1 ? 1 : order.length - 1;
-          setSwitcherState({ open: true, order, index: initialIdx });
+          const held = heldModifiers(e);
+          if (held.length > 0) {
+            updateSwitcher({ open: true, order, index: initialIdx, held });
+          } else if (!e.repeat) {
+            // A key such as F8 has no release to wait for.
+            ctx.commitWorkspaceSwitcher(order[initialIdx]);
+          }
         }
       } else if (action.type === "workspace-jump") {
         const target = liveSnap?.workspaces[action.index];
@@ -967,8 +990,8 @@ export function App() {
 
     const handleKeyUp = (e: ShortcutEvent) => {
       if (!switcherRef.current.open) return;
-      if (isControlReleaseEvent(e)) {
-        const current = switcherRef.current;
+      const current = switcherRef.current;
+      if (isHoldReleased(e, current.held)) {
         const chosenId = current.order[current.index];
         if (chosenId) shortcutCtxRef.current.commitWorkspaceSwitcher(chosenId);
         else shortcutCtxRef.current.cancelWorkspaceSwitcher();
@@ -976,6 +999,7 @@ export function App() {
     };
 
     const onWindowBlur = () => {
+      if (Date.now() - lastForwardedAt < FOCUS_HANDOVER_MS) return;
       if (switcherRef.current.open) {
         shortcutCtxRef.current.cancelWorkspaceSwitcher();
       }
@@ -987,7 +1011,9 @@ export function App() {
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown, true);
+    const onWindowKeyDown = (e: KeyboardEvent) => handleKeyDown(e, isTerminalFocused());
+
+    window.addEventListener("keydown", onWindowKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("blur", onWindowBlur);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -1010,7 +1036,9 @@ export function App() {
       if (p.event_type === "keyup") {
         handleKeyUp(synthetic);
       } else {
-        handleKeyDown(synthetic);
+        lastForwardedAt = Date.now();
+        // The page has the keyboard, whatever the DOM still says is focused.
+        handleKeyDown(synthetic, false);
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -1020,12 +1048,12 @@ export function App() {
     return () => {
       disposed = true;
       unlistenBrowserShortcut?.();
-      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keydown", onWindowKeyDown, true);
       window.removeEventListener("keyup", handleKeyUp, true);
       window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [updateSwitcher]);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     if (!snap) return [];
@@ -1056,7 +1084,7 @@ export function App() {
           id: "pane-next",
           group: "Panes",
           label: "Focus Next Pane",
-          hint: "Ctrl+Alt+]",
+          hint: shortcutLabel(shortcuts, "pane-next") ?? undefined,
           icon: "terminal",
           run: () => {
             const targetId = cyclePane(
@@ -1072,7 +1100,7 @@ export function App() {
           id: "pane-prev",
           group: "Panes",
           label: "Focus Previous Pane",
-          hint: "Ctrl+Alt+[",
+          hint: shortcutLabel(shortcuts, "pane-prev") ?? undefined,
           icon: "terminal",
           run: () => {
             const targetId = cyclePane(
@@ -1102,7 +1130,7 @@ export function App() {
           id: "open-system",
           group: "Panes",
           label: "Tony usage",
-          hint: "Ctrl+Alt+R",
+          hint: shortcutLabel(shortcuts, "usage") ?? undefined,
           icon: "terminal",
           run: () => setUsageOpen(true),
         }
@@ -1139,7 +1167,7 @@ export function App() {
           id: "layout-focus",
           group: "Layout",
           label: "Toggle Focus",
-          hint: "Ctrl+Alt+F",
+          hint: shortcutLabel(shortcuts, "focus-layout") ?? undefined,
           icon: "settings",
           run: () => handleToggleFocus(),
         }
@@ -1157,7 +1185,7 @@ export function App() {
         id: "toggle-sidebar",
         group: "Cockpit",
         label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
-        hint: "Ctrl+B",
+        hint: shortcutLabel(shortcuts, "sidebar") ?? undefined,
         icon: "settings",
         run: () => setSidebarOpen((v) => !v),
       },
@@ -1172,6 +1200,7 @@ export function App() {
     return list;
   }, [
     snap,
+    shortcuts,
     activeWs,
     activeLayoutTree,
     sidebarOpen,
@@ -1339,7 +1368,8 @@ export function App() {
         activeWorkspaceId={activeWs?.id ?? null}
         selectedIndex={switcherState.index}
         asleepWorkspaceIds={asleepWorkspaceIds}
-        onSelectIndex={(idx) => setSwitcherState((s) => ({ ...s, index: idx }))}
+        holdLabel={formatHeld(switcherState.held)}
+        onSelectIndex={(idx) => updateSwitcher({ ...switcherRef.current, index: idx })}
         onCommit={commitWorkspaceSwitcher}
         onCancel={cancelWorkspaceSwitcher}
       />

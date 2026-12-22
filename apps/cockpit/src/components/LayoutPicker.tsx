@@ -2,6 +2,8 @@ import { useRef } from "react";
 import { Check, ChevronDown, Columns2, Maximize2 } from "lucide-react";
 import type { LayoutPreset } from "../types";
 import type { LayoutPresetId } from "../layout";
+import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { useShortcutConfig } from "../lib/shortcutStore";
 
 export const LAYOUT_META: Record<LayoutPreset, { label: string; short: string }> = {
   split70_30: { label: "70/30 Split", short: "70/30" },
@@ -170,6 +172,7 @@ export function LayoutPicker({
   containerRef,
   triggerRef,
 }: LayoutPickerProps) {
+  const shortcuts = useShortcutConfig();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const isFocusActive = activeLayout === "focus";
   const layoutMeta =
@@ -190,7 +193,7 @@ export function LayoutPicker({
         aria-expanded={isOpen}
         title={
           hasWorkspace
-            ? `Layout: ${layoutMeta.label} (Ctrl+Alt+F)`
+            ? withShortcut(`Layout: ${layoutMeta.label}`, shortcuts, "focus-layout")
             : "Create a workspace first"
         }
         className="flex min-h-[28px] min-w-[28px] items-center justify-center gap-1 rounded-[7px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40"
@@ -307,7 +310,7 @@ export function LayoutPicker({
               className="shrink-0 text-[11px]"
               style={{ color: "var(--color-text-muted)" }}
             >
-              Ctrl+Alt+F
+              {shortcutLabel(shortcuts, "focus-layout")}
             </span>
             {isFocusActive && (
               <Check

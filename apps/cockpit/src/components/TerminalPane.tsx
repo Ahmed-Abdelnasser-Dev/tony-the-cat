@@ -13,7 +13,8 @@ import {
   detectTerminalPlatform,
   getShortcutLabels,
 } from "../lib/terminalShortcuts";
-import { isGlobalShortcutChord } from "../lib/shortcuts";
+import { classifyShortcut } from "../lib/shortcuts";
+import { getShortcutConfig } from "../lib/shortcutStore";
 
 interface PtyOutputEvent {
   pane_id: string;
@@ -260,7 +261,7 @@ export function TerminalPane({
 
     // Platform-adapted clipboard & selection shortcuts + global Cockpit chord guard.
     term.attachCustomKeyEventHandler?.((ev) => {
-      if (isGlobalShortcutChord(ev)) {
+      if (classifyShortcut(ev, getShortcutConfig(), true)) {
         return false;
       }
       const hasSelection = Boolean(term.getSelection?.());
@@ -513,6 +514,7 @@ export function TerminalPane({
   return (
     <div
       ref={rootRef}
+      data-terminal-pane="true"
       className="relative flex h-full w-full flex-col overflow-hidden"
       style={{
         background: focused

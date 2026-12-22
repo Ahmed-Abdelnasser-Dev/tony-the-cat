@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { resetAllShortcuts, setBinding, setShortcutsEnabled } from "./lib/shortcutStore";
 import { api, type BootstrapSnapshot, type DesktopPane, type DesktopWorkspace } from "./types";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -1005,5 +1006,191 @@ describe("App dynamic layout wiring", () => {
     await user.click(screen.getByRole("button", { name: "Sleep anyway" }));
     await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
     expect(await screen.findByText("No active workspace")).toBeInTheDocument();
+  });
+});
+
+describe("App shortcuts", () => {
+  type Listener = (ev: { payload: unknown }) => void;
+  const listeners = new Map<string, Listener>();
+  const chord = (over: Record<string, unknown>) => ({
+    ctrl: false,
+    alt: false,
+    shift: false,
+    meta: false,
+    code: "",
+    key: "",
+    ...over,
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    resetAllShortcuts();
+    listeners.clear();
+    const { listen } = await import("@tauri-apps/api/event");
+    vi.mocked(listen).mockImplementation(async (name, handler) => {
+      listeners.set(name, handler as Listener);
+      return () => {
+        listeners.delete(name);
+      };
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    act(() => resetAllShortcuts());
+  });
+
+  async function renderWorkspaces() {
+    const base = makeSnapshot();
+    const [first] = base.workspaces;
+    const snap: BootstrapSnapshot = {
+      ...base,
+      workspaces: [
+        first,
+        ...["beta", "gamma"].map((name, i) => ({
+          ...first,
+          id: `ws-${i + 2}`,
+          name,
+          root_dir: `/tmp/${name}`,
+          panes: [makePane(`p-${name}`, "Files")],
+          focused_pane_id: `p-${name}`,
+        })),
+      ],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(snap);
+    vi.mocked(api.switchWorkspace).mockImplementation(async (id) => ({
+      ...snap,
+      active_workspace_id: id,
+    }));
+    render(<App />);
+    await screen.findByText("gamma");
+  }
+
+  /** Sends a key the way a web page's native handler does. */
+  function forward(event_type: "keydown" | "keyup", over: Record<string, unknown> = {}) {
+    listeners.get("browser-shortcut")?.({
+      payload: {
+        event_type,
+        key: event_type === "keydown" ? "Tab" : "Control",
+        code: event_type === "keydown" ? "Tab" : "ControlLeft",
+        ctrl_key: event_type === "keydown",
+        shift_key: false,
+        alt_key: false,
+        meta_key: false,
+        ...over,
+      },
+    });
+  }
+  const switcher = () => screen.queryByRole("dialog", { name: "Switch workspace" });
+  const palette = () => screen.queryByRole("dialog", { name: "Command palette" });
+
+  it("switches once when Ctrl+Tab and its release arrive before a render", async () => {
+    await renderWorkspaces();
+    await act(async () => {
+      forward("keydown");
+      forward("keyup");
+    });
+    expect(switcher()).toBeNull();
+    expect(vi.mocked(api.switchWorkspace).mock.calls).toEqual([["ws-2"]]);
+  });
+
+  it("moves two steps for two quick presses before a render", async () => {
+    await renderWorkspaces();
+    await act(async () => {
+      forward("keydown");
+      forward("keydown");
+      forward("keyup");
+    });
+    expect(vi.mocked(api.switchWorkspace).mock.calls).toEqual([["ws-3"]]);
+  });
+
+  it("switches once when both the web page and the window report the release", async () => {
+    await renderWorkspaces();
+    await act(async () => {
+      forward("keydown");
+      forward("keyup");
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", code: "ControlLeft" }));
+    });
+    expect(api.switchWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("survives the focus handover from a web page, but not a later loss of focus", async () => {
+    await renderWorkspaces();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    act(() => forward("keydown"));
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(switcher()).toBeInTheDocument();
+    vi.setSystemTime(Date.now() + 400);
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(switcher()).toBeNull();
+    expect(api.switchWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("waits for the modifiers of a changed switcher key", async () => {
+    setBinding("workspace-next", "everywhere", chord({ ctrl: true, alt: true, code: "KeyN", key: "n" }));
+    await renderWorkspaces();
+    const press = { key: "n", code: "KeyN", ctrlKey: true, altKey: true };
+    fireEvent.keyDown(window, press);
+    expect(switcher()).toHaveTextContent("Release Ctrl+Alt");
+    fireEvent.keyDown(window, press);
+    await act(async () => {
+      fireEvent.keyUp(window, { key: "Alt", code: "AltLeft", ctrlKey: true });
+    });
+    expect(vi.mocked(api.switchWorkspace).mock.calls).toEqual([["ws-3"]]);
+  });
+
+  it("switches at once on a key without modifiers", async () => {
+    setBinding("workspace-next", "everywhere", chord({ code: "F8", key: "F8" }));
+    await renderWorkspaces();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "F8", code: "F8" });
+    });
+    expect(switcher()).toBeNull();
+    expect(vi.mocked(api.switchWorkspace).mock.calls).toEqual([["ws-2"]]);
+  });
+
+  it("leaves Ctrl+K to a focused terminal and opens the palette elsewhere", async () => {
+    await renderWorkspaces();
+    const terminal = document.createElement("div");
+    terminal.dataset.terminalPane = "true";
+    const input = document.createElement("textarea");
+    terminal.append(input);
+    document.body.append(terminal);
+    input.focus();
+    const ctrlK = { key: "k", code: "KeyK", ctrlKey: true };
+    expect(fireEvent.keyDown(input, ctrlK)).toBe(true);
+    expect(palette()).toBeNull();
+    // The page has the keyboard although the DOM still points at the terminal.
+    act(() => forward("keydown", { key: "k", code: "KeyK" }));
+    expect(palette()).toBeInTheDocument();
+    act(() => forward("keydown", { key: "k", code: "KeyK" }));
+    expect(palette()).toBeNull();
+
+    terminal.remove();
+    fireEvent.keyDown(window, ctrlK);
+    expect(palette()).toBeInTheDocument();
+  });
+
+  it("shows the current keys, or none when shortcuts are off", async () => {
+    await renderWorkspaces();
+    const search = screen.getByRole("button", { name: "Open command palette" });
+    expect(search).toHaveAttribute("title", "Search commands (Ctrl+K)");
+    act(() =>
+      setBinding("palette", "outsideTerminal", chord({ alt: true, code: "KeyJ", key: "j" }))
+    );
+    expect(search).toHaveTextContent("Alt+J");
+    expect(search).toHaveAttribute("aria-keyshortcuts", "Alt+J");
+    act(() => setShortcutsEnabled(false));
+    expect(search).not.toHaveTextContent("+");
+    expect(search).toHaveAttribute("title", "Search commands");
+    expect(search).not.toHaveAttribute("aria-keyshortcuts");
+    expect(screen.getByRole("button", { name: "Toggle sidebar" })).toHaveAttribute(
+      "title",
+      "Toggle sidebar"
+    );
   });
 });

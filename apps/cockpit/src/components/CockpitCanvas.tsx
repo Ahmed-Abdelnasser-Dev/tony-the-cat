@@ -21,6 +21,8 @@ import {
   type SplitAxis,
   type ViewportSize,
 } from "../layout";
+import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND } from "./BrandIcons";
 import { PaneKindIcon } from "./Sidebar";
 import { TerminalPane } from "./TerminalPane";
@@ -148,6 +150,7 @@ export function CockpitCanvas({
   onSwapPanes,
   onDirtyChange,
 }: CockpitCanvasProps) {
+  const shortcuts = useShortcutConfig();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<ViewportSize>(DEFAULT_VIEWPORT);
@@ -735,7 +738,7 @@ export function CockpitCanvas({
                     <Search size={13} aria-hidden="true" />
                     <span>Command Palette</span>
                     <span className="ml-1 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-                      Ctrl+K
+                      {shortcutLabel(shortcuts, "palette")}
                     </span>
                   </button>
                 )}
@@ -1061,6 +1064,7 @@ function PaneContainer({
   className?: string;
   style?: React.CSSProperties;
 }) {
+  const shortcuts = useShortcutConfig();
   const agentBrand = pane.kind.type === "agent" ? AGENT_BRAND[pane.kind.agent] : null;
   const focusLabel = isFocusMode ? "Restore split" : "Focus pane";
   const isWebpage = pane.kind.type === "webpage";
@@ -1150,7 +1154,7 @@ function PaneContainer({
               onToggleFocus();
             }}
             aria-label={focusLabel}
-            title={`${focusLabel} (Ctrl+Alt+F)`}
+            title={withShortcut(focusLabel, shortcuts, "focus-layout")}
             className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
             {isFocusMode ? (
