@@ -64,6 +64,8 @@ struct PersistedPane {
     cwd: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
 }
 
 const fn default_layout_preset() -> LayoutPreset {
@@ -111,6 +113,7 @@ impl From<&Pane> for PersistedPane {
             role: pane.role.clone(),
             cwd: pane.cwd.clone(),
             agent_session_id: pane.agent_session_id.clone(),
+            target: pane.target.clone(),
         }
     }
 }
@@ -124,6 +127,7 @@ impl From<PersistedPane> for Pane {
             kitty_window_id: None,
             cwd: pane.cwd,
             agent_session_id: pane.agent_session_id,
+            target: pane.target,
         }
     }
 }
