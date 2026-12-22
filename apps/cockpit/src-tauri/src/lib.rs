@@ -4,6 +4,7 @@ pub mod browser;
 pub mod browser_store;
 pub mod drafts;
 pub mod memory;
+mod startup;
 mod text_files;
 
 use std::path::PathBuf;
@@ -23,7 +24,7 @@ use tony_core::{HostAdapters, LayoutNode, LayoutPreset, TelemetrySnapshot, ToolR
 use tony_daemon::adapters::LinuxHostAdapters;
 #[cfg(windows)]
 use tony_daemon::adapters::WindowsHostAdapters;
-use tony_daemon::persistence::{WorkspaceConfigStore, default_workspaces_config_path};
+use tony_daemon::persistence::default_workspaces_config_path;
 use tony_pty::{PtyEvent, PtyRegistry};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -1128,17 +1129,15 @@ fn migrate_legacy_config(target: &std::path::Path) {
 pub fn run() {
     let config_path = default_workspaces_config_path(None);
     migrate_legacy_config(&config_path);
-    let store = WorkspaceConfigStore::new(config_path.clone());
-    let manager = match CockpitManager::load(store) {
-        Ok(m) => m,
-        Err(err) => {
-            eprintln!("tony-the-cat: failed to load {}: {err}; backing up and resetting", config_path.display());
-            let backup = config_path.with_extension("toml.corrupt");
-            let _ = std::fs::rename(&config_path, &backup);
-            CockpitManager::load(WorkspaceConfigStore::new(config_path))
-                .expect("creating fresh workspaces.toml")
-        }
-    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let (manager, startup_notice) = startup::load_or_recover(
+        &config_path,
+        &[default_drafts_dir(None), default_terminal_history_dir(None)],
+        now_ms,
+    )
+    .expect("creating fresh workspaces.toml");
     let draft_store = drafts::DraftStore::new(default_drafts_dir(None));
     let known_ids: Vec<String> = manager.workspaces().iter().map(|w| w.id.clone()).collect();
     let _ = draft_store.retain_workspaces(&known_ids);
@@ -1171,6 +1170,7 @@ pub fn run() {
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
         .manage(draft_store)
+        .manage(startup::StartupNotice(Mutex::new(startup_notice)))
         .setup(move |app| {
             // Seed the active Workspace so the first switch away records inactive_since.
             let active = app
@@ -1194,6 +1194,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
+            startup::take_startup_notice,
             ensure_pty_started,
             pty_write,
             pty_resize,

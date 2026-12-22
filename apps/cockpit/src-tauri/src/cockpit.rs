@@ -297,7 +297,10 @@ impl CockpitManager {
             last_split_layout,
             next_id,
         };
-        manager.persist()?;
+        // Not a load failure: the settings were read fine, and the next change reports the problem.
+        if let Err(err) = manager.persist() {
+            eprintln!("tony-the-cat: could not write settings: {err}");
+        }
         Ok(manager)
     }
 

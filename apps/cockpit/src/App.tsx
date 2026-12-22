@@ -206,6 +206,12 @@ export function App() {
       .then(commitSnap)
       .catch((e) => setErrorBanner(String(e)));
     api
+      .takeStartupNotice()
+      .then((notice) => {
+        if (notice) setErrorBanner(notice);
+      })
+      .catch(() => {});
+    api
       .getTelemetry()
       .then(setTelemetry)
       .catch(() => {});

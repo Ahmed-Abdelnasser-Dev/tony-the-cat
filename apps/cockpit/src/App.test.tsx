@@ -15,6 +15,7 @@ vi.mock("./types", async (importOriginal) => {
     api: {
       ...mod.api,
       getBootstrapState: vi.fn(),
+      takeStartupNotice: vi.fn().mockResolvedValue(null),
       getTelemetry: vi.fn().mockResolvedValue(null),
       getTonyUsage: vi.fn().mockResolvedValue({
         total_bytes: 0,
@@ -640,6 +641,13 @@ describe("App dynamic layout wiring", () => {
       },
       ["p1", "p2", "p3"]
     );
+  });
+
+  it("tells the user when damaged settings were set aside at startup", async () => {
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
+    vi.mocked(api.takeStartupNotice).mockResolvedValueOnce("Tony could not read its settings");
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tony could not read its settings");
   });
 
   it("Ctrl+Alt+R opens Tony usage", async () => {

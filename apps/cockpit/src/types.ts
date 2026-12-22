@@ -318,6 +318,8 @@ export interface DraftLoad {
 }
 
 export const api = {
+  /** Something the user should know from before the window opened. Returned once. */
+  takeStartupNotice: () => invoke<string | null>("take_startup_notice"),
   getBootstrapState: () => invoke<BootstrapSnapshot>("get_bootstrap_state"),
   ensurePtyStarted: (paneId: string, cols: number, rows: number) =>
     invoke<EnsurePtyResult>("ensure_pty_started", { paneId, cols, rows }),
