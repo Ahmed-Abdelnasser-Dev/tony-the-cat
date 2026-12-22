@@ -6,6 +6,7 @@ pub mod browser_store;
 pub mod clipboard;
 pub mod drafts;
 pub mod memory;
+mod pty_batch;
 mod startup;
 mod text_files;
 
@@ -1078,6 +1079,25 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     }
 }
 
+/// Sends a batch to the window. Idle Workspaces render nothing: their output is dropped here,
+/// because the PTY registry keeps a bounded backlog that the Pane replays when it remounts.
+fn emit_output(app: &AppHandle, batch: pty_batch::Batch) {
+    let active = app
+        .try_state::<AppState>()
+        .and_then(|state| state.manager.lock().ok().map(|m| m.is_pane_active(&batch.pane_id)))
+        .unwrap_or(true);
+    if !active {
+        return;
+    }
+    let payload = PtyOutputPayload {
+        data_b64: BASE64.encode(&batch.data),
+        pane_id: batch.pane_id,
+        session: batch.session,
+        end: batch.end,
+    };
+    let _ = app.emit_to("main", "pty-output", payload);
+}
+
 fn spawn_background_loops(
     app: AppHandle,
     mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>,
@@ -1085,31 +1105,32 @@ fn spawn_background_loops(
 ) {
     let pty_app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(ev) = pty_rx.recv().await {
-            match ev {
-                PtyEvent::Output { pane_id, data, session, end } => {
+        let mut batcher = pty_batch::OutputBatcher::default();
+        loop {
+            let due = batcher.next_due();
+            let wait = tokio::time::sleep_until(due.unwrap_or_else(std::time::Instant::now).into());
+            let event = tokio::select! {
+                ev = pty_rx.recv() => match ev {
+                    Some(ev) => Some(ev),
+                    None => break,
+                },
+                () = wait, if due.is_some() => None,
+            };
+            let now = std::time::Instant::now();
+            match event {
+                Some(PtyEvent::Output { pane_id, data, session, end }) => {
                     // Every chunk counts toward the busy window, even for idle Workspaces.
                     if let Some(mem) = pty_app.try_state::<memory::MemoryManager>() {
-                        mem.note_output(&pane_id, std::time::Instant::now());
+                        mem.note_output(&pane_id, now);
                     }
-                    // Idle Workspaces render nothing: skip base64 + IPC; the PTY registry
-                    // keeps a bounded backlog that the Pane replays when it remounts.
-                    let active = pty_app
-                        .try_state::<AppState>()
-                        .and_then(|state| state.manager.lock().ok().map(|m| m.is_pane_active(&pane_id)))
-                        .unwrap_or(true);
-                    if !active {
-                        continue;
+                    for batch in batcher.push(&pane_id, &data, session, end, now) {
+                        emit_output(&pty_app, batch);
                     }
-                    let payload = PtyOutputPayload {
-                        pane_id,
-                        data_b64: BASE64.encode(&data),
-                        session,
-                        end,
-                    };
-                    let _ = pty_app.emit("pty-output", payload);
                 }
-                PtyEvent::Exited { pane_id, code } => {
+                Some(PtyEvent::Exited { pane_id, code }) => {
+                    if let Some(batch) = batcher.finish(&pane_id) {
+                        emit_output(&pty_app, batch);
+                    }
                     if let Some(state) = pty_app.try_state::<AppState>() {
                         // A newer session of this pane is running: this exit is stale.
                         if state.pty.is_running(&pane_id) {
@@ -1119,8 +1140,13 @@ fn spawn_background_loops(
                             mgr.set_pane_running(&pane_id, false);
                         }
                     }
-                    let _ = pty_app.emit("pty-exit", PtyExitPayload { pane_id, code });
+                    let _ = pty_app.emit_to("main", "pty-exit", PtyExitPayload { pane_id, code });
                 }
+                None => {}
+            }
+            // Also after an event, so one flooding Pane cannot hold up the others.
+            for batch in batcher.take_due(now) {
+                emit_output(&pty_app, batch);
             }
         }
     });

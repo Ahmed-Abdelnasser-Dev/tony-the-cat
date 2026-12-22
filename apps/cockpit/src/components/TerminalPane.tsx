@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardPaste, Copy, RotateCcw, Trash2 } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../types";
 import { readPaste, writeClipboardText } from "../lib/clipboard";
 import { getCopyOnSelect } from "../lib/clipboardSettings";
 import { attachDragSelect } from "../lib/dragSelect";
+import { subscribePty, unseenBytes } from "../lib/ptyStream";
 import { formatPaths, sanitizePastedText } from "../lib/pastePaths";
 import {
   bytesToBase64,
@@ -21,18 +21,6 @@ import { classifyShortcut } from "../lib/shortcuts";
 import { getShortcutConfig } from "../lib/shortcutStore";
 import { ContextMenu } from "./ContextMenu";
 import { Notice, useNotice } from "./Notice";
-
-interface PtyOutputEvent {
-  pane_id: string;
-  data_b64: string;
-  session?: number;
-  end?: number;
-}
-
-interface PtyExitEvent {
-  pane_id: string;
-  code: number | null;
-}
 
 interface ContextMenuState {
   x: number;
@@ -330,8 +318,7 @@ export function TerminalPane({
       return true;
     });
 
-    let unlistenOut: (() => void) | undefined;
-    let unlistenExit: (() => void) | undefined;
+    let unsubscribe: (() => void) | undefined;
     let disposed = false;
     ptyReadyRef.current = false;
     // Output that arrives while ensurePtyStarted is pending is held back so it lands after
@@ -340,8 +327,11 @@ export function TerminalPane({
     // Output up to here was replayed from the backlog, so its events must not repeat it.
     let replayed: { session?: number; end: number } | null = null;
     const writeOutput = (out: { bytes: Uint8Array; session?: number; end?: number }) => {
-      if (replayed && out.session === replayed.session && (out.end ?? 0) <= replayed.end) return;
-      term.write(out.bytes);
+      const bytes =
+        replayed && out.session === replayed.session
+          ? unseenBytes(out.bytes, out.end ?? 0, replayed.end)
+          : out.bytes;
+      if (bytes.length > 0) term.write(bytes);
     };
 
     const readGridSize = () => ({
@@ -351,32 +341,24 @@ export function TerminalPane({
 
     const setup = async () => {
       try {
-        const outUnlisten = await listen<PtyOutputEvent>("pty-output", (event) => {
-          if (!disposed && event.payload.pane_id === paneId) {
-            const { data_b64, session, end } = event.payload;
+        const stop = await subscribePty(paneId, {
+          onOutput: ({ data_b64, session, end }) => {
+            if (disposed) return;
             const out = { bytes: base64ToBytes(data_b64), session, end };
             if (startupQueue) startupQueue.push(out);
             else writeOutput(out);
-          }
+          },
+          onExit: ({ code }) => {
+            if (disposed) return;
+            setExitedCode(code ?? 0);
+            term.writeln(`\r\n\x1b[90m[Process exited with code ${code ?? 0}]\x1b[0m`);
+          },
         });
         if (disposed) {
-          outUnlisten();
+          stop();
           return;
         }
-        unlistenOut = outUnlisten;
-
-        const exitUnlisten = await listen<PtyExitEvent>("pty-exit", (event) => {
-          if (!disposed && event.payload.pane_id === paneId) {
-            const code = event.payload.code ?? 0;
-            setExitedCode(code);
-            term.writeln(`\r\n\x1b[90m[Process exited with code ${code}]\x1b[0m`);
-          }
-        });
-        if (disposed) {
-          exitUnlisten();
-          return;
-        }
-        unlistenExit = exitUnlisten;
+        unsubscribe = stop;
 
         try {
           fit.fit();
@@ -476,8 +458,7 @@ export function TerminalPane({
       textarea?.removeEventListener("paste", onNativePaste, true);
       osc52Sub?.dispose();
       dataSub.dispose();
-      unlistenOut?.();
-      unlistenExit?.();
+      unsubscribe?.();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
