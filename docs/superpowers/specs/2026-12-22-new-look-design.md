@@ -1,7 +1,7 @@
 # New look: design
 
 Date: 2026-12-22
-Status: waiting for approval
+Status: approved 2026-12-22
 Part 2 of 3 of the next version (1 speed and memory, done; 2 new look; 3 motion).
 
 ## Why
