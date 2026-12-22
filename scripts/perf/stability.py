@@ -121,9 +121,9 @@ def run(app, port, minutes):
             open_palette(app)
             time.sleep(0.6)
             if any(shows(screen.capture(), c) for c in (left, right)):
-                raise RuntimeError("a page stayed on top of the command palette")
+                raise RuntimeError("a page stayed on top of Search")
             close_palette(app)
-            check(app, [left, right], "closing the palette")
+            check(app, [left, right], "closing Search")
             for _ in range(6):
                 open_palette(app)
                 time.sleep(0.1)

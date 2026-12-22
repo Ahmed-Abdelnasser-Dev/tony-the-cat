@@ -354,7 +354,7 @@ describe("CockpitCanvas", () => {
     const colBar = colDivider.firstElementChild as HTMLElement;
     expect(colDivider.className).not.toContain("focus-visible:outline-none");
     expect(colDivider.className).toContain("focus-visible:outline-2");
-    expect(colBar.className).not.toContain("bg-[var(--color-border-strong)]");
+    expect(colBar.className).not.toContain("bg-[var(--color-line-strong)]");
     expect(colBar.className).toContain("group-hover:bg-[var(--color-accent)]");
     expect(colBar.className).toContain("group-focus-visible:bg-[var(--color-accent)]");
     expect(colBar.style.background).toBe("");

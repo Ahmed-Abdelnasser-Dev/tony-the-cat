@@ -278,10 +278,6 @@ export interface WorkspaceColorSwatch {
   darkFg: string;
   /** High-contrast foreground used on light backgrounds */
   lightFg: string;
-  /** Soft translucent surface behind the icon badge */
-  softBg: string;
-  /** Subtle border tint for active badges */
-  borderTint: string;
 }
 
 export const WORKSPACE_COLORS: WorkspaceColorSwatch[] = [
@@ -290,96 +286,72 @@ export const WORKSPACE_COLORS: WorkspaceColorSwatch[] = [
     label: "Cobalt Blue",
     darkFg: "#60a5fa",
     lightFg: "#2563eb",
-    softBg: "rgba(59, 130, 246, 0.16)",
-    borderTint: "rgba(59, 130, 246, 0.36)",
   },
   {
     id: "indigo",
     label: "Indigo",
     darkFg: "#818cf8",
     lightFg: "#4f46e5",
-    softBg: "rgba(99, 102, 241, 0.16)",
-    borderTint: "rgba(99, 102, 241, 0.36)",
   },
   {
     id: "violet",
     label: "Violet",
     darkFg: "#a78bfa",
     lightFg: "#7c3aed",
-    softBg: "rgba(139, 92, 246, 0.16)",
-    borderTint: "rgba(139, 92, 246, 0.36)",
   },
   {
     id: "pink",
     label: "Pink",
     darkFg: "#f472b6",
     lightFg: "#db2777",
-    softBg: "rgba(236, 72, 153, 0.16)",
-    borderTint: "rgba(236, 72, 153, 0.36)",
   },
   {
     id: "rose",
     label: "Rose",
     darkFg: "#fb7185",
     lightFg: "#e11d48",
-    softBg: "rgba(244, 63, 94, 0.16)",
-    borderTint: "rgba(244, 63, 94, 0.36)",
   },
   {
     id: "coral",
     label: "Coral",
     darkFg: "#fb923c",
     lightFg: "#ea580c",
-    softBg: "rgba(249, 115, 22, 0.16)",
-    borderTint: "rgba(249, 115, 22, 0.36)",
   },
   {
     id: "amber",
     label: "Amber",
     darkFg: "#fbbf24",
     lightFg: "#d97706",
-    softBg: "rgba(245, 158, 11, 0.16)",
-    borderTint: "rgba(245, 158, 11, 0.36)",
   },
   {
     id: "lime",
     label: "Lime",
     darkFg: "#a3e635",
     lightFg: "#65a30d",
-    softBg: "rgba(132, 204, 22, 0.16)",
-    borderTint: "rgba(132, 204, 22, 0.36)",
   },
   {
     id: "emerald",
     label: "Emerald",
     darkFg: "#34d399",
     lightFg: "#059669",
-    softBg: "rgba(16, 185, 129, 0.16)",
-    borderTint: "rgba(16, 185, 129, 0.36)",
   },
   {
     id: "teal",
     label: "Teal",
     darkFg: "#2dd4bf",
     lightFg: "#0d9488",
-    softBg: "rgba(20, 184, 166, 0.16)",
-    borderTint: "rgba(20, 184, 166, 0.36)",
   },
   {
     id: "cyan",
     label: "Cyan",
     darkFg: "#22d3ee",
     lightFg: "#0891b2",
-    softBg: "rgba(6, 182, 212, 0.16)",
-    borderTint: "rgba(6, 182, 212, 0.36)",
   },
   {
     id: "slate",
     label: "Slate",
     darkFg: "#cbd5e1",
     lightFg: "#475569",
-    softBg: "rgba(148, 163, 184, 0.16)",
-    borderTint: "rgba(148, 163, 184, 0.34)",
   },
 ];
 
@@ -402,121 +374,6 @@ export function resolveWorkspaceActivityState(
   if (workspaceId === activeWorkspaceId) return "active";
   if (asleepWorkspaceIds?.has(workspaceId)) return "inactive";
   return "idle";
-}
-
-function isLightDocument(): boolean {
-  return (
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("light")
-  );
-}
-
-export function WorkspaceStatusDot({
-  state,
-}: {
-  state: WorkspaceActivityState;
-}) {
-  if (state === "active") {
-    return (
-      <span
-        aria-hidden="true"
-        data-ws-status="active"
-        title="Active"
-        className="inline-block h-[7px] w-[7px] shrink-0 rounded-full"
-        style={{
-          background: "var(--color-ws-active)",
-          boxShadow: "0 0 0 2px var(--color-ws-active-glow)",
-        }}
-      />
-    );
-  }
-  if (state === "inactive") {
-    return (
-      <span
-        role="img"
-        aria-label="asleep"
-        data-ws-status="inactive"
-        title="Inactive (asleep)"
-        className="inline-flex shrink-0 items-center justify-center text-[10px] leading-none"
-        style={{ color: "var(--color-ws-inactive)" }}
-      >
-        ○
-      </span>
-    );
-  }
-  return (
-    <span
-      aria-hidden="true"
-      data-ws-status="idle"
-      title="Idle (awake)"
-      className="inline-block h-[6.5px] w-[6.5px] shrink-0 rounded-full"
-      style={{
-        background: "var(--color-ws-idle)",
-      }}
-    />
-  );
-}
-
-export function WorkspaceIconBadge({
-  icon,
-  color,
-  state,
-  size = "sm",
-}: {
-  icon?: string | null;
-  color?: string | null;
-  state: WorkspaceActivityState;
-  size?: "sm" | "md";
-}) {
-  const IconComp = getWorkspaceIconComponent(icon);
-  const swatch = getWorkspaceColorSwatch(color);
-  const light = isLightDocument();
-  const swatchFg = swatch ? (light ? swatch.lightFg : swatch.darkFg) : null;
-
-  const boxClass =
-    size === "md"
-      ? "flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[7px] transition-all"
-      : "flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] transition-all";
-  const iconSize = size === "md" ? 15 : 13;
-
-  let fg: string;
-  let bg: string;
-  let border: string;
-  let opacity = 1;
-  let filter: string | undefined;
-
-  if (state === "active") {
-    fg = swatchFg ?? "var(--color-accent)";
-    bg = swatch ? swatch.softBg : "rgba(59, 130, 246, 0.14)";
-    border = swatch ? `1px solid ${swatch.borderTint}` : "1px solid rgba(59, 130, 246, 0.30)";
-  } else if (state === "idle") {
-    fg = swatchFg ?? "var(--color-ws-idle)";
-    bg = swatch ? swatch.softBg : "var(--color-ws-idle-soft)";
-    border = "1px solid transparent";
-    opacity = swatch ? 0.86 : 0.9;
-  } else {
-    fg = swatchFg ?? "var(--color-ws-inactive)";
-    bg = "transparent";
-    border = "1px solid var(--color-border-subtle)";
-    opacity = 0.56;
-    filter = "saturate(0.45)";
-  }
-
-  return (
-    <span
-      data-ws-state={state}
-      className={boxClass}
-      style={{
-        color: fg,
-        background: bg,
-        border,
-        opacity,
-        filter,
-      }}
-    >
-      <IconComp size={iconSize} aria-hidden="true" strokeWidth={1.9} />
-    </span>
-  );
 }
 
 export type WorkspaceSortMode = "name-asc" | "name-desc" | "status";

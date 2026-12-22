@@ -21,41 +21,16 @@
   --color-on-accent: #031b10;
   --color-bad: #f7857d;
   --color-bad-fill: #ba2b28;
+  /* The same in both themes. */
+  --color-on-bad: #ffffff;
+  --color-knob: #ffffff;
+  --color-on-swatch: #09090b;
   --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.6);
   --color-veil: rgba(0, 0, 0, 0.6);
 
-  /* Old names, until every part uses the ones above. */
-  --color-bg-titlebar: var(--color-window);
-  --color-bg-canvas: var(--color-window);
-  --color-bg-shell: var(--color-list);
-  --color-bg-surface: var(--color-pane-active);
-  --color-bg-surface-inactive: var(--color-pane);
-  --color-bg-hover: var(--color-selected);
-  --color-bg-active: var(--color-selected);
-  --color-bg-primary: var(--color-accent);
-  --color-text-on-primary: var(--color-on-accent);
-  --color-border-subtle: var(--color-line);
-  --color-border-strong: var(--color-line-strong);
-  --color-border-focus: var(--color-accent);
-  --color-text-primary: var(--color-ink);
-  --color-text-secondary: var(--color-soft);
-  --color-text-muted: var(--color-faint);
-  --color-status-danger: var(--color-bad);
-  --color-window-dot-rest: var(--color-line-strong);
   --color-brand-claude: #d97757;
-  --color-brand-claude-soft: rgba(217, 119, 87, 0.14);
   --color-brand-gemini: #3186ff;
-  --color-brand-gemini-soft: rgba(49, 134, 255, 0.14);
   --color-brand-codex: #10a37f;
-  --color-brand-codex-soft: rgba(16, 163, 127, 0.14);
-  --color-status-ok: #22c55e;
-  --color-status-warn: #f59e0b;
-  --color-ws-active: #22c55e;
-  --color-ws-active-glow: rgba(34, 197, 94, 0.25);
-  --color-ws-idle: #f59e0b;
-  --color-ws-idle-soft: rgba(245, 158, 11, 0.16);
-  --color-ws-inactive: #64748b;
-  --color-ws-inactive-ring: rgba(148, 163, 184, 0.55);
 }
 
 html.light {
@@ -80,13 +55,6 @@ html.light {
   --color-bad-fill: #b32322;
   --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.2);
   --color-veil: rgba(0, 0, 0, 0.27);
-
-  --color-ws-active: #16a34a;
-  --color-ws-active-glow: rgba(22, 163, 74, 0.22);
-  --color-ws-idle: #d97706;
-  --color-ws-idle-soft: rgba(217, 119, 6, 0.14);
-  --color-ws-inactive: #64748b;
-  --color-ws-inactive-ring: rgba(100, 116, 139, 0.55);
 }
 
 /* Visible keyboard focus ring meeting WCAG 2.2 focus appearance */
@@ -99,61 +67,10 @@ select:focus-visible {
   outline-offset: 1px;
 }
 
-/* Always show which button has focus inside modal dialogs, even when opened via mouse click */
-[role="dialog"] button:focus,
-[role="alertdialog"] button:focus {
+/* A dialog's answers show the focus even when it was opened with the mouse. */
+[data-dialog-actions="true"] button:focus {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 28%, transparent);
-}
-
-[role="dialog"] button[data-dialog-danger="true"]:focus,
-[role="alertdialog"] button[data-dialog-danger="true"]:focus {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.45);
-}
-
-html.light [role="dialog"] button[data-dialog-danger="true"]:focus,
-html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
-  outline: 2px solid #991b1b;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.35);
-}
-
-/* Sidebar collapse/expand and pane tree transitions */
-.sidebar-shell {
-  width: 220px;
-  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
-}
-
-.sidebar-shell[data-open="false"] {
-  width: 0;
-  opacity: 0;
-  border-right-width: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-@media (max-width: 767px) {
-  .sidebar-shell[data-open="true"] {
-    width: 188px;
-  }
-}
-
-.pane-tree-enter {
-  animation: pane-tree-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes pane-tree-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .menu-enter {
@@ -212,24 +129,6 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
     border-color 150ms ease;
 }
 
-/* Browser pane collapsible tab strip, enter motion, progress shimmer, and skeleton */
-.browser-tab-strip {
-  max-height: 44px;
-  opacity: 1;
-  overflow-y: hidden;
-  transition:
-    max-height 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.browser-tab-strip[data-open="false"] {
-  max-height: 0;
-  opacity: 0;
-  border-bottom-width: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
 .browser-tab-enter {
   animation: browser-tab-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -265,20 +164,6 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
   }
 }
 
-.browser-skeleton {
-  animation: browser-skeleton-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes browser-skeleton-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
 .drop-zone-ghost {
   transition:
     left 120ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -303,19 +188,9 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-shell,
-  .pane-tree-enter,
-  .menu-enter,
-  .pane-enter,
-  .modal-enter,
-  .pane-rect-animated,
-  .drop-zone-ghost,
-  .drag-ghost-enter,
-  .browser-tab-strip,
-  .browser-tab-enter,
-  .browser-progress-indeterminate,
-  .browser-skeleton,
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -334,8 +209,8 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--color-bg-canvas);
-  color: var(--color-text-primary);
+  background: var(--color-window);
+  color: var(--color-ink);
   font-family: "Figtree Variable", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.45;
@@ -364,7 +239,7 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
+  background: var(--color-line-strong);
   border-radius: 9999px;
 }
 
@@ -375,7 +250,7 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-window-dot-rest);
+  background: var(--color-line-strong);
   transition:
     background-color 140ms ease,
     opacity 140ms ease,

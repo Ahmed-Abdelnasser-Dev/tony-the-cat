@@ -58,13 +58,13 @@ def click(app, label, area="body"):
 
 
 def type_address(app, url, area="body"):
-    app.wait_for("""const i = document.querySelector(arguments[1] + ' [aria-label="Page URL"]');
+    app.wait_for("""const i = document.querySelector(arguments[1] + ' [aria-label="Address"]');
         if (!i) return false;
         if (i.value === arguments[0]) return true;
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, arguments[0]);
         i.dispatchEvent(new Event('input', { bubbles: true }));
         return false""", url, area)
-    app.run("""document.querySelector(arguments[0] + ' [aria-label="Page URL"]').form.requestSubmit()""", area)
+    app.run("""document.querySelector(arguments[0] + ' [aria-label="Address"]').form.requestSubmit()""", area)
 
 
 def open_and_close_tab(app, port, n):

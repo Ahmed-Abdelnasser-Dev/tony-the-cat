@@ -4,30 +4,33 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 
 ## Features
 
-- **Workspace Sidebar**: Create, filter, inline-rename (`F2` or double-click), switch, and remove **Workspaces** (including 0-workspace state) backed by `~/.config/tony-the-cat/workspaces.toml`, with expanded **Pane** trees showing running and attention indicators.
-- **Native Folder Picker**: Browse and pick any project folder via the system file dialog inside the New Workspace modal, alongside auto-detected project suggestions.
-- **Top Bar & Command Palette (`Ctrl+K`)**: Workspace switcher, fuzzy command palette, `New` menu with terminal, file explorer, and AI CLI panes (`Claude`, `Gemini`, `Codex`, `Ollama`, `OpenCode`), `70/30 Split`, `50/50 Split`, and `Focus` layout presets, plus Dark/Light theme toggle.
-- **Cockpit Canvas & Panes**:
-  - **Terminal & Agent Panes**: Embedded `xterm.js` backed by `portable-pty` (`tony-pty`), with active child-process close guards and inline restart controls on exit.
-  - **File Explorer & Text Editor**: Project directory browser paired with a scroll-synchronized editor (`Ctrl+S` save and unsaved-changes close protection).
-  - **System & Containers**: Live CPU, memory, GPU/VRAM, top processes, and Docker container Start/Stop controls.
-  - **Webpage Preview**: Embedded HTTP/HTTPS preview pane with URL validation.
-- **Status Bar**: Live workspace, git branch, CPU, memory, GPU, and Docker summary bar.
+- **Projects at the side**: every **Workspace** has a tile in the rail, with an icon and color of your choice and a mark when one of its agents needs you, finished or failed. Drag to reorder, `F2` to rename, right-click for the rest. Projects are kept in `~/.config/tony-the-cat/workspaces.toml`.
+- **Sessions beside them**: a list with one line on what each **Pane** of the open project is doing. Hide it with `Ctrl+Shift+B`.
+- **A cat who tells you**: when an agent asks something, Tony looks up from his corner and says who it is; click to go there. Claude Code and Codex report this themselves. Choose your cat in Settings.
+- **Search (`Ctrl+K`)**: projects, sessions of every project, and commands in one place.
+- **Sessions**:
+  - **Terminals and agents** (`Claude`, `Gemini`, `Codex`, `Ollama`, `OpenCode`), with a question before closing one that still runs, and a restart when one ends.
+  - **Web pages** with tabs. A new tab lists what is running on this computer.
+  - **Files and a text editor** (`Ctrl+S` saves; unsaved text survives a restart).
+  - **System and containers**: processor, memory, graphics card, and Docker containers to start and stop.
+- **Layouts** to choose or drag, dark and light themes, and **Usage**, which shows what each project costs in memory and lets you put it to sleep.
+
+On screen a **Workspace** is called a project and a **Pane** a session.
 
 ## Keyboard Shortcuts
 
 | Action | Works everywhere | Also works outside terminals and agents |
 |---|---|---|
-| Command palette | Ctrl+Shift+P | Ctrl+K |
-| Toggle sidebar | Ctrl+Shift+B | Ctrl+B |
+| Search | Ctrl+Shift+P | Ctrl+K |
+| Show or hide the list | Ctrl+Shift+B | Ctrl+B |
 | Next / previous **Workspace** | Ctrl+Tab / Ctrl+Shift+Tab | |
 | Jump to **Workspace** 1-9 | Ctrl+Alt+1-9 | |
 | Focus **Pane** by direction | Ctrl+Alt+arrows | |
 | Next / previous **Pane** | Ctrl+Alt+] / Ctrl+Alt+[ | |
-| Tony usage | Ctrl+Alt+R | |
-| Focus layout | Ctrl+Alt+F | |
+| Usage | Ctrl+Alt+R | |
+| Show only this session | Ctrl+Alt+F | |
 
-Change, turn off or reset these in **Settings > Keyboard shortcuts**. `Ctrl+S` (save in the Text Editor **Pane**) and `F2` (rename a **Workspace** in the sidebar) are fixed.
+Change, turn off or reset these in **Settings > Shortcuts**. `Ctrl+S` (save in the Text Editor **Pane**) and `F2` (rename a **Workspace** in the rail) are fixed.
 
 ## Copy and Paste
 
@@ -36,7 +39,7 @@ Change, turn off or reset these in **Settings > Keyboard shortcuts**. `Ctrl+S` (
 - **Drop** files on a terminal or agent to insert their paths.
 - In terminal **Panes**, programs that use the mouse (vim, tmux) keep the drag: hold `Shift` to select, or right-click and choose **Drag selects text**.
 
-In a terminal or agent **Pane**, keys in the last column go to the agent. Click anything outside the **Panes** (top bar, sidebar, status bar) to give the keyboard to the **Cockpit**; press Esc or click a **Pane** to go back.
+In a terminal or agent **Pane**, keys in the last column go to the agent. Click anything outside the **Panes** (top bar, projects, list) to give the keyboard to the **Cockpit**; press Esc or click a **Pane** to go back.
 
 ## Build & Run
 

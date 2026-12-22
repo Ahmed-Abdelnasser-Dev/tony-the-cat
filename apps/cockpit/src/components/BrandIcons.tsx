@@ -48,31 +48,26 @@ export function AgentBrandIcon({ agent, size = 15 }: { agent: AgentKind; size?: 
 
 export const AGENT_BRAND: Record<
   AgentKind,
-  { label: string; color: string; softBg: string }
+  { label: string; color: string }
 > = {
   claude: {
     label: "Claude",
     color: "var(--color-brand-claude)",
-    softBg: "var(--color-brand-claude-soft)",
   },
   gemini: {
     label: "Gemini",
     color: "var(--color-brand-gemini)",
-    softBg: "var(--color-brand-gemini-soft)",
   },
   codex: {
     label: "Codex",
     color: "var(--color-brand-codex)",
-    softBg: "var(--color-brand-codex-soft)",
   },
   ollama: {
     label: "Ollama",
     color: "#f5f5f5",
-    softBg: "rgba(245, 245, 245, 0.10)",
   },
   opencode: {
     label: "OpenCode",
     color: "#4ade80",
-    softBg: "rgba(74, 222, 128, 0.10)",
   },
 };

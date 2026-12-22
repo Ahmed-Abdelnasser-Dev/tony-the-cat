@@ -488,7 +488,7 @@ export function TextEditorView({
           ref={gutterRef}
           aria-hidden="true"
           className="font-mono-code select-none overflow-hidden py-3 pl-3 pr-2 text-right text-[12.5px] leading-[1.55] tabular-nums"
-          style={{ color: "var(--color-text-muted)" }}
+          style={{ color: "var(--color-faint)" }}
         >
           {Array.from({ length: lines }, (_, i) => (
             <div key={i}>{i + 1}</div>
@@ -508,7 +508,7 @@ export function TextEditorView({
           spellCheck={false}
           wrap="off"
           className="font-mono-code flex-1 resize-none overflow-auto whitespace-pre border-none bg-transparent py-3 pr-4 pl-2 text-[12.5px] leading-[1.55] outline-none select-text"
-          style={{ color: "var(--color-text-primary)" }}
+          style={{ color: "var(--color-ink)" }}
         />
       </div>
     </div>

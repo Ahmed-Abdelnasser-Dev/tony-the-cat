@@ -1438,9 +1438,9 @@ export function App() {
     <div
       className={`flex h-screen w-screen flex-col overflow-hidden ${windowMaximized ? "border-0" : "border"}`}
       style={{
-        background: "var(--color-bg-canvas)",
-        color: "var(--color-text-primary)",
-        borderColor: windowMaximized ? undefined : "var(--color-border-strong)",
+        background: "var(--color-window)",
+        color: "var(--color-ink)",
+        borderColor: windowMaximized ? undefined : "var(--color-line-strong)",
       }}
     >
       {/* Holds DOM focus while the Cockpit owns the keyboard. */}

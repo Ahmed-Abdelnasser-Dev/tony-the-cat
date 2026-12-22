@@ -5,8 +5,8 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
-    // The color test reads this file.
-    css: { include: [/src\/index\.css/] },
+    // The color test reads these files.
+    css: { include: [/src\/.*\.css/] },
     setupFiles: ["./src/test/setup.ts"],
   },
 });

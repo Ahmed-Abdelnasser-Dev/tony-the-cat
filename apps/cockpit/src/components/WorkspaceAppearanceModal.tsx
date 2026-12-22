@@ -109,7 +109,7 @@ function Look({
               style={{ background: c.darkFg }}
               onClick={() => change({ color: c.id })}
             >
-              {look.color === c.id && <Check size={14} color="#09090b" strokeWidth={2.75} aria-hidden="true" />}
+              {look.color === c.id && <Check size={14} color="var(--color-on-swatch)" strokeWidth={2.75} aria-hidden="true" />}
             </button>
           ))}
         </div>

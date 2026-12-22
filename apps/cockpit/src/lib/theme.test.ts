@@ -70,3 +70,26 @@ describe.each([
 it("light terminals correct colors that agents pick themselves", () => {
   expect([terminalContrast("dark"), terminalContrast("light")]).toEqual([1, 4.5]);
 });
+
+describe("colors in the code", () => {
+  const all = import.meta.glob<string>("../**/*.{ts,tsx,css}", { query: "?raw", import: "default", eager: true });
+  const files = Object.entries(all).filter(([path]) => !/\.test\.|\/index\.css$/.test(path));
+
+  it("components take every color from index.css", () => {
+    // Logos have colors of their own, and so do cats.
+    const own = files.filter(([path]) => path.startsWith("../components/") && !/BrandIcons|\/cat\//.test(path));
+    expect(own.length).toBeGreaterThan(20);
+    for (const [path, text] of own) expect(text.match(/#[0-9a-f]{3,8}\b|rgba?\(/gi) ?? [], path).toEqual([]);
+  });
+
+  it("every color exists, and is used", () => {
+    const known = new Set([...css.matchAll(/(--color-[a-z-]+):/g)].map((m) => m[1]));
+    const used = new Set([css, ...files.map(([, text]) => text)].flatMap((t) => [...t.matchAll(/var\((--color-[a-z-]+)/g)].map((m) => m[1])));
+    expect([...used].filter((name) => !known.has(name)), "used but missing").toEqual([]);
+    expect([...known].filter((name) => !used.has(name)), "never used").toEqual([]);
+  });
+
+  it("no old names are left", () => {
+    expect(css).not.toMatch(/--color-(bg|text|border|status|ws)-/);
+  });
+});
