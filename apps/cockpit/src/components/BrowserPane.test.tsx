@@ -10,7 +10,7 @@ import {
   type BrowserNewTabPayload,
   type BrowserStateSnapshot,
   type BrowserTabMetaPayload,
-  type BrowserTabSleptPayload,
+  type BrowserTabRef,
 } from "../types";
 
 vi.mock("../types", async (importOriginal) => {
@@ -68,7 +68,7 @@ describe("BrowserPane", () => {
   let errHandler: ((p: BrowserLoadErrorPayload) => void) | undefined;
   let newTabHandler: ((p: BrowserNewTabPayload) => void) | undefined;
   let findHandler: ((p: BrowserFindResultPayload) => void) | undefined;
-  let sleptHandler: ((p: BrowserTabSleptPayload) => void) | undefined;
+  let sleptHandler: ((p: BrowserTabRef) => void) | undefined;
 
   const emptySnapshot: BrowserStateSnapshot = {
     panes: {},

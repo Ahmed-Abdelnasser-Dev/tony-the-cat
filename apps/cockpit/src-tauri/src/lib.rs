@@ -1,6 +1,7 @@
 pub mod cockpit;
 pub mod external_url;
 pub mod browser;
+pub mod browser_keys;
 pub mod browser_store;
 pub mod drafts;
 pub mod memory;
@@ -1126,6 +1127,12 @@ fn migrate_legacy_config(target: &std::path::Path) {
     }
 }
 
+/// Where to log the steps of each Cockpit shortcut pressed in a web page, when asked to.
+fn key_log_path() -> Option<std::path::PathBuf> {
+    (std::env::var_os("TONY_KEY_LOG")? == "1")
+        .then(|| browser_store::app_data_dir(None).join("key-log.txt"))
+}
+
 pub fn run() {
     let config_path = default_workspaces_config_path(None);
     migrate_legacy_config(&config_path);
@@ -1169,6 +1176,7 @@ pub fn run() {
         })
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
+        .manage(browser_keys::BrowserKeys::new(key_log_path()))
         .manage(draft_store)
         .manage(startup::StartupNotice(Mutex::new(startup_notice)))
         .setup(move |app| {
@@ -1215,6 +1223,7 @@ pub fn run() {
             close_pane,
             update_pane_url,
             swap_panes,
+            browser_keys::browser_set_shortcut_keys,
             browser::browser_show,
             browser::browser_set_bounds,
             browser::browser_hide,

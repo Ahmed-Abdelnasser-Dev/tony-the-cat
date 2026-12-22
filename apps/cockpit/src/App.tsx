@@ -49,6 +49,7 @@ import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
 import { resolveWorkspaceActivityState } from "./lib/workspaceAppearance";
 import {
+  activeChords,
   classifyShortcut,
   formatHeld,
   heldModifiers,
@@ -58,7 +59,7 @@ import {
   type BrowserShortcutPayload,
   type HeldModifier,
 } from "./lib/shortcuts";
-import { getShortcutConfig, useShortcutConfig } from "./lib/shortcutStore";
+import { getShortcutConfig, subscribeShortcuts, useShortcutConfig } from "./lib/shortcutStore";
 import {
   cyclePane,
   findAdjacentPane,
@@ -1054,6 +1055,15 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [updateSwitcher]);
+
+  // Web pages have their own native key handling, so they must know which keys are ours.
+  useEffect(() => {
+    const send = () => {
+      void api.browserSetShortcutKeys(activeChords(getShortcutConfig())).catch(() => {});
+    };
+    send();
+    return subscribeShortcuts(send);
+  }, []);
 
   const paletteActions = useMemo<PaletteAction[]>(() => {
     if (!snap) return [];

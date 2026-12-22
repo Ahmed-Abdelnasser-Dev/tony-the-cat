@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Chord } from "./lib/shortcuts";
 
 export type AgentKind = "claude" | "gemini" | "codex" | "ollama" | "opencode";
 export type LayoutPreset = "split70_30" | "split50_50" | "focus";
@@ -295,7 +296,7 @@ export interface DeactivateWorkspaceResult {
   blockers: IdleBlocker[];
 }
 
-export type BrowserTabSleptPayload = {
+export type BrowserTabRef = {
   pane_id: string;
   tab_id: string;
 };
@@ -457,10 +458,16 @@ export const api = {
     listen<BrowserLoadErrorPayload>("browser-load-error", (event) => handler(event.payload)),
   onBrowserNewTabRequested: (handler: (payload: BrowserNewTabPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserNewTabPayload>("browser-new-tab-requested", (event) => handler(event.payload)),
+  /** The keys that web pages hand to the Cockpit instead of handling them. */
+  browserSetShortcutKeys: (keys: Chord[]) =>
+    invoke<void>("browser_set_shortcut_keys", { keys }),
+  /** A web page received the keyboard. */
+  onBrowserFocused: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
+    listen<BrowserTabRef>("browser-focused", (event) => handler(event.payload)),
   onBrowserFindResult: (handler: (payload: BrowserFindResultPayload) => void): Promise<UnlistenFn> =>
     listen<BrowserFindResultPayload>("browser-find-result", (event) => handler(event.payload)),
-  onBrowserTabSlept: (handler: (payload: BrowserTabSleptPayload) => void): Promise<UnlistenFn> =>
-    listen<BrowserTabSleptPayload>("browser-tab-slept", (event) => handler(event.payload)),
+  onBrowserTabSlept: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
+    listen<BrowserTabRef>("browser-tab-slept", (event) => handler(event.payload)),
   onPaneSlept: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
     listen<PaneSleptPayload>("pane-slept", (event) => handler(event.payload)),
   onMemoryState: (handler: (payload: MemoryStatePayload) => void): Promise<UnlistenFn> =>

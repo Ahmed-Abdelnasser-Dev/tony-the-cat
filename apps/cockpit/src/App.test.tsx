@@ -2,7 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { resetAllShortcuts, setBinding, setShortcutsEnabled } from "./lib/shortcutStore";
+import {
+  resetAllShortcuts,
+  setBinding,
+  setShortcutRecording,
+  setShortcutsEnabled,
+} from "./lib/shortcutStore";
 import { api, type BootstrapSnapshot, type DesktopPane, type DesktopWorkspace } from "./types";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -40,6 +45,7 @@ vi.mock("./types", async (importOriginal) => {
       browserSavePaneState: vi.fn().mockResolvedValue(undefined),
       browserShow: vi.fn().mockResolvedValue(undefined),
       browserHide: vi.fn().mockResolvedValue(undefined),
+      browserSetShortcutKeys: vi.fn().mockResolvedValue(undefined),
       onBrowserNavigated: vi.fn().mockResolvedValue(() => {}),
       onBrowserTabMeta: vi.fn().mockResolvedValue(() => {}),
       onBrowserLoadError: vi.fn().mockResolvedValue(() => {}),
@@ -1173,6 +1179,26 @@ describe("App shortcuts", () => {
     terminal.remove();
     fireEvent.keyDown(window, ctrlK);
     expect(palette()).toBeInTheDocument();
+  });
+
+  it("tells web pages which keys to hand over, at startup and after changes", async () => {
+    await renderWorkspaces();
+    const sent = () => {
+      const chords = vi.mocked(api.browserSetShortcutKeys).mock.lastCall?.[0] ?? [];
+      return chords.map((c) => `${c.ctrl}${c.alt}${c.shift} ${c.code}`);
+    };
+    expect(api.browserSetShortcutKeys).toHaveBeenCalledTimes(1);
+    expect(sent()).toHaveLength(23);
+    expect(sent()).toContain("truefalsefalse Tab");
+
+    act(() => setBinding("usage", "everywhere", chord({ code: "F8", key: "F8" })));
+    expect(sent()).toContain("falsefalsefalse F8");
+    act(() => setShortcutRecording(true));
+    expect(sent()).toEqual([]);
+    act(() => setShortcutRecording(false));
+    expect(sent()).toHaveLength(23);
+    act(() => setShortcutsEnabled(false));
+    expect(sent()).toEqual([]);
   });
 
   it("shows the current keys, or none when shortcuts are off", async () => {
