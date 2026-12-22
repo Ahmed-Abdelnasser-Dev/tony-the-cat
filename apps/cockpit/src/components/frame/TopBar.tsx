@@ -1,7 +1,9 @@
 import { useState, type MouseEvent } from "react";
-import { AppWindow, Gauge, LayoutPanelLeft, PanelLeft, Search, SlidersHorizontal } from "lucide-react";
+import { Gauge, LayoutPanelLeft, PanelLeft, Search, SlidersHorizontal } from "lucide-react";
 import { shortcutLabel } from "../../lib/shortcuts";
 import { useShortcutConfig } from "../../lib/shortcutStore";
+import type { IntegrationItem } from "../../types";
+import { AppsButton } from "../dialogs/Apps";
 import { LayoutMenu, layoutName, type LayoutPickerProps } from "../LayoutPicker";
 import { IconButton } from "../ui";
 
@@ -17,7 +19,9 @@ export interface TopBarProps {
   onOpenSearch: () => void;
   /** `null` without an open project. */
   layout: LayoutPickerProps | null;
-  onOpenApps: () => void;
+  projectName: string | null;
+  apps: IntegrationItem[];
+  onLaunchApp: (appId: string) => void;
   onOpenUsage: () => void;
   onOpenSettings: () => void;
 }
@@ -43,7 +47,9 @@ export function TopBar({
   onToggleList,
   onOpenSearch,
   layout,
-  onOpenApps,
+  projectName,
+  apps,
+  onLaunchApp,
   onOpenUsage,
   onOpenSettings,
 }: TopBarProps) {
@@ -151,9 +157,7 @@ export function TopBar({
         >
           <LayoutPanelLeft size={18} aria-hidden="true" />
         </IconButton>
-        <IconButton label="Open in another app" onClick={onOpenApps}>
-          <AppWindow size={18} aria-hidden="true" />
-        </IconButton>
+        <AppsButton projectName={projectName} apps={apps} onLaunch={onLaunchApp} />
         <IconButton label="Usage" shortcut={shortcutLabel(shortcuts, "usage")} onClick={onOpenUsage}>
           <Gauge size={18} aria-hidden="true" />
         </IconButton>

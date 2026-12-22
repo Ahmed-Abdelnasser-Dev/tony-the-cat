@@ -10,6 +10,7 @@ import {
   type LayoutNode,
   type LayoutPreset,
   type PaneKind,
+  type IntegrationItem,
 } from "./types";
 import {
   buildPresetTree,
@@ -32,14 +33,9 @@ import {
   type KeyboardOwner,
 } from "./lib/keyboardOwner";
 import { AGENT_BRAND } from "./components/BrandIcons";
-import {
-  AppsModal,
-  CloseGuardModal,
-  DeactivateWorkspaceModal,
-  NewWorkspaceModal,
-  RemoveWorkspaceModal,
-  SettingsModal,
-} from "./components/Overlays";
+import { NewProject } from "./components/dialogs/NewProject";
+import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialogs/Questions";
+import { Settings } from "./components/dialogs/Settings";
 import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
@@ -58,7 +54,6 @@ import { TonyUsageModal } from "./components/TonyUsage";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
-import { resolveWorkspaceActivityState } from "./lib/workspaceAppearance";
 import {
   activeChords,
   classifyShortcut,
@@ -94,6 +89,7 @@ interface SwitcherState {
 const CLOSED_SWITCHER: SwitcherState = { open: false, order: [], index: 0, held: [] };
 
 const NO_PROJECTS: DesktopWorkspace[] = [];
+const NO_APPS: IntegrationItem[] = [];
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
 function resolveNonFocusLayout(
@@ -148,7 +144,6 @@ export function App() {
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWsOpen, setNewWsOpen] = useState(false);
-  const [appsOpen, setAppsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [customizeWorkspaceId, setCustomizeWorkspaceId] = useState<string | null>(null);
@@ -870,7 +865,6 @@ export function App() {
   const nonPaletteModalOpen =
     newWsOpen ||
     usageOpen ||
-    appsOpen ||
     settingsOpen ||
     customizeWorkspaceId !== null ||
     deactivateCandidate !== null ||
@@ -1428,7 +1422,6 @@ export function App() {
   const anyModalOpen =
     paletteOpen ||
     newWsOpen ||
-    appsOpen ||
     settingsOpen ||
     usageOpen ||
     customizeWorkspaceId !== null ||
@@ -1440,9 +1433,6 @@ export function App() {
     () => snap?.workspaces.find((w) => w.id === customizeWorkspaceId) ?? null,
     [snap, customizeWorkspaceId]
   );
-  const customizeWsIndex = customizeWorkspace
-    ? (snap?.workspaces.findIndex((w) => w.id === customizeWorkspace.id) ?? -1)
-    : -1;
 
   return (
     <div
@@ -1480,7 +1470,11 @@ export function App() {
             onToggleFocus: handleToggleFocus,
           }
         }
-        onOpenApps={() => setAppsOpen(true)}
+        projectName={activeWs?.name ?? null}
+        apps={snap?.integrations ?? NO_APPS}
+        onLaunchApp={(id) =>
+          void api.launchIntegration(id, activeWs?.root_dir ?? null).catch((e) => tell("bad", String(e)))
+        }
         onOpenUsage={() => setUsageOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -1595,7 +1589,7 @@ export function App() {
         onCancel={cancelWorkspaceSwitcher}
       />
 
-      <NewWorkspaceModal
+      <NewProject
         open={newWsOpen}
         suggestions={snap?.suggested_folders ?? []}
         onClose={() => setNewWsOpen(false)}
@@ -1607,23 +1601,9 @@ export function App() {
         }}
       />
 
-      <AppsModal
-        open={appsOpen}
-        workspace={activeWs}
-        integrations={snap?.integrations ?? []}
-        onClose={() => setAppsOpen(false)}
-        onFallbackFocus={restoreKeyboard}
-        onLaunchTool={(toolId) =>
-          void api
-            .launchIntegration(toolId, activeWs?.root_dir ?? null)
-            .catch((e) => tell("bad", String(e)))
-        }
-        onOpenSurface={(kind) => void handleOpenPane(kind, true)}
-      />
-
-      <CloseGuardModal
-        targetTitle={closeCandidate?.pane.title ?? null}
-        reason={closeCandidate?.reason}
+      <CloseQuestion
+        pane={closeCandidate?.pane ?? null}
+        reason={closeCandidate?.reason ?? "process"}
         onCancel={() => setCloseCandidate(null)}
         onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
@@ -1651,10 +1631,9 @@ export function App() {
         }}
       />
 
-      <RemoveWorkspaceModal
-        workspaceName={removeCandidate?.workspace.name ?? null}
-        paneCount={removeCandidate?.workspace.panes.length ?? 0}
-        activeProcessCount={removeCandidate?.activeProcessCount ?? 0}
+      <RemoveQuestion
+        project={removeCandidate?.workspace ?? null}
+        running={removeCandidate?.activeProcessCount ?? 0}
         onCancel={() => setRemoveCandidate(null)}
         onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
@@ -1668,12 +1647,12 @@ export function App() {
         }}
       />
 
-      <DeactivateWorkspaceModal
-        workspaceName={deactivateCandidate?.workspace.name ?? null}
+      <SleepQuestion
+        project={deactivateCandidate?.workspace ?? null}
         blockers={deactivateCandidate?.blockers ?? []}
         onCancel={() => setDeactivateCandidate(null)}
         onFallbackFocus={restoreKeyboard}
-        onForceSleep={() => {
+        onConfirm={() => {
           if (deactivateCandidate) {
             void handleDeactivateWorkspace(deactivateCandidate.workspace, true);
           }
@@ -1689,38 +1668,16 @@ export function App() {
         onSnapshot={applyServerSnapshot}
       />
 
-      <SettingsModal
+      <Settings
         open={settingsOpen}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onTheme={setTheme}
         onClose={() => setSettingsOpen(false)}
         onFallbackFocus={restoreKeyboard}
       />
 
       <WorkspaceAppearanceModal
         workspace={customizeWorkspace}
-        state={
-          customizeWorkspace
-            ? resolveWorkspaceActivityState(
-                customizeWorkspace.id,
-                activeWs?.id ?? null,
-                asleepWorkspaceIds
-              )
-            : "idle"
-        }
-        canMoveUp={customizeWsIndex > 0}
-        canMoveDown={
-          customizeWsIndex >= 0 && customizeWsIndex < (snap?.workspaces.length ?? 0) - 1
-        }
-        onMove={(delta) => {
-          if (!snap || !customizeWorkspace || customizeWsIndex < 0) return;
-          const nextIdx = customizeWsIndex + delta;
-          if (nextIdx < 0 || nextIdx >= snap.workspaces.length) return;
-          const ids = snap.workspaces.map((w) => w.id);
-          const [moved] = ids.splice(customizeWsIndex, 1);
-          ids.splice(nextIdx, 0, moved);
-          void handleReorderWorkspaces(ids);
-        }}
         onSave={handleUpdateWorkspaceAppearance}
         onClose={() => setCustomizeWorkspaceId(null)}
         onFallbackFocus={restoreKeyboard}

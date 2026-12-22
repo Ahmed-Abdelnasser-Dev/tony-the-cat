@@ -123,7 +123,7 @@ it("new pane: the + next to the project's name", async () => {
 it("theme: Settings", async () => {
   const user = await start();
   await user.click(button("Settings"));
-  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /theme|light|dark/i })).toBeInTheDocument();
+  expect(within(screen.getByRole("dialog")).getByRole("radio", { name: "Light" })).toBeInTheDocument();
 });
 
 it("close, move and focus: the header of the session", async () => {

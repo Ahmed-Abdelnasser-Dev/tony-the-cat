@@ -50,7 +50,6 @@ function OpenDialog({
       el.querySelector<HTMLElement>("[data-autofocus]") ??
       el.querySelector<HTMLElement>(".ui-dialog-body input:not(:disabled)") ??
       el.querySelector<HTMLElement>('[data-dialog-actions="true"] button:not(:disabled)') ??
-      el.querySelector<HTMLElement>("button:not(:disabled)") ??
       el
     ).focus();
   }, [panel]);
@@ -72,6 +71,7 @@ function OpenDialog({
         aria-modal="true"
         aria-labelledby={bare ? undefined : titleId}
         aria-label={bare ? title : undefined}
+        aria-describedby={alert ? `${titleId}-text` : undefined}
         tabIndex={-1}
         className="ui-dialog modal-enter"
         data-bare={bare || undefined}
@@ -87,7 +87,7 @@ function OpenDialog({
             )}
           </div>
         )}
-        <div className="ui-dialog-body">{children}</div>
+        <div id={`${titleId}-text`} className="ui-dialog-body">{children}</div>
         {footer && (
           <div className="ui-dialog-actions" data-dialog-actions="true">
             {footer}

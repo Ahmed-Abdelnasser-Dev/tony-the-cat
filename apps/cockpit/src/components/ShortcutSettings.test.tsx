@@ -6,7 +6,7 @@ import {
   isShortcutRecording,
   resetAllShortcuts,
 } from "../lib/shortcutStore";
-import { SettingsModal } from "./Overlays";
+import { Settings } from "./dialogs/Settings";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn().mockResolvedValue("1.0.0") }));
 
@@ -27,7 +27,7 @@ describe("ShortcutSettings", () => {
     resetAllShortcuts();
     onClose.mockClear();
     ({ unmount } = render(
-      <SettingsModal open theme="dark" onToggleTheme={vi.fn()} onClose={onClose} />
+      <Settings open theme="dark" onTheme={vi.fn()} onClose={onClose} />
     ));
   });
   afterEach(() => act(() => resetAllShortcuts()));
@@ -57,7 +57,7 @@ describe("ShortcutSettings", () => {
 
   it("stops recording when the focus moves elsewhere or Settings closes", () => {
     fireEvent.click(button("Search: Ctrl+Shift+P"));
-    act(() => button("Close dialog").focus());
+    act(() => button("Close").focus());
     expect(isShortcutRecording()).toBe(false);
     fireEvent.click(button("Search: Ctrl+Shift+P"));
     unmount();

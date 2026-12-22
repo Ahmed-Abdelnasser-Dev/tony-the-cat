@@ -27,7 +27,9 @@ function renderBar(over: Partial<TopBarProps> = {}) {
     onToggleList: vi.fn(),
     onOpenSearch: vi.fn(),
     layout: makeLayout(),
-    onOpenApps: vi.fn(),
+    projectName: "corner-shop",
+    apps: [],
+    onLaunchApp: vi.fn(),
     onOpenUsage: vi.fn(),
     onOpenSettings: vi.fn(),
     ...over,
@@ -114,7 +116,7 @@ describe("tools", () => {
     await user.click(button("Open in another app"));
     await user.click(button("Usage"));
     await user.click(button("Settings"));
-    for (const call of [props.onOpenSearch, props.onToggleList, props.onOpenApps, props.onOpenUsage, props.onOpenSettings]) {
+    for (const call of [props.onOpenSearch, props.onToggleList, props.onOpenUsage, props.onOpenSettings]) {
       expect(call).toHaveBeenCalledTimes(1);
     }
   });

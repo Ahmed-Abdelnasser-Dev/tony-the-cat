@@ -283,7 +283,7 @@ describe("App keyboard owner", () => {
     const user = await start([terminal("t1")]);
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await settle();
-    await user.click(screen.getByRole("button", { name: "Close dialog" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await settle();
     expect(input("t1")).not.toHaveFocus();
     expect(highlighted("t1")).toBe(false);

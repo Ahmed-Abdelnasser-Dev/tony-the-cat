@@ -686,9 +686,9 @@ describe("App dynamic layout wiring", () => {
     vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
     render(<App />);
     await screen.findByRole("button", { name: "Layout: 70 / 30" });
-    expect(screen.queryByRole("dialog", { name: "Tony usage" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: "r", ctrlKey: true, altKey: true });
-    const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
+    const dialog = await screen.findByRole("dialog", { name: "Usage" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(api.openPane).not.toHaveBeenCalled();
   });
@@ -1023,10 +1023,10 @@ describe("App dynamic layout wiring", () => {
     fireEvent.contextMenu(await screen.findByRole("button", { name: "tony-the-cat" }));
     await user.click(screen.getByRole("menuitem", { name: "Put to sleep" }));
 
-    const dialog = await screen.findByRole("alertdialog", { name: "Make tony-the-cat inactive?" });
-    expect(dialog).toHaveTextContent("Running a command or process");
+    const dialog = await screen.findByRole("alertdialog", { name: "Put tony-the-cat to sleep?" });
+    expect(dialog).toHaveTextContent("A program is running");
 
-    await user.click(screen.getByRole("button", { name: "Sleep anyway" }));
+    await user.click(screen.getByRole("button", { name: "Stop them and sleep" }));
     await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
     expect(await screen.findByText("tony-the-cat is asleep")).toBeInTheDocument();
   });
