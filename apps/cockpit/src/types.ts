@@ -461,6 +461,10 @@ export const api = {
   /** The keys that web pages hand to the Cockpit instead of handling them. */
   browserSetShortcutKeys: (keys: Chord[]) =>
     invoke<void>("browser_set_shortcut_keys", { keys }),
+  /** Takes the keyboard away from web pages. */
+  focusCockpit: () => invoke<void>("focus_cockpit"),
+  browserFocus: (paneId: string, tabId: string) =>
+    invoke<void>("browser_focus", { paneId, tabId }),
   /** A web page received the keyboard. */
   onBrowserFocused: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
     listen<BrowserTabRef>("browser-focused", (event) => handler(event.payload)),

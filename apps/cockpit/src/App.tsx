@@ -26,6 +26,12 @@ import {
   type LayoutPresetId,
   type ViewportSize,
 } from "./layout";
+import {
+  isOverlayOpen,
+  isTextField,
+  ownerForPointer,
+  type KeyboardOwner,
+} from "./lib/keyboardOwner";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import {
   AppsModal,
@@ -173,6 +179,30 @@ export function App() {
   const requestPaneFocus = useCallback(() => {
     setFocusRequestSeq((n) => n + 1);
   }, []);
+
+  const [keyboardOwner, setKeyboardOwnerState] = useState<KeyboardOwner>("pane");
+  const keyboardOwnerRef = useRef<KeyboardOwner>("pane");
+  const cockpitFocusRef = useRef<HTMLDivElement | null>(null);
+  const setKeyboardOwner = useCallback((owner: KeyboardOwner) => {
+    keyboardOwnerRef.current = owner;
+    setKeyboardOwnerState(owner);
+  }, []);
+  /** Gives the keyboard to the focused Pane. */
+  const givePaneKeyboard = useCallback(() => {
+    setKeyboardOwner("pane");
+    requestPaneFocus();
+  }, [requestPaneFocus, setKeyboardOwner]);
+  /** Gives the keyboard to the Cockpit, so no Pane receives the next keys. */
+  const giveCockpitKeyboard = useCallback(() => {
+    setKeyboardOwner("cockpit");
+    cockpitFocusRef.current?.focus({ preventScroll: true });
+    void api.focusCockpit().catch(() => {});
+  }, [setKeyboardOwner]);
+  /** Gives the keyboard back to its owner after a dialog or the switcher. */
+  const restoreKeyboard = useCallback(() => {
+    if (keyboardOwnerRef.current === "pane") givePaneKeyboard();
+    else giveCockpitKeyboard();
+  }, [giveCockpitKeyboard, givePaneKeyboard]);
 
   useEffect(() => {
     let mounted = true;
@@ -428,6 +458,7 @@ export function App() {
         const res = await api.openPane(workspaceId, kind, forceNew, title);
         if (!res.created) {
           applyServerSnapshot(res.snapshot);
+          givePaneKeyboard();
           return;
         }
 
@@ -489,11 +520,12 @@ export function App() {
         pendingPersistRef.current = null;
         const seq = ++persistSeqRef.current;
         sendLayoutTreePersist(seq, workspaceId, nextLayout, nextTree, paneOrder);
+        givePaneKeyboard();
       } catch (e) {
         setErrorBanner(String(e));
       }
     },
-    [activeWs, applyServerSnapshot, commitSnap, sendLayoutTreePersist]
+    [activeWs, applyServerSnapshot, commitSnap, givePaneKeyboard, sendLayoutTreePersist]
   );
 
   const handleSwitchWorkspace = useCallback(
@@ -503,14 +535,14 @@ export function App() {
       try {
         const next = await api.switchWorkspace(workspaceId);
         applyServerSnapshot(next);
-        requestPaneFocus();
+        givePaneKeyboard();
       } catch (e) {
         setErrorBanner(String(e));
       } finally {
         setPendingWorkspaceId(null);
       }
     },
-    [applyServerSnapshot, flushPendingPersist, requestPaneFocus]
+    [applyServerSnapshot, flushPendingPersist, givePaneKeyboard]
   );
 
   const handleRenameWorkspace = useCallback(
@@ -621,7 +653,7 @@ export function App() {
       const currentSnap = snapRef.current;
       const currentWs = currentSnap?.workspaces.find((w) => w.id === workspaceId);
       if (currentWs && currentWs.focused_pane_id === paneId) {
-        if (transferDomFocus) requestPaneFocus();
+        if (transferDomFocus) givePaneKeyboard();
         return;
       }
 
@@ -634,13 +666,14 @@ export function App() {
           ),
         });
       }
-      if (transferDomFocus) requestPaneFocus();
+      if (transferDomFocus) givePaneKeyboard();
 
       try {
         const next = await api.focusPane(workspaceId, paneId);
         if (seq === focusSeqRef.current) {
           applyServerSnapshot(next);
-          if (transferDomFocus) requestPaneFocus();
+          // The user may have clicked outside the Panes before this reply.
+          if (transferDomFocus && keyboardOwnerRef.current === "pane") requestPaneFocus();
         }
       } catch (e) {
         if (seq === focusSeqRef.current) {
@@ -648,7 +681,7 @@ export function App() {
         }
       }
     },
-    [applyServerSnapshot, commitSnap, requestPaneFocus]
+    [applyServerSnapshot, commitSnap, givePaneKeyboard, requestPaneFocus]
   );
 
   const handleDirtyChange = useCallback((paneId: string, dirty: boolean) => {
@@ -775,16 +808,16 @@ export function App() {
       if (workspaceId && workspaceId !== activeWs?.id) {
         void handleSwitchWorkspace(workspaceId);
       } else {
-        requestPaneFocus();
+        restoreKeyboard();
       }
     },
-    [activeWs?.id, handleSwitchWorkspace, requestPaneFocus, updateSwitcher]
+    [activeWs?.id, handleSwitchWorkspace, restoreKeyboard, updateSwitcher]
   );
 
   const cancelWorkspaceSwitcher = useCallback(() => {
     updateSwitcher(CLOSED_SWITCHER);
-    requestPaneFocus();
-  }, [requestPaneFocus, updateSwitcher]);
+    restoreKeyboard();
+  }, [restoreKeyboard, updateSwitcher]);
 
   // Keep latest shortcut context in a ref so global listeners attach once with zero teardown gaps.
   const nonPaletteModalOpen =
@@ -797,6 +830,9 @@ export function App() {
     closeCandidate !== null ||
     removeCandidate !== null;
 
+  const dialogOpenRef = useRef(false);
+  dialogOpenRef.current = nonPaletteModalOpen || paletteOpen || switcherState.open;
+
   const shortcutCtxRef = useRef({
     activeWs,
     activeLayoutTree,
@@ -807,7 +843,7 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
-    requestPaneFocus,
+    givePaneKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   });
@@ -821,7 +857,7 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
-    requestPaneFocus,
+    givePaneKeyboard,
     commitWorkspaceSwitcher,
     cancelWorkspaceSwitcher,
   };
@@ -936,7 +972,7 @@ export function App() {
           if (target.id !== liveWs?.id) {
             void ctx.handleSwitchWorkspace(target.id);
           } else {
-            ctx.requestPaneFocus();
+            ctx.givePaneKeyboard();
           }
         }
       } else if (action.type === "pane-focus-dir") {
@@ -1055,6 +1091,98 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [updateSwitcher]);
+
+  // A mouse press decides who gets the keyboard. Capture phase, so nothing can hide it.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element) || dialogOpenRef.current) return;
+      const owner = ownerForPointer(target);
+      if (!owner) return;
+      setKeyboardOwner(owner);
+      if (owner === "cockpit") void api.focusCockpit().catch(() => {});
+      clearTimeout(timer);
+      // The browser moves DOM focus after this event, so correct it afterwards.
+      timer = setTimeout(() => {
+        if (keyboardOwnerRef.current !== owner || dialogOpenRef.current) return;
+        const active = document.activeElement;
+        const nothingFocused = !active || active === document.body;
+        if (owner === "pane") {
+          const lostFocus = nothingFocused || active === cockpitFocusRef.current;
+          if (lostFocus && target.closest("[data-pane-header], [data-terminal-pane]")) {
+            requestPaneFocus();
+          }
+          return;
+        }
+        // Space must not press a clicked bar button again. Menu buttons keep their focus.
+        const clickedBarButton =
+          active?.contains(target) === true &&
+          active.closest("header, footer") !== null &&
+          !isTextField(active) &&
+          !active.hasAttribute("aria-haspopup");
+        if (nothingFocused || clickedBarButton || active?.closest("[data-pane-id]")) {
+          cockpitFocusRef.current?.focus({ preventScroll: true });
+        }
+      }, 0);
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [requestPaneFocus, setKeyboardOwner]);
+
+  // Esc gives the keyboard back to the Pane, unless something else uses it.
+  useEffect(() => {
+    let free = false;
+    const onCapture = (e: KeyboardEvent) => {
+      // Read before any handler runs: closing a menu must not also leave the Cockpit.
+      free =
+        e.key === "Escape" &&
+        keyboardOwnerRef.current === "cockpit" &&
+        !dialogOpenRef.current &&
+        !isOverlayOpen() &&
+        !isTextField(document.activeElement);
+    };
+    const onBubble = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !free || e.defaultPrevented) return;
+      e.preventDefault();
+      givePaneKeyboard();
+    };
+    window.addEventListener("keydown", onCapture, true);
+    window.addEventListener("keydown", onBubble);
+    return () => {
+      window.removeEventListener("keydown", onCapture, true);
+      window.removeEventListener("keydown", onBubble);
+    };
+  }, [givePaneKeyboard]);
+
+  // Clicks inside a web page never reach the main UI; the native side reports them.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void api
+      .onBrowserFocused(({ pane_id }) => {
+        const ws = snapRef.current?.workspaces.find(
+          (w) => w.id === snapRef.current?.active_workspace_id
+        );
+        if (!ws?.panes.some((p) => p.id === pane_id)) return;
+        setKeyboardOwner("pane");
+        // Otherwise a closing dialog would return to what had focus before the page.
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        void shortcutCtxRef.current.handleFocusPane(ws.id, pane_id);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [setKeyboardOwner]);
 
   // Web pages have their own native key handling, so they must know which keys are ours.
   useEffect(() => {
@@ -1262,6 +1390,8 @@ export function App() {
         borderColor: windowMaximized ? undefined : "var(--color-border-strong)",
       }}
     >
+      {/* Holds DOM focus while the Cockpit owns the keyboard. */}
+      <div ref={cockpitFocusRef} tabIndex={-1} aria-hidden="true" className="sr-only" />
       <WindowResizeHandles
         active={!windowMaximized && !anyModalOpen}
         onStartResize={(dir) => void appWindow.startResizeDragging(dir)}
@@ -1312,7 +1442,7 @@ export function App() {
           onParkWorkspaceIdle={(ws) => void handleParkWorkspaceIdle(ws)}
           onDeactivateWorkspace={(ws) => void handleDeactivateWorkspace(ws, false)}
           onRequestRemoveWorkspace={(ws) => void handleRequestRemoveWorkspace(ws)}
-          onFocusPane={handleFocusPane}
+          onFocusPane={(wsId, paneId) => handleFocusPane(wsId, paneId, true)}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenApps={() => setAppsOpen(true)}
           onOpenUsage={() => setUsageOpen(true)}
@@ -1344,6 +1474,7 @@ export function App() {
           }
           onFocusPane={(paneId) => activeWs && void handleFocusPane(activeWs.id, paneId)}
           focusRequestSeq={focusRequestSeq}
+          keyboardInPanes={keyboardOwner === "pane"}
           onToggleFocus={handleToggleFocus}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenFile={(path) =>
@@ -1367,7 +1498,7 @@ export function App() {
         open={paletteOpen}
         actions={paletteActions}
         onClose={() => setPaletteOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
 
       <WorkspaceSwitcher
@@ -1388,7 +1519,7 @@ export function App() {
         open={newWsOpen}
         suggestions={snap?.suggested_folders ?? []}
         onClose={() => setNewWsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onBrowseFolder={() => api.pickWorkspaceFolder()}
         onCreate={async (rootDir, name) => {
           const next = await api.createWorkspace(rootDir, name);
@@ -1401,7 +1532,7 @@ export function App() {
         workspace={activeWs}
         integrations={snap?.integrations ?? []}
         onClose={() => setAppsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onLaunchTool={(toolId) =>
           void api
             .launchIntegration(toolId, activeWs?.root_dir ?? null)
@@ -1414,7 +1545,7 @@ export function App() {
         targetTitle={closeCandidate?.pane.title ?? null}
         reason={closeCandidate?.reason}
         onCancel={() => setCloseCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
           if (activeWs && closeCandidate) {
             const { pane } = closeCandidate;
@@ -1445,7 +1576,7 @@ export function App() {
         paneCount={removeCandidate?.workspace.panes.length ?? 0}
         activeProcessCount={removeCandidate?.activeProcessCount ?? 0}
         onCancel={() => setRemoveCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onConfirm={() => {
           if (removeCandidate) {
             void api
@@ -1461,7 +1592,7 @@ export function App() {
         workspaceName={deactivateCandidate?.workspace.name ?? null}
         blockers={deactivateCandidate?.blockers ?? []}
         onCancel={() => setDeactivateCandidate(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         onForceSleep={() => {
           if (deactivateCandidate) {
             void handleDeactivateWorkspace(deactivateCandidate.workspace, true);
@@ -1472,7 +1603,7 @@ export function App() {
       <TonyUsageModal
         open={usageOpen}
         onClose={() => setUsageOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
         telemetry={telemetry}
         activeWorkspaceId={activeWs?.id ?? null}
         onSwitchWorkspace={handleSwitchWorkspace}
@@ -1485,7 +1616,7 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onClose={() => setSettingsOpen(false)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
 
       <WorkspaceAppearanceModal
@@ -1514,7 +1645,7 @@ export function App() {
         }}
         onSave={handleUpdateWorkspaceAppearance}
         onClose={() => setCustomizeWorkspaceId(null)}
-        onFallbackFocus={requestPaneFocus}
+        onFallbackFocus={restoreKeyboard}
       />
     </div>
   );

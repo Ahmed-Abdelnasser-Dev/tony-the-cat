@@ -1239,6 +1239,8 @@ pub fn run() {
             browser::browser_clear_find,
             browser::browser_probe_local,
             browser::browser_close_tab,
+            browser::browser_focus,
+            browser::focus_cockpit,
             browser_store::browser_get_state,
             browser_store::browser_save_pane_state,
             browser_store::browser_record_history,

@@ -791,6 +791,23 @@ pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Re
     res
 }
 
+/// Gives the keyboard to the main UI, taking it from any web page.
+#[tauri::command]
+pub async fn focus_cockpit(app: AppHandle) {
+    focus_main_webview(&app);
+}
+
+/// Gives the keyboard to a web page that is showing.
+#[tauri::command]
+pub async fn browser_focus(app: AppHandle, pane_id: String, tab_id: String) -> Result<(), String> {
+    // After any show or hide that is still running, since those move the focus too.
+    let _guard = SHOW_LOCK.lock().await;
+    match webview_for(&app, &pane_id, &tab_id) {
+        Some(webview) => webview.set_focus().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 pub async fn browser_hide_pane(app: AppHandle, pane_id: String) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;

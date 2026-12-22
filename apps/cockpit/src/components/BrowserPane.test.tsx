@@ -40,6 +40,8 @@ vi.mock("../types", async (importOriginal) => {
       browserClearFind: vi.fn().mockResolvedValue(undefined),
       browserProbeLocal: vi.fn().mockResolvedValue(false),
       browserCloseTab: vi.fn().mockResolvedValue(undefined),
+      browserFocus: vi.fn().mockResolvedValue(undefined),
+      focusCockpit: vi.fn().mockResolvedValue(undefined),
       onBrowserNavigated: vi.fn().mockResolvedValue(() => {}),
       onBrowserTabMeta: vi.fn().mockResolvedValue(() => {}),
       onBrowserLoadError: vi.fn().mockResolvedValue(() => {}),
@@ -999,5 +1001,85 @@ describe("BrowserPane", () => {
     const clearBtn = await screen.findByRole("button", { name: "Clear URL" });
     await user.click(clearBtn);
     expect(urlInput).toHaveValue("");
+  });
+
+  describe("keyboard", () => {
+    const view = (url: string, focused: boolean, seq: number) => (
+      <WebpageView
+        workspaceId="ws-1"
+        paneId="pane-1"
+        initialUrl={url}
+        focused={focused}
+        focusRequestSeq={seq}
+      />
+    );
+    const tabId = () => vi.mocked(api.browserShow).mock.lastCall![1];
+    const address = () => screen.getByRole("textbox", { name: "Page URL" });
+
+    it("goes to the page once it is showing, on each request", async () => {
+      const { rerender } = render(view("https://example.com", true, 1));
+      await waitFor(() => expect(api.browserFocus).toHaveBeenCalledWith("pane-1", tabId()));
+      expect(vi.mocked(api.browserShow).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(api.browserFocus).mock.invocationCallOrder[0]
+      );
+      rerender(view("https://example.com", true, 2));
+      await waitFor(() => expect(api.browserFocus).toHaveBeenCalledTimes(2));
+      expect(address()).not.toHaveFocus();
+    });
+
+    it("ignores requests made for another Pane", async () => {
+      const { rerender } = render(view("https://example.com", false, 1));
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalled());
+      rerender(view("https://example.com", true, 1));
+      await act(async () => {});
+      expect(api.browserFocus).not.toHaveBeenCalled();
+    });
+
+    it("goes to the address bar on a failed tab", async () => {
+      const { rerender } = render(view("https://example.com", true, 0));
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalled());
+      act(() =>
+        errHandler?.({
+          pane_id: "pane-1",
+          tab_id: tabId(),
+          url: "https://example.com",
+          category: "connection_refused",
+          code: "test",
+          message: "failed",
+        } as BrowserLoadErrorPayload)
+      );
+      expect(address()).not.toHaveFocus();
+      rerender(view("https://example.com", true, 1));
+      await waitFor(() => expect(address()).toHaveFocus());
+      expect(api.browserFocus).not.toHaveBeenCalled();
+    });
+
+    it("goes to the address bar on an empty tab", async () => {
+      vi.mocked(api.browserGetState).mockResolvedValue({
+        panes: {
+          "pane-1": {
+            tabs_visible: true,
+            active_tab_id: "blank",
+            tabs: [{ id: "blank", title: "New Tab", url: null, favicon_url: null }],
+          },
+        },
+        history_by_workspace: {},
+      } as unknown as BrowserStateSnapshot);
+      render(view("https://example.com", true, 1));
+      await waitFor(() => expect(address()).toHaveFocus());
+      expect(api.browserFocus).not.toHaveBeenCalled();
+    });
+
+    it("returns to the Cockpit when the focused page sleeps or closes", async () => {
+      const user = userEvent.setup();
+      render(view("https://example.com", true, 1));
+      await waitFor(() => expect(api.browserFocus).toHaveBeenCalled());
+      act(() => sleptHandler?.({ pane_id: "pane-1", tab_id: "other" }));
+      expect(api.focusCockpit).not.toHaveBeenCalled();
+      act(() => sleptHandler?.({ pane_id: "pane-1", tab_id: tabId() }));
+      expect(api.focusCockpit).toHaveBeenCalledTimes(1);
+      await user.click(screen.getAllByRole("button", { name: /close tab/i })[0]);
+      await waitFor(() => expect(api.focusCockpit).toHaveBeenCalledTimes(2));
+    });
   });
 });

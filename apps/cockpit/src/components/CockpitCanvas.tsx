@@ -56,6 +56,8 @@ export interface CockpitCanvasProps {
   onOpenDefaultTerminal: () => void;
   onFocusPane: (paneId: string) => void;
   focusRequestSeq?: number;
+  /** False while the Cockpit owns the keyboard: then no Pane is focused. */
+  keyboardInPanes?: boolean;
   onToggleFocus: () => void;
   onClosePane: (pane: DesktopPane) => void;
   onOpenFile: (path: string) => void;
@@ -143,6 +145,7 @@ export function CockpitCanvas({
   onOpenDefaultTerminal,
   onFocusPane,
   focusRequestSeq = 0,
+  keyboardInPanes = true,
   onToggleFocus,
   onClosePane,
   onOpenFile,
@@ -800,7 +803,8 @@ export function CockpitCanvas({
             {stablePanes.map((pane) => {
               const rect = solved.paneRects[pane.id];
               const focused =
-                visiblePanes.length === 1 || workspace.focused_pane_id === pane.id;
+                keyboardInPanes &&
+                (visiblePanes.length === 1 || workspace.focused_pane_id === pane.id);
               const isDropTarget =
                 isReordering &&
                 dropPreview?.target.kind === "swap" &&
@@ -1093,6 +1097,7 @@ function PaneContainer({
       className={`pane-enter flex min-w-0 flex-col overflow-hidden rounded-[10px] ${className}`}
     >
       <div
+        data-pane-header="true"
         onPointerDown={(e) => {
           if (!canReorder || e.button !== 0) return;
           const target = e.target as HTMLElement | null;

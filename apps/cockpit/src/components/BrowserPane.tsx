@@ -26,6 +26,7 @@ import {
   parseBrowserInput,
 } from "../lib/browserUrl";
 import { writeClipboardText } from "../lib/clipboard";
+import { OVERLAY_SELECTOR } from "../lib/keyboardOwner";
 import {
   api,
   type BrowserFindResultPayload,
@@ -37,8 +38,6 @@ import {
 import { BrowserErrorCard, type BrowserErrorInfo } from "./BrowserErrorCard";
 import { BrowserHistoryMenu, filterHistoryEntries } from "./BrowserHistoryMenu";
 
-/** Native webviews draw above all HTML, so hide them while these are open. */
-const OVERLAY_SELECTOR = '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
 const LAYOUT_INTERACTING_SELECTOR = '[data-layout-interacting="true"]';
 
 const MIN_ZOOM = 0.5;
@@ -289,10 +288,11 @@ export function WebpageView({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!focused || focusRequestSeq === 0) return;
-    inputRef.current?.focus();
-  }, [focused, focusRequestSeq]);
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const seenFocusRequestRef = useRef(0);
+  /** Set until the page, or the address bar when there is no page, has the keyboard. */
+  const wantsKeyboardRef = useRef(false);
 
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -702,6 +702,10 @@ export function WebpageView({
       api.onBrowserTabSlept?.((payload) => {
         if (payload.pane_id !== paneId) return;
         createdTabsRef.current.delete(payload.tab_id);
+        // The keyboard must not stay with a page that no longer exists.
+        if (focusedRef.current && payload.tab_id === activeTabIdRef.current) {
+          void api.focusCockpit().catch(() => {});
+        }
         setAsleepTabs((prev) => new Set(prev).add(payload.tab_id));
         setRuntimes((prev) => {
           if (!(payload.tab_id in prev)) return prev;
@@ -818,6 +822,18 @@ export function WebpageView({
           );
         }
       }
+
+      if (!wantsKeyboardRef.current || covered) return;
+      if (visible) {
+        wantsKeyboardRef.current = false;
+        void enqueueNative(() => {
+          if (disposed || !focusedRef.current) return;
+          return api.browserFocus(paneId, tabId);
+        });
+      } else if (targetUrl === null || hasErr) {
+        wantsKeyboardRef.current = false;
+        inputRef.current?.focus();
+      }
     };
 
     const scheduleSync = () => {
@@ -879,6 +895,16 @@ export function WebpageView({
   useEffect(() => {
     syncRef.current?.();
   }, [activeTab.url, activeError, historyOpen]);
+
+  // After the effect above it, so a page that just became visible is shown first.
+  useEffect(() => {
+    if (!focused) wantsKeyboardRef.current = false;
+    if (focusRequestSeq !== seenFocusRequestRef.current) {
+      seenFocusRequestRef.current = focusRequestSeq;
+      wantsKeyboardRef.current = focused;
+    }
+    if (wantsKeyboardRef.current) syncRef.current?.();
+  }, [focused, focusRequestSeq, hydrated]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -1152,6 +1178,9 @@ export function WebpageView({
       const currentTabs = tabsRef.current;
       const idx = currentTabs.findIndex((t) => t.id === tabId);
       if (idx < 0) return;
+      if (focusedRef.current && tabId === activeTabIdRef.current) {
+        void enqueueNative(() => api.focusCockpit());
+      }
 
       closedTabsRef.current.add(tabId);
       erroredTabsRef.current.delete(tabId);

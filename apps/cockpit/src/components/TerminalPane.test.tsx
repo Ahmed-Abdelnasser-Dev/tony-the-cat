@@ -18,6 +18,7 @@ interface MockTerminalRecord {
   textarea: HTMLTextAreaElement;
   selectAllCount: number;
   clearCount: number;
+  blurCount: number;
 }
 
 const terminalInstances: MockTerminalRecord[] = [];
@@ -55,6 +56,7 @@ vi.mock("@xterm/xterm", () => {
         textarea,
         selectAllCount: 0,
         clearCount: 0,
+        blurCount: 0,
       };
       this.parser = {
         registerOscHandler: (ident, cb) => {
@@ -72,6 +74,9 @@ vi.mock("@xterm/xterm", () => {
     loadAddon() {}
     open() {}
     focus() {}
+    blur() {
+      this.instance.blurCount += 1;
+    }
     getSelection() {
       return this.instance.selection;
     }
@@ -550,5 +555,13 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Paste/i }));
     await waitFor(() => expect(inst.pasted).toEqual(["from-menu"]));
     expect(screen.queryByRole("menu", { name: "Terminal actions" })).not.toBeInTheDocument();
+  });
+
+  it("gives up the keyboard when the Pane loses it", async () => {
+    const { rerender } = render(<TerminalPane paneId="pane-blur" focused={true} theme="dark" />);
+    const term = terminalInstances[terminalInstances.length - 1];
+    expect(term.blurCount).toBe(0);
+    rerender(<TerminalPane paneId="pane-blur" focused={false} theme="dark" />);
+    expect(term.blurCount).toBe(1);
   });
 });

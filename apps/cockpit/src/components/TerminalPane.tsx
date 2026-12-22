@@ -469,9 +469,8 @@ export function TerminalPane({
   }, [theme]);
 
   useEffect(() => {
-    if (focused && termRef.current) {
-      termRef.current.focus();
-    }
+    if (focused) termRef.current?.focus();
+    else termRef.current?.blur();
   }, [focused, focusRequestSeq]);
 
   const handleRestart = async () => {
