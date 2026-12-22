@@ -3,6 +3,7 @@ import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_IDS,
   checkChord,
+  findConflict,
   isGroupChord,
   type Binding,
   type Chord,
@@ -136,8 +137,45 @@ export function setBinding(id: ShortcutId, slot: ShortcutSlot, chord: Chord | nu
   });
 }
 
-export function resetShortcut(id: ShortcutId) {
-  update({ ...current, bindings: { ...current.bindings, [id]: DEFAULT_SHORTCUTS.bindings[id] } });
+/** A key the user wants for `id`, which another action uses. */
+export interface KeyConflict {
+  id: ShortcutId;
+  slot: ShortcutSlot;
+  chord: Chord;
+  usedBy: ShortcutId;
+}
+
+/** Gives `chord` to an action and turns it off wherever else it was used. */
+export function moveBinding({ id, slot, chord }: Omit<KeyConflict, "usedBy">) {
+  const bindings = { ...current.bindings, [id]: { ...current.bindings[id], [slot]: chord } };
+  let used: ReturnType<typeof findConflict>;
+  while ((used = findConflict({ enabled: true, bindings }, chord, { id, slot }))) {
+    bindings[used.id] = { ...bindings[used.id], [used.slot]: null };
+  }
+  update({ ...current, bindings });
+}
+
+export function isDefaultBinding(config: ShortcutConfig, id: ShortcutId): boolean {
+  return SLOTS.every((s) => sameChord(config.bindings[id][s], DEFAULT_SHORTCUTS.bindings[id][s]));
+}
+
+/**
+ * Restores the default keys of one action. A default that another action uses by now stays off
+ * and is returned, so the user can decide.
+ */
+export function resetShortcut(id: ShortcutId): KeyConflict | null {
+  const binding: Binding = { everywhere: null, outsideTerminal: null };
+  const others = { enabled: true, bindings: { ...current.bindings, [id]: binding } };
+  let conflict: KeyConflict | null = null;
+  const next = { ...binding };
+  for (const slot of SLOTS) {
+    const chord = DEFAULT_SHORTCUTS.bindings[id][slot];
+    const used = chord && findConflict(others, chord, { id, slot });
+    if (chord && used) conflict ??= { id, slot, chord, usedBy: used.id };
+    else next[slot] = chord;
+  }
+  update({ ...current, bindings: { ...current.bindings, [id]: next } });
+  return conflict;
 }
 
 export function resetAllShortcuts() {

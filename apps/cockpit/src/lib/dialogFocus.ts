@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { isShortcutRecording } from "./shortcutStore";
 
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled]):not([tabindex="-1"])',
@@ -49,6 +50,8 @@ export function useDialogFocus(
     if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Settings is waiting for a new key, which may be Tab or an arrow; Esc cancels only that.
+      if (isShortcutRecording()) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
