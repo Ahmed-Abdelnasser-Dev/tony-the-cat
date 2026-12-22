@@ -117,6 +117,13 @@ impl MemoryManager {
         }
     }
 
+    /// A tab that is only `covered`, by a menu or a dialog, is still in use.
+    pub fn note_tab_hidden(&self, id: &ResourceId, covered: bool, now: Instant) {
+        if !covered {
+            self.note_hidden(id, now);
+        }
+    }
+
     /// Marks every tracked resource of `pane_id` hidden, except sub-resource `keep`.
     pub fn note_pane_hidden_except(&self, pane_id: &str, keep: Option<&str>, now: Instant) {
         for (id, t) in self.lock().iter_mut() {
@@ -519,6 +526,21 @@ mod tests {
         m.note_hidden(&id, t);
         let s = m.snapshot(None, Instant::now());
         assert_eq!(s.len(), 1);
+        assert!(!s[0].signals.visible);
+        assert_eq!(s[0].signals.hidden_since, Some(t));
+    }
+
+    #[test]
+    fn a_covered_tab_is_not_hidden_until_it_really_is() {
+        let m = MemoryManager::new();
+        let id = rid("a", "p", "t");
+        let t0 = Instant::now();
+        show(&m, &id, t0);
+        m.note_tab_hidden(&id, true, t0 + Duration::from_secs(1));
+        assert!(m.snapshot(None, t0)[0].signals.visible);
+        let t = t0 + Duration::from_secs(900);
+        m.note_tab_hidden(&id, false, t);
+        let s = m.snapshot(None, t);
         assert!(!s[0].signals.visible);
         assert_eq!(s[0].signals.hidden_since, Some(t));
     }

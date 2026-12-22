@@ -444,14 +444,32 @@ describe("PaneViews", () => {
       const dialog = document.createElement("div");
       dialog.setAttribute("aria-modal", "true");
       document.body.appendChild(dialog);
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, true));
 
       dialog.remove();
       await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(2));
 
       vi.mocked(api.browserHide).mockClear();
       unmount();
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, false));
+    });
+
+    it("counts as hidden when it goes away while something covers it", async () => {
+      const { unmount } = render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      const dialog = document.createElement("div");
+      dialog.setAttribute("aria-modal", "true");
+      document.body.appendChild(dialog);
+      await waitFor(() => expect(api.browserHide).toHaveBeenLastCalledWith("pane-7", expect.any(String), true));
+      // Scrolled out of view behind the dialog.
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
+        ...rect, width: 0, right: rect.left, toJSON: () => rect,
+      } as DOMRect);
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(api.browserHide).toHaveBeenLastCalledWith("pane-7", expect.any(String), false));
+      expect(api.browserHide).toHaveBeenCalledTimes(2);
+      dialog.remove();
+      unmount();
     });
 
     it("is not measured again for terminal output, but follows every other change", async () => {
@@ -502,7 +520,7 @@ describe("PaneViews", () => {
       canvas.setAttribute("data-layout-interacting", "true");
       document.body.appendChild(canvas);
 
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, true));
       const host = screen.getByTestId("browser-host");
       expect(host).toHaveTextContent("Adjusting layout...");
       expect(host).toHaveTextContent("http://localhost:5173");

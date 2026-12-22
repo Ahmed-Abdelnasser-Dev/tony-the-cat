@@ -787,10 +787,16 @@ pub async fn browser_set_bounds(
 }
 
 #[tauri::command]
-pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Result<(), String> {
+pub async fn browser_hide(
+    app: AppHandle,
+    pane_id: String,
+    tab_id: String,
+    covered: bool,
+) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
     if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(&app, &pane_id)) {
-        mm.note_hidden(&tab_resource_id(&ws, &pane_id, &tab_id), std::time::Instant::now());
+        let id = tab_resource_id(&ws, &pane_id, &tab_id);
+        mm.note_tab_hidden(&id, covered, std::time::Instant::now());
     }
     let res = match webview_for(&app, &pane_id, &tab_id) {
         Some(webview) => webview.hide().map_err(|e| e.to_string()),

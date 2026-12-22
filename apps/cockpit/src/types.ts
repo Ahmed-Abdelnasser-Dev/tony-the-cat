@@ -441,8 +441,9 @@ export const api = {
     invoke<void>("browser_show", { paneId, tabId, url, bounds }),
   browserSetBounds: (paneId: string, tabId: string, bounds: BrowserBounds) =>
     invoke<void>("browser_set_bounds", { paneId, tabId, bounds }),
-  browserHide: (paneId: string, tabId: string) =>
-    invoke<void>("browser_hide", { paneId, tabId }),
+  /** `covered`: only a menu, dialog or layout change is over it, so it is still in use. */
+  browserHide: (paneId: string, tabId: string, covered: boolean) =>
+    invoke<void>("browser_hide", { paneId, tabId, covered }),
   browserHidePane: (paneId: string) => invoke<void>("browser_hide_pane", { paneId }),
   browserNavigate: (paneId: string, tabId: string, url: string) =>
     invoke<void>("browser_navigate", { paneId, tabId, url }),

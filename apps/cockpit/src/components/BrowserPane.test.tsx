@@ -184,7 +184,7 @@ describe("BrowserPane", () => {
         expect.any(Object)
       )
     );
-    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId));
+    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId, false));
 
     // Collapse tab strip
     await user.click(screen.getByRole("button", { name: "Collapse tabs" }));
@@ -219,7 +219,7 @@ describe("BrowserPane", () => {
     vi.mocked(api.browserHide).mockClear();
     await user.click(screen.getByRole("button", { name: /^Close tab /i }));
     expect(api.browserCloseTab).toHaveBeenCalledWith("pane-1", firstTabId);
-    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId));
+    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId, false));
     expect(screen.getAllByRole("tab")).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://duckduckgo.com");
   });
@@ -393,7 +393,7 @@ describe("BrowserPane", () => {
       });
     });
 
-    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId));
+    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
     expect(screen.getByText(/Dev server isn't responding at localhost:5173/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
@@ -510,7 +510,7 @@ describe("BrowserPane", () => {
     });
 
     await waitFor(() => expect(api.browserCloseTab).toHaveBeenCalledWith("pane-1", tabId));
-    expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId);
+    expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false);
   });
 
   it("defers browserShow until hydration completes so persisted savedPane does not spawn phantom tab-1", async () => {
@@ -560,7 +560,7 @@ describe("BrowserPane", () => {
       expect.anything(),
       expect.anything()
     );
-    expect(api.browserHide).not.toHaveBeenCalledWith("pane-1", "tab-1");
+    expect(api.browserHide).not.toHaveBeenCalledWith("pane-1", "tab-1", expect.anything());
     expect(screen.getByRole("tab")).toHaveTextContent("Tauri");
     expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://tauri.app");
   });
@@ -791,7 +791,7 @@ describe("BrowserPane", () => {
     await user.click(urlInput);
 
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
-    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId));
+    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, true));
 
     // Delete first entry via × button
     await user.click(screen.getByRole("button", { name: /Delete history entry react hooks/i }));
@@ -847,7 +847,7 @@ describe("BrowserPane", () => {
       });
     });
 
-    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId));
+    await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
     expect(screen.getByText(/Dev server isn't responding at localhost:5173/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(api.browserShow).not.toHaveBeenCalled();
