@@ -2,22 +2,46 @@
 @import "@xterm/xterm/css/xterm.css";
 
 :root {
-  --color-bg-titlebar: #0c0c0e;
-  --color-bg-canvas: #09090b;
-  --color-bg-shell: #111113;
-  --color-bg-surface: #18181b;
-  --color-bg-surface-inactive: #111113;
-  --color-bg-hover: #27272a;
-  --color-bg-active: #27272a;
-  --color-bg-primary: #ffffff;
-  --color-text-on-primary: #09090b;
-  --color-border-subtle: rgba(255, 255, 255, 0.08);
-  --color-border-strong: rgba(255, 255, 255, 0.15);
-  --color-border-focus: #3b82f6;
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #a1a1aa;
-  --color-text-muted: #94949e;
-  --color-accent: #3b82f6;
+  color-scheme: dark;
+  --color-window: #0c0c0c;
+  --color-list: #131313;
+  --color-pane: #0d0d0d;
+  --color-pane-active: #1c1c1c;
+  --color-selected: #262626;
+  --color-pop: #202020;
+  --color-pop-edge: #3d3d3d;
+  --color-pop-hover: #343434;
+  --color-input: #141414;
+  --color-ink: #eeeeee;
+  --color-soft: #c1c1c1;
+  --color-faint: #989898;
+  --color-line: #252525;
+  --color-line-strong: #484848;
+  --color-accent: #3dd190;
+  --color-on-accent: #031b10;
+  --color-bad: #f7857d;
+  --color-bad-fill: #ba2b28;
+  --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.6);
+  --color-veil: rgba(0, 0, 0, 0.6);
+
+  /* Old names, until every part uses the ones above. */
+  --color-bg-titlebar: var(--color-window);
+  --color-bg-canvas: var(--color-window);
+  --color-bg-shell: var(--color-list);
+  --color-bg-surface: var(--color-pane-active);
+  --color-bg-surface-inactive: var(--color-pane);
+  --color-bg-hover: var(--color-selected);
+  --color-bg-active: var(--color-selected);
+  --color-bg-primary: var(--color-accent);
+  --color-text-on-primary: var(--color-on-accent);
+  --color-border-subtle: var(--color-line);
+  --color-border-strong: var(--color-line-strong);
+  --color-border-focus: var(--color-accent);
+  --color-text-primary: var(--color-ink);
+  --color-text-secondary: var(--color-soft);
+  --color-text-muted: var(--color-faint);
+  --color-status-danger: var(--color-bad);
+  --color-window-dot-rest: var(--color-line-strong);
   --color-brand-claude: #d97757;
   --color-brand-claude-soft: rgba(217, 119, 87, 0.14);
   --color-brand-gemini: #3186ff;
@@ -26,40 +50,43 @@
   --color-brand-codex-soft: rgba(16, 163, 127, 0.14);
   --color-status-ok: #22c55e;
   --color-status-warn: #f59e0b;
-  --color-status-danger: #ef4444;
   --color-ws-active: #22c55e;
   --color-ws-active-glow: rgba(34, 197, 94, 0.25);
   --color-ws-idle: #f59e0b;
   --color-ws-idle-soft: rgba(245, 158, 11, 0.16);
   --color-ws-inactive: #64748b;
   --color-ws-inactive-ring: rgba(148, 163, 184, 0.55);
-  --color-window-dot-rest: rgba(255, 255, 255, 0.16);
 }
 
 html.light {
-  --color-bg-titlebar: #ededf0;
-  --color-bg-canvas: #ffffff;
-  --color-bg-shell: #f4f4f5;
-  --color-bg-surface: #ffffff;
-  --color-bg-surface-inactive: #f4f4f5;
-  --color-bg-hover: #e4e4e7;
-  --color-bg-active: #e4e4e7;
-  --color-bg-primary: #18181b;
-  --color-text-on-primary: #ffffff;
-  --color-border-subtle: rgba(0, 0, 0, 0.08);
-  --color-border-strong: rgba(0, 0, 0, 0.16);
-  --color-border-focus: #2563eb;
-  --color-text-primary: #09090b;
-  --color-text-secondary: #3f3f46;
-  --color-text-muted: #52525b;
-  --color-accent: #2563eb;
+  color-scheme: light;
+  --color-window: #e3e3e3;
+  --color-list: #f0f0f0;
+  --color-pane: #f6f6f6;
+  --color-pane-active: #ffffff;
+  --color-selected: #dcdcdc;
+  --color-pop: #ffffff;
+  --color-pop-edge: #d1d1d1;
+  --color-pop-hover: #e6e6e6;
+  --color-input: #f3f3f3;
+  --color-ink: #1b1b1b;
+  --color-soft: #484848;
+  --color-faint: #5f5f5f;
+  --color-line: #d7d7d7;
+  --color-line-strong: #a4a4a4;
+  --color-accent: #0e6c43;
+  --color-on-accent: #ffffff;
+  --color-bad: #b02b27;
+  --color-bad-fill: #b32322;
+  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.2);
+  --color-veil: rgba(0, 0, 0, 0.27);
+
   --color-ws-active: #16a34a;
   --color-ws-active-glow: rgba(22, 163, 74, 0.22);
   --color-ws-idle: #d97706;
   --color-ws-idle-soft: rgba(217, 119, 6, 0.14);
   --color-ws-inactive: #64748b;
   --color-ws-inactive-ring: rgba(100, 116, 139, 0.55);
-  --color-window-dot-rest: rgba(0, 0, 0, 0.18);
 }
 
 /* Visible keyboard focus ring meeting WCAG 2.2 focus appearance */
@@ -77,7 +104,7 @@ select:focus-visible {
 [role="alertdialog"] button:focus {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 28%, transparent);
 }
 
 [role="dialog"] button[data-dialog-danger="true"]:focus,
@@ -309,14 +336,15 @@ body,
   overflow: hidden;
   background: var(--color-bg-canvas);
   color: var(--color-text-primary);
-  font-family: "Inter", "Fira Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 13px;
+  font-family: "Figtree Variable", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
 .font-mono-code {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* Keep xterm wrapper crisp */

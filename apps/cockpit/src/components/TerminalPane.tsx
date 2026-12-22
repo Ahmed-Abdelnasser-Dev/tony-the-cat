@@ -19,6 +19,7 @@ import {
 } from "../lib/terminalShortcuts";
 import { classifyShortcut } from "../lib/shortcuts";
 import { getShortcutConfig } from "../lib/shortcutStore";
+import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
 import { ContextMenu } from "./ContextMenu";
 import { Notice, useNotice } from "./Notice";
 
@@ -40,59 +41,6 @@ function base64ToBytes(b64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-function xtermTheme(theme: "dark" | "light") {
-  if (theme === "light") {
-    return {
-      background: "#ffffff",
-      foreground: "#09090b",
-      cursor: "#09090b",
-      cursorAccent: "#ffffff",
-      selectionBackground: "rgba(37, 99, 235, 0.18)",
-      selectionInactiveBackground: "rgba(37, 99, 235, 0.09)",
-      black: "#18181b",
-      red: "#dc2626",
-      green: "#16a34a",
-      yellow: "#ca8a04",
-      blue: "#2563eb",
-      magenta: "#9333ea",
-      cyan: "#0891b2",
-      white: "#e4e4e7",
-      brightBlack: "#71717a",
-      brightRed: "#ef4444",
-      brightGreen: "#22c55e",
-      brightYellow: "#eab308",
-      brightBlue: "#3b82f6",
-      brightMagenta: "#a855f7",
-      brightCyan: "#06b6d4",
-      brightWhite: "#fafafa",
-    };
-  }
-  return {
-    background: "#18181b",
-    foreground: "#fafafa",
-    cursor: "#ffffff",
-    cursorAccent: "#18181b",
-    selectionBackground: "rgba(59, 130, 246, 0.25)",
-    selectionInactiveBackground: "rgba(59, 130, 246, 0.13)",
-    black: "#27272a",
-    red: "#ef4444",
-    green: "#22c55e",
-    yellow: "#f59e0b",
-    blue: "#3b82f6",
-    magenta: "#c084fc",
-    cyan: "#22d3ee",
-    white: "#e4e4e7",
-    brightBlack: "#71717a",
-    brightRed: "#f87171",
-    brightGreen: "#4ade80",
-    brightYellow: "#fbbf24",
-    brightBlue: "#60a5fa",
-    brightMagenta: "#d8b4fe",
-    brightCyan: "#67e8f9",
-    brightWhite: "#ffffff",
-  };
 }
 
 function tracksMouse(term: Terminal): boolean {
@@ -218,8 +166,9 @@ export function TerminalPane({
       cursorBlink: true,
       fontSize: 13,
       lineHeight: 1.42,
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme: xtermTheme(theme),
+      fontFamily: TERMINAL_FONT,
+      theme: terminalTheme(theme),
+      minimumContrastRatio: terminalContrast(theme),
       scrollback: 5000,
       allowProposedApi: false,
       macOptionClickForcesSelection: true,
@@ -418,29 +367,45 @@ export function TerminalPane({
     let resizeFrame: number | null = null;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const refit = () => {
+      if (disposed || !fitRef.current || !termRef.current) return;
+      try {
+        fitRef.current.fit();
+      } catch {
+        // Ignore transient resize errors while unmounting
+        return;
+      }
+      if (!ptyReadyRef.current) return;
+      if (resizeTimer !== null) {
+        clearTimeout(resizeTimer);
+      }
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        if (disposed || !termRef.current) return;
+        const { cols, rows } = readGridSize();
+        void api.ptyResize(paneId, cols, rows).catch(() => {});
+      }, 80);
+    };
+
     const ro = new ResizeObserver(() => {
       if (disposed || resizeFrame !== null) return;
       resizeFrame = requestAnimationFrame(() => {
         resizeFrame = null;
-        if (disposed || !fitRef.current || !termRef.current) return;
-        try {
-          fitRef.current.fit();
-        } catch {
-          // Ignore transient resize errors while unmounting
-          return;
-        }
-        if (!ptyReadyRef.current) return;
-        if (resizeTimer !== null) {
-          clearTimeout(resizeTimer);
-        }
-        resizeTimer = setTimeout(() => {
-          resizeTimer = null;
-          if (disposed || !termRef.current) return;
-          const { cols, rows } = readGridSize();
-          void api.ptyResize(paneId, cols, rows).catch(() => {});
-        }, 80);
+        refit();
       });
     });
+
+    // The packaged font arrives after the first measurement, and its letters may be wider.
+    void document.fonts?.load('13px "JetBrains Mono Variable"').then(
+      () => {
+        if (disposed) return;
+        // xterm measures a letter only when its font changes.
+        term.options.fontFamily = "monospace";
+        term.options.fontFamily = TERMINAL_FONT;
+        refit();
+      },
+      () => {}
+    );
     ro.observe(el);
 
     return () => {
@@ -467,7 +432,8 @@ export function TerminalPane({
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = xtermTheme(theme);
+      termRef.current.options.theme = terminalTheme(theme);
+      termRef.current.options.minimumContrastRatio = terminalContrast(theme);
     }
   }, [theme]);
 

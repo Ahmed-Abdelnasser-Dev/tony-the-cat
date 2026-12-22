@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalPane } from "./TerminalPane";
 import { resetAllShortcuts, setShortcutsEnabled } from "../lib/shortcutStore";
@@ -188,6 +188,26 @@ describe("TerminalPane startup and remount behavior", () => {
       disconnect() {}
       unobserve() {}
     } as unknown as typeof ResizeObserver;
+  });
+
+  it("measures again once the terminal font has loaded, and tells the program its new size", async () => {
+    let loaded: () => void = () => {};
+    const load = vi.fn(() => new Promise<void>((resolve) => (loaded = resolve)));
+    Object.defineProperty(document, "fonts", { configurable: true, value: { load } });
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({ started: true } as never);
+    try {
+      render(<TerminalPane paneId="p" focused theme="dark" />);
+      await waitFor(() => expect(api.ensurePtyStarted).toHaveBeenCalled());
+      await act(async () => {});
+      const before = fitSpy.mock.calls.length;
+      vi.mocked(api.ptyResize).mockClear();
+      await act(async () => loaded());
+      expect(load).toHaveBeenCalledWith('13px "JetBrains Mono Variable"');
+      expect(fitSpy.mock.calls.length).toBe(before + 1);
+      await waitFor(() => expect(api.ptyResize).toHaveBeenCalledWith("p", 80, 24));
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
   });
 
   it("delivers initial PTY output to the active terminal even under StrictMode double-mount", async () => {
