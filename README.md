@@ -16,13 +16,20 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 
 ## Keyboard Shortcuts
 
-- `Ctrl+K`: Open Command Palette
-- `Ctrl+B`: Toggle Sidebar
-- `Ctrl+Alt+[` / `]`: Previous / Next **Workspace**
-- `Ctrl+Alt+F`: Toggle Focus layout
-- `Ctrl+Alt+R`: Open System & Containers **Pane**
-- `Ctrl+S`: Save active file in Text Editor **Pane**
-- `F2`: Inline rename focused **Workspace** in Sidebar
+| Action | Works everywhere | Also works outside terminals and agents |
+|---|---|---|
+| Command palette | Ctrl+Shift+P | Ctrl+K |
+| Toggle sidebar | Ctrl+Shift+B | Ctrl+B |
+| Next / previous **Workspace** | Ctrl+Tab / Ctrl+Shift+Tab | |
+| Jump to **Workspace** 1-9 | Ctrl+Alt+1-9 | |
+| Focus **Pane** by direction | Ctrl+Alt+arrows | |
+| Next / previous **Pane** | Ctrl+Alt+] / Ctrl+Alt+[ | |
+| Tony usage | Ctrl+Alt+R | |
+| Focus layout | Ctrl+Alt+F | |
+
+Change, turn off or reset these in **Settings > Keyboard shortcuts**. `Ctrl+S` (save in the Text Editor **Pane**) and `F2` (rename a **Workspace** in the sidebar) are fixed.
+
+In a terminal or agent **Pane**, keys in the last column go to the agent. Click anything outside the **Panes** (top bar, sidebar, status bar) to give the keyboard to the **Cockpit**; press Esc or click a **Pane** to go back.
 
 ## Build & Run
 

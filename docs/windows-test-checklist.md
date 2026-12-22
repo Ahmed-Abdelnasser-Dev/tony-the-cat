@@ -64,6 +64,27 @@ Run this on the dual-boot Windows 11 against a CI-built artifact. Tick each item
 - [ ] Open a file with Windows line endings in the Text Editor, edit one line and save. Only that line shows as changed in `git diff`.
   Notes:
 
+## Shortcuts and keyboard owner
+
+Before starting, turn on the key log. It records only Tony's own shortcuts, never what you type. In PowerShell, set `$env:TONY_KEY_LOG = "1"`, then start the portable `tony-the-cat.exe` from the same window. If a check below fails, attach `%APPDATA%\tony-the-cat\key-log.txt` and note the time.
+
+Have three **Workspaces**, one with a Webpage **Pane**. Click inside the page before each check.
+
+- [ ] Tap Ctrl+Tab quickly, ten times: it switches **Workspace** every time.
+  Notes:
+- [ ] Hold Ctrl and press Tab twice: the list stays open and moves; releasing Ctrl opens the chosen **Workspace**. Ctrl+Shift+Tab moves backwards. Esc closes the list without switching.
+  Notes:
+- [ ] Ctrl+Tab also works while a page is still loading, on a page that failed to load, and on a page that was put to sleep and opened again.
+  Notes:
+- [ ] Click the title bar, top bar, sidebar and status bar in turn. Each time the **Pane** border loses its highlight, Ctrl+K opens the palette, and Esc then returns to the page.
+  Notes:
+- [ ] In an agent **Pane**, Ctrl+K and Ctrl+B reach the agent. Ctrl+Shift+P opens the palette.
+  Notes:
+- [ ] In Settings, change a shortcut, use it from inside a page, turn all shortcuts off, then reset them.
+  Notes:
+- [ ] On a keyboard layout with AltGr, type its characters (for example `@`, `{`, `[`, `\`) in a terminal, the editor and a web page. They all arrive, and no shortcut runs.
+  Notes:
+
 ## Portable
 
 - [ ] The portable exe launches from `C:\Users\<you>\Downloads\Tony The Cat\` (a folder with spaces).
