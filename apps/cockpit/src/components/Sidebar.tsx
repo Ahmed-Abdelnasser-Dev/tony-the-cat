@@ -35,6 +35,8 @@ import {
   WorkspaceStatusDot,
   type WorkspaceSortMode,
 } from "../lib/workspaceAppearance";
+import { markFor, useSessionMarks } from "../lib/agentStatus";
+import { StatusMark } from "./ui";
 
 export function PaneKindIcon({ kind }: { kind: PaneKind }) {
   if (kind.type === "agent") return <AgentBrandIcon agent={kind.agent} size={14} />;
@@ -89,6 +91,7 @@ export function Sidebar({
   onOpenSettings,
   asleepWorkspaceIds,
 }: SidebarProps) {
+  const marks = useSessionMarks();
   const [filterQuery, setFilterQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
@@ -913,23 +916,7 @@ export function Sidebar({
                                 >
                                   <PaneKindIcon kind={pane.kind} />
                                   <span className="min-w-0 flex-1 truncate">{pane.title}</span>
-                                  {pane.needs_attention ? (
-                                    <span
-                                      role="status"
-                                      aria-label="Needs attention"
-                                      title="Needs attention"
-                                      className="h-2 w-2 shrink-0 rounded-full"
-                                      style={{ background: "var(--color-status-warn)" }}
-                                    />
-                                  ) : pane.running ? (
-                                    <span
-                                      role="status"
-                                      aria-label="Running"
-                                      title="Running"
-                                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                      style={{ background: "var(--color-status-ok)" }}
-                                    />
-                                  ) : null}
+                                  <StatusMark status={markFor(pane, marks)} size={14} />
                                 </button>
                                 <button
                                   type="button"

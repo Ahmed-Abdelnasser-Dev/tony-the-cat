@@ -18,7 +18,6 @@ function mkWorkspace(id: string, name: string, paneCount = 1): DesktopWorkspace 
       kind: { type: "terminal", shell_id: null },
       cwd: null,
       running: false,
-      needs_attention: false,
     })),
   };
 }

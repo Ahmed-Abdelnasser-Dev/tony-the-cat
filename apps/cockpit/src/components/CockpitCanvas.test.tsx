@@ -48,7 +48,6 @@ function makePane(id: string, title: string, kind: DesktopPane["kind"]): Desktop
     kind,
     cwd: "/tmp/ws",
     running: false,
-    needs_attention: false,
   };
 }
 

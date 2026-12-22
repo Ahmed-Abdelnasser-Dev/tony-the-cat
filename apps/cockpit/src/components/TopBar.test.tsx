@@ -19,7 +19,6 @@ function makeWorkspace(overrides: Partial<DesktopWorkspace> = {}): DesktopWorksp
         kind: { type: "terminal", shell_id: null },
         cwd: "/home/dev/tony-the-cat",
         running: true,
-        needs_attention: false,
       },
       {
         id: "pane-2",
@@ -27,7 +26,6 @@ function makeWorkspace(overrides: Partial<DesktopWorkspace> = {}): DesktopWorksp
         kind: { type: "agent", agent: "claude" },
         cwd: "/home/dev/tony-the-cat",
         running: true,
-        needs_attention: false,
       },
     ],
     ...overrides,
@@ -208,7 +206,6 @@ describe("TopBar", () => {
           kind: { type: "agent", agent: "gemini" },
           cwd: "/home/dev/tony-the-cat",
           running: true,
-          needs_attention: false,
         },
       ],
     });

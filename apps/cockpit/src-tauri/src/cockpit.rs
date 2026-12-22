@@ -153,7 +153,6 @@ pub struct DesktopPane {
     pub kind: PaneKind,
     pub cwd: Option<PathBuf>,
     pub running: bool,
-    pub needs_attention: bool,
     /// Claude conversation id this Pane always resumes; `None` for every other Pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_session_id: Option<String>,
@@ -230,7 +229,6 @@ impl CockpitManager {
                         kind: PaneKind::from_core(&p.role, p.target.as_deref()),
                         cwd: p.cwd,
                         running: false,
-                        needs_attention: false,
                         agent_session_id: p.agent_session_id,
                     })
                     .collect();
@@ -285,7 +283,6 @@ impl CockpitManager {
                     kind: PaneKind::Terminal { shell_id: None },
                     cwd: Some(fallback_dir),
                     running: false,
-                    needs_attention: false,
                     agent_session_id: None,
                 }],
             });
@@ -406,7 +403,6 @@ impl CockpitManager {
                 kind: PaneKind::Terminal { shell_id: None },
                 cwd: Some(expanded),
                 running: false,
-                needs_attention: false,
                 agent_session_id: None,
             }],
         };
@@ -651,7 +647,6 @@ impl CockpitManager {
                 .iter_mut()
                 .find(|p| p.id == pid)
                 .expect("pane exists");
-            pane.needs_attention = false;
             let cloned = pane.clone();
             self.persist()?;
             return Ok((cloned, false));
@@ -670,7 +665,6 @@ impl CockpitManager {
             kind,
             cwd: Some(ws.root_dir.clone()),
             running: false,
-            needs_attention: false,
             agent_session_id: None,
         };
         ws.panes.push(pane.clone());
@@ -690,10 +684,9 @@ impl CockpitManager {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
             anyhow::bail!("workspace not found: {workspace_id}");
         };
-        let Some(pane) = ws.panes.iter_mut().find(|p| p.id == pane_id) else {
+        if !ws.panes.iter().any(|p| p.id == pane_id) {
             anyhow::bail!("pane not found: {pane_id}");
-        };
-        pane.needs_attention = false;
+        }
         ws.focused_pane_id = Some(pane_id.to_string());
         self.persist()
     }

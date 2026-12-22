@@ -19,6 +19,7 @@ import {
 } from "../lib/terminalShortcuts";
 import { classifyShortcut } from "../lib/shortcuts";
 import { getShortcutConfig } from "../lib/shortcutStore";
+import { noteStarted } from "../lib/agentStatus";
 import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
 import { ContextMenu } from "./ContextMenu";
 import { Notice, useNotice } from "./Notice";
@@ -324,6 +325,7 @@ export function TerminalPane({
         ptyReadyRef.current = true;
 
         if (typeof result === "object" && result !== null) {
+          if (result.started) noteStarted(paneId);
           if (result.started && result.restored_b64) {
             term.write(base64ToBytes(result.restored_b64));
             term.write(RESTORE_RESET);

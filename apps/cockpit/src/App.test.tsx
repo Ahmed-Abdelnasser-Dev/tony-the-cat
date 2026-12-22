@@ -62,7 +62,6 @@ function makePane(id: string, title: string, kind: DesktopPane["kind"] = { type:
     kind,
     cwd: "/tmp/ws",
     running: false,
-    needs_attention: false,
   };
 }
 
@@ -687,7 +686,6 @@ describe("App dynamic layout wiring", () => {
               kind: { type: "files" },
               cwd: null,
               running: false,
-              needs_attention: false,
             },
           ],
           focused_pane_id: "p-beta",
@@ -705,7 +703,6 @@ describe("App dynamic layout wiring", () => {
               kind: { type: "files" },
               cwd: null,
               running: false,
-              needs_attention: false,
             },
           ],
           focused_pane_id: "p-gamma",
@@ -766,7 +763,6 @@ describe("App dynamic layout wiring", () => {
               kind: { type: "files" },
               cwd: null,
               running: false,
-              needs_attention: false,
             },
           ],
           focused_pane_id: "p-beta",
@@ -802,7 +798,6 @@ describe("App dynamic layout wiring", () => {
               kind: { type: "files" },
               cwd: null,
               running: false,
-              needs_attention: false,
             },
             {
               id: "p2",
@@ -810,7 +805,6 @@ describe("App dynamic layout wiring", () => {
               kind: { type: "editor", file_path: "/tmp/alpha/README.md" },
               cwd: null,
               running: false,
-              needs_attention: false,
             },
           ],
           layout_tree: {

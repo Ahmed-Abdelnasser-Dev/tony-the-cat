@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Sidebar, type SidebarProps } from "./Sidebar";
+import { noteEnded, noteStarted } from "../lib/agentStatus";
 import type { DesktopWorkspace } from "../types";
 
 function makeWorkspaces(): DesktopWorkspace[] {
@@ -20,7 +21,6 @@ function makeWorkspaces(): DesktopWorkspace[] {
           kind: { type: "terminal", shell_id: null },
           cwd: "/home/dev/tony-the-cat",
           running: true,
-          needs_attention: false,
         },
         {
           id: "pane-2",
@@ -28,7 +28,6 @@ function makeWorkspaces(): DesktopWorkspace[] {
           kind: { type: "agent", agent: "claude" },
           cwd: "/home/dev/tony-the-cat",
           running: true,
-          needs_attention: true,
         },
       ],
     },
@@ -46,7 +45,6 @@ function makeWorkspaces(): DesktopWorkspace[] {
           kind: { type: "terminal", shell_id: null },
           cwd: "/home/dev/other",
           running: false,
-          needs_attention: false,
         },
       ],
     },
@@ -125,8 +123,10 @@ describe("Sidebar", () => {
       screen.getByRole("button", { name: "Workspace actions for tony-the-cat" })
     ).toBeInTheDocument();
 
-    expect(screen.getByLabelText("Running")).toBeInTheDocument();
-    expect(screen.getByLabelText("Needs attention")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "Running" })).toHaveLength(2);
+    act(() => noteEnded("pane-2", 1));
+    expect(screen.getByRole("img", { name: "Ended with an error" })).toBeInTheDocument();
+    act(() => noteStarted("pane-2"));
 
     await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
     await user.click(screen.getByRole("menuitem", { name: "Remove workspace" }));

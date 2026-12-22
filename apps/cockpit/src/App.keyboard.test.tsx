@@ -72,7 +72,6 @@ const terminal = (id: string): DesktopPane => ({
   kind: { type: "terminal", shell_id: null },
   cwd: "/tmp/ws",
   running: true,
-  needs_attention: false,
 });
 const webpage: DesktopPane = {
   ...terminal("web"),
@@ -413,7 +412,7 @@ describe("App keyboard owner", () => {
 it("a later change does not wake a sleeping Pane's running mark", async () => {
   vi.mocked(api.browserGetState).mockResolvedValue({ panes: {}, history_by_workspace: {} });
   await start([terminal("t1"), terminal("t2")]);
-  const running = () => screen.getAllByRole("status", { name: "Running" }).length;
+  const running = () => screen.getAllByRole("img", { name: "Running" }).length;
   const before = running();
   await emit("pane-slept", { pane_id: "t2" });
   expect(running()).toBe(before - 1);
@@ -421,4 +420,6 @@ it("a later change does not wake a sleeping Pane's running mark", async () => {
   fireEvent.click(screen.getByRole("menuitem", { name: /Move down/ }));
   await settle();
   expect(running()).toBe(before - 1);
+  await emit("pane-started", { pane_id: "t2" });
+  expect(running()).toBe(before);
 });

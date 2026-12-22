@@ -68,11 +68,11 @@ pub struct StatusBook {
 impl StatusBook {
     /// Reads live output. Saved history must never come here: its signals are old.
     pub fn read(&mut self, pane_id: &str, session: u64, data: &[u8]) -> Seen {
-        if let Some(p) = self.panes.get(pane_id)
-            && p.session == session
-            && p.unfinished.is_empty()
-            && !data.contains(&0x1b)
-        {
+        let quiet = match self.panes.get(pane_id) {
+            Some(p) => p.session == session && p.unfinished.is_empty(),
+            None => true,
+        };
+        if quiet && !data.contains(&0x1b) {
             return Seen::default();
         }
         let pane = self.panes.entry(pane_id.to_string()).or_default();
@@ -117,7 +117,19 @@ impl StatusBook {
                 }
             }
         }
-        Seen { answer, changed: pane.status() != before.as_ref() }
+        let changed = pane.status() != before.as_ref();
+        if pane.open.is_empty() && pane.unfinished.is_empty() {
+            self.panes.remove(pane_id);
+        }
+        Seen { answer, changed }
+    }
+
+    /// Drops questions of a Pane. True when its status changed.
+    pub fn clear_question(&mut self, pane_id: &str) -> bool {
+        let Some(pane) = self.panes.get_mut(pane_id) else { return false };
+        let before = pane.open.len();
+        pane.open.retain(|(_, s)| !matches!(s, AgentStatus::Blocked { .. }));
+        pane.open.len() != before
     }
 
     #[must_use]
@@ -296,7 +308,7 @@ mod tests {
         b.read("p", 1, b"\x1b]7501;state=blocked:msg=");
         for _ in 0..100 {
             b.read("p", 1, &[b'A'; 1000]);
-            assert!(b.panes["p"].unfinished.len() <= MAX_SIGNAL_BYTES);
+            assert!(b.panes.get("p").is_none_or(|p| p.unfinished.len() <= MAX_SIGNAL_BYTES));
         }
         assert_eq!(b.status("p"), None);
         assert_eq!(after(&mut b, b"\x1b]7501;state=done\x07"), Some(Done));
@@ -334,7 +346,26 @@ mod tests {
             assert_eq!(b.read("p", 1, text), Seen::default());
         }
         assert_eq!(b.status("p"), None);
-        assert!(b.panes["p"].unfinished.is_empty());
+        assert!(b.panes.is_empty(), "a Pane that says nothing costs nothing");
+    }
+
+    #[test]
+    fn status_is_gone_after_sleep_and_back_after_wake() {
+        let mut b = StatusBook::default();
+        b.read("p", 1, b"\x1b]7501;state=blocked:msg=aGk=\x07");
+        assert!(b.forget("p"), "sleep");
+        assert_eq!(b.status("p"), None);
+        b.read("p", 2, b"resumed\x1b]7501;state=blocked:msg=aGk=\x07");
+        assert_eq!(b.status("p"), asks("hi"));
+    }
+
+    #[test]
+    fn typing_in_a_shell_clears_a_question() {
+        let mut b = StatusBook::default();
+        b.read("p", 1, b"\x1b]7501;state=working\x07\x1b]7501;state=blocked:id=a\x07");
+        assert!(b.clear_question("p"));
+        assert_eq!(b.status("p"), Some(Working));
+        assert!(!b.clear_question("p"));
     }
 
     #[test]

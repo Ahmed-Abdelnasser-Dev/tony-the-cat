@@ -311,7 +311,6 @@ describe("TerminalPane startup and remount behavior", () => {
       kind: { type: "terminal", shell_id: null },
       cwd: "/tmp/ws",
       running: false,
-      needs_attention: false,
     };
     const p2: DesktopPane = {
       id: "pane-2",
@@ -319,7 +318,6 @@ describe("TerminalPane startup and remount behavior", () => {
       kind: { type: "agent", agent: "claude" },
       cwd: "/tmp/ws",
       running: false,
-      needs_attention: false,
     };
 
     const makeProps = (panes: DesktopPane[]): CockpitCanvasProps => {

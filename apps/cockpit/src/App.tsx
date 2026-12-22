@@ -43,6 +43,7 @@ import {
   type PaletteAction,
 } from "./components/Overlays";
 import { EditMenu } from "./components/EditMenu";
+import { startAgentStatus } from "./lib/agentStatus";
 import { TooltipHost } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -269,6 +270,8 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => startAgentStatus(), []);
+
   useEffect(() => {
     api
       .getBootstrapState()
@@ -282,7 +285,7 @@ export function App() {
       .catch(() => {});
 
     let unlistenMem: (() => void) | undefined;
-    let unlistenSlept: (() => void) | undefined;
+    const unlistenRunning: (() => void)[] = [];
     let memDisposed = false;
     void api
       .onMemoryState((p) => setAsleepWorkspaceIds(new Set(p.asleep_workspace_ids)))
@@ -291,29 +294,32 @@ export function App() {
         else unlistenMem = fn;
       })
       .catch(() => {});
-    void api
-      .onPaneSlept?.((p) => {
-        const prev = snapRef.current;
-        if (!prev) return;
-        commitSnap({
-          ...prev,
-          workspaces: prev.workspaces.map((ws) => ({
-            ...ws,
-            panes: ws.panes.map((pane) =>
-              pane.id === p.pane_id ? { ...pane, running: false } : pane
-            ),
-          })),
-        });
-      })
-      ?.then((fn) => {
-        if (memDisposed) fn();
-        else unlistenSlept = fn;
-      })
-      .catch(() => {});
+    const markRunning = (paneId: string, running: boolean) => {
+      const prev = snapRef.current;
+      if (!prev) return;
+      commitSnap({
+        ...prev,
+        workspaces: prev.workspaces.map((ws) => ({
+          ...ws,
+          panes: ws.panes.map((pane) => (pane.id === paneId ? { ...pane, running } : pane)),
+        })),
+      });
+    };
+    for (const listening of [
+      api.onPaneSlept?.((p) => markRunning(p.pane_id, false)),
+      api.onPaneStarted?.((p) => markRunning(p.pane_id, true)),
+    ]) {
+      void listening
+        ?.then((fn) => {
+          if (memDisposed) fn();
+          else unlistenRunning.push(fn);
+        })
+        .catch(() => {});
+    }
     return () => {
       memDisposed = true;
       unlistenMem?.();
-      unlistenSlept?.();
+      unlistenRunning.forEach((stop) => stop());
       if (persistTimerRef.current !== null) {
         clearTimeout(persistTimerRef.current);
         persistTimerRef.current = null;
