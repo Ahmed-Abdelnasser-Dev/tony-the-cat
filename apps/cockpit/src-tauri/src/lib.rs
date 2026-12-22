@@ -1,5 +1,6 @@
 pub mod cockpit;
 pub mod external_url;
+pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
 pub mod browser_store;

@@ -115,7 +115,7 @@ Tony answers the question. It changes no Claude or Codex settings and adds no st
 - The status goes away when the session ends, restarts or sleeps. It is not saved.
 - **Any program can print this signal,** so it is treated as text only: question text is cut to 200 characters, control characters are removed, and it can never run or click anything.
 - Agents that send nothing show "Running", as now. No guessing from their output.
-- **Not confirmed:** Codex was seen sending idle and its start-up question. Its working, done and later approval signals were not seen, because the test ended first. The first task checks this. If Codex sends less, it shows less.
+- **Checked during the build** with `scripts/agent-status-probe.py`: Codex sends idle, working, done and its start-up question. It did not ask for an approval in that run, so that one signal has not been seen; if Codex does not send it, the session keeps showing "Working".
 - The format is not published anywhere I could find. If it changes, statuses fall back to "Running" and nothing else breaks.
 
 ## 4. Tony the cat
