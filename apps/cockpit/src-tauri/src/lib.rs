@@ -1336,9 +1336,17 @@ pub fn run() {
             park_workspace_idle,
             deactivate_workspace,
             set_workspace_keep_awake,
+            graphics::graphics_ready,
+            graphics::get_graphics,
+            graphics::set_graphics,
         ])
-        .run(tauri::generate_context!())
-        .expect("error running Tony The Cat desktop cockpit");
+        .build(tauri::generate_context!())
+        .expect("error running Tony The Cat desktop cockpit")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                graphics::closed_normally();
+            }
+        });
 }
 
 #[cfg(test)]

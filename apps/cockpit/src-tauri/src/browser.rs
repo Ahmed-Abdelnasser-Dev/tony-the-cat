@@ -577,6 +577,7 @@ fn create<R: Runtime>(
     let window = app
         .get_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
+    crate::graphics::watch_first_page();
     let label = label_for(pane_id, tab_id);
     let caps = Arc::new(NavCaps::default());
 

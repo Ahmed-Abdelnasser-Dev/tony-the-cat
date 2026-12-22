@@ -3,7 +3,9 @@ import { getVersion } from "@tauri-apps/api/app";
 import pkg from "../../package.json";
 import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import { Folder, FolderOpen, Search, Settings, Terminal, X } from "lucide-react";
+import { api } from "../types";
 import type {
+  GraphicsState,
   AgentKind,
   DesktopWorkspace,
   FolderSuggestion,
@@ -815,6 +817,55 @@ export function AppsModal({
   );
 }
 
+/** Shown only on machines where Tony decides whether to use the graphics card. */
+function GraphicsSetting() {
+  const [state, setState] = useState<GraphicsState | null>(null);
+  const noteId = useId();
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getGraphics()
+      .then((s) => {
+        if (active) setState(s);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!state?.available) return null;
+  const change = (on: boolean) => {
+    const before = state;
+    setState({ ...state, on, failed: false });
+    void api.setGraphics(on).catch(() => setState(before));
+  };
+
+  return (
+    <label className="flex items-center justify-between py-2">
+      <span className="text-[13px]">
+        Use the graphics card
+        <span
+          id={noteId}
+          className="block text-[12px]"
+          style={{ color: "var(--color-text-muted)" }}
+        >
+          {state.failed
+            ? "Turned off because Tony did not start properly last time."
+            : "Changes apply the next time Tony starts."}
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        aria-describedby={noteId}
+        checked={state.on}
+        onChange={(e) => change(e.target.checked)}
+      />
+    </label>
+  );
+}
+
 export function SettingsModal({
   open,
   theme,
@@ -904,6 +955,7 @@ export function SettingsModal({
             onChange={(e) => setCopyOnSelect(e.target.checked)}
           />
         </label>
+        <GraphicsSetting />
         <ShortcutSettings />
         <div
           className="flex items-center justify-between py-2"

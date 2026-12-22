@@ -81,14 +81,22 @@ class Tony:
     def type_in_terminal(self, pane, text):
         self.invoke("pty_write", paneId=pane, dataB64=base64.b64encode(text.encode()).decode())
 
-    def picture(self, path):
-        Path(path).write_bytes(base64.b64decode(self.call("GET", f"{self.base}/screenshot")))
+    def web_processes(self):
+        found = set()
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                try:
+                    raw = Path(f"/proc/{entry}/stat").read_text()
+                except OSError:
+                    continue
+                if "(WebKitWebProc" in raw and int(raw[raw.rindex(")") + 2 :].split()[1]) == self.pid:
+                    found.add(int(entry))
+        return found
 
     def close(self):
         os.killpg(self.driver.pid, signal.SIGTERM)
-        for pid in (self.pid,):
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+        try:
+            os.kill(self.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         self.driver.wait(5)

@@ -328,6 +328,14 @@ export interface DraftLoad {
   file_changed: boolean;
 }
 
+/** Whether Tony draws with the graphics card the next time he starts. */
+export interface GraphicsState {
+  available: boolean;
+  on: boolean;
+  /** Turned off because a start did not finish. */
+  failed: boolean;
+}
+
 export const api = {
   /** Something the user should know from before the window opened. Returned once. */
   takeStartupNotice: () => invoke<string | null>("take_startup_notice"),
@@ -498,6 +506,9 @@ export const api = {
   setWorkspaceKeepAwake: (workspaceId: string, keepAwake: boolean) =>
     invoke<BootstrapSnapshot>("set_workspace_keep_awake", { workspaceId, keepAwake }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  graphicsReady: () => invoke<void>("graphics_ready"),
+  getGraphics: () => invoke<GraphicsState>("get_graphics"),
+  setGraphics: (on: boolean) => invoke<void>("set_graphics", { on }),
   getTelemetry: () => invoke<TelemetrySnapshot>("get_telemetry"),
   startContainer: (idOrName: string) =>
     invoke<TelemetrySnapshot>("start_container", { idOrName }),

@@ -76,6 +76,8 @@ import { appWindow } from "./lib/window";
 
 /** Moving the keyboard from a web page to the main UI blurs the window for a moment. */
 const FOCUS_HANDOVER_MS = 300;
+/** How long the window must stay up before a start with the graphics card counts as working. */
+const GRAPHICS_SETTLE_MS = 10_000;
 
 interface SwitcherState {
   open: boolean;
@@ -251,6 +253,20 @@ export function App() {
     }
     localStorage.setItem("cockpit-theme", theme);
   }, [theme]);
+
+  // The window has drawn and stayed up: this start with the graphics card worked.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        timer = setTimeout(() => void api.graphicsReady().catch(() => {}), GRAPHICS_SETTLE_MS);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     api

@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import long_session  # noqa: E402
+import screen  # noqa: E402
+import stability  # noqa: E402
 from driver import Tony, free_port  # noqa: E402
 
 GRAPHICS_VAR = "WEBKIT_DISABLE_DMABUF_RENDERER"
@@ -82,7 +84,7 @@ def workspace(index, home, port):
     lines = ["[[workspaces]]", f'id = "{ws}"', f'name = "{ws}"', f'root_dir = "{home}"', 'layout = "split70_30"']
     for n in range(3):
         role, target = "shell", "bash"
-        if index == 3 and n == 1:
+        if (index, n) in ((3, 1), (4, 1), (4, 2)):
             role, target = "browser", f"http://127.0.0.1:{port}/start"
         folder = home / ("busy" if n == 0 else "quiet")
         lines += ["[[workspaces.panes]]", f'id = "{ws}-pane-{n}"', f'title = "Pane {n}"',
@@ -96,7 +98,7 @@ def prepare(root, scenario, port):
         (home / folder).mkdir(parents=True)
     config = root / "config" / "tony-the-cat"
     config.mkdir(parents=True)
-    text = 'active_workspace_id = "perf-0"\n\n' + "\n\n".join(workspace(i, home, port) for i in range(4))
+    text = 'active_workspace_id = "perf-0"\n\n' + "\n\n".join(workspace(i, home, port) for i in range(5))
     (config / "workspaces.toml").write_text(text + "\n")
     busy = "" if scenario == "idle" else f'[ "$PWD" = "{home}/busy" ] && {sys.executable} {HERE}/replay.py\n'
     (home / ".bash_profile").write_text("PS1='$ '\n" + busy)
@@ -151,13 +153,20 @@ def inside(args):
     app = Tony(args.app, environment(root, args.graphics))
     try:
         app.wait_for("return document.body.innerText.includes('perf-0')", seconds=15)
-        result = long_session.run(
-            app, args.port, memory, summary, args.only, args.rounds) if args.scenario == "long" else steady(app)
+        if args.scale != "1":
+            app.run("""[...document.querySelectorAll('button')]
+                .find((b) => /^maximi[sz]e/i.test(b.ariaLabel ?? '')).click()""")
+        if args.scenario == "long":
+            result = long_session.run(app, args.port, memory, summary, args.only, args.rounds)
+        elif args.scenario == "stable":
+            result = stability.run(app, args.port, args.minutes)
+        else:
+            result = steady(app)
         if args.shot:
-            app.picture(args.shot)
+            screen.save(args.shot, screen.capture())
     except Exception:
         if args.shot:
-            app.picture(args.shot)
+            screen.save(args.shot, screen.capture())
         raise
     finally:
         app.close()
@@ -167,12 +176,15 @@ def inside(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", required=True)
-    p.add_argument("--scenario", choices=["idle", "busy", "long"], required=True)
+    p.add_argument("--scenario", choices=["idle", "busy", "long", "stable"], required=True)
     p.add_argument("--graphics", choices=["on", "off", "auto"], default="auto")
+    p.add_argument("--size", default="1600x900", help="size of the hidden display")
+    p.add_argument("--scale", default="1", help="its scale; the window is maximized when this is given")
     p.add_argument("--out")
     p.add_argument("--shot", help="save a picture of the window here")
     p.add_argument("--only", choices=list(long_session.ACTIVITIES), help="long only: repeat one activity")
     p.add_argument("--rounds", type=int, default=1, help="long only: how often to repeat it")
+    p.add_argument("--minutes", type=float, default=0.5, help="stable only: how long to go on")
     p.add_argument("--root", help=argparse.SUPPRESS)
     p.add_argument("--port", type=int, help=argparse.SUPPRESS)
     args = p.parse_args()
@@ -182,19 +194,21 @@ def main():
     root = Path(tempfile.mkdtemp(prefix="tony-perf-"))
     try:
         port = free_port()
+        width, height = args.size.split("x")
         prepare(root, args.scenario, port)
         inner = [sys.executable, str(Path(__file__).resolve()), "--root", str(root), "--app",
-                 str(Path(args.app).resolve()), "--scenario", args.scenario, "--graphics", args.graphics, "--port", str(port)]
-        inner += ["--rounds", str(args.rounds)] + (["--only", args.only] if args.only else [])
+                 str(Path(args.app).resolve()), "--scenario", args.scenario, "--graphics", args.graphics, "--port", str(port), "--scale", args.scale]
+        inner += ["--rounds", str(args.rounds), "--minutes", str(args.minutes)] + (["--only", args.only] if args.only else [])
         if args.shot:
             inner += ["--shot", str(Path(args.shot).resolve())]
-        cmd = ["dbus-run-session", "--", "kwin_wayland", "--virtual", "--width", "1600", "--height", "900",
+        cmd = ["dbus-run-session", "--", "kwin_wayland", "--virtual", "--width", width, "--height", height, "--scale", args.scale,
                "--socket", f"tony-perf-{os.getpid()}", "--no-lockscreen", "--exit-with-session", shlex.join(inner)]
         # Output goes to a file: services started on the private bus would hold a pipe open.
         with (root / "display.log").open("w") as log:
-            display = subprocess.Popen(cmd, stdout=log, stderr=log, start_new_session=True)
+            display = subprocess.Popen(cmd, stdout=log, stderr=log, start_new_session=True,
+                                       env={**os.environ, "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1"})
             try:
-                display.wait(150)
+                display.wait(150 + args.minutes * 60)
             finally:
                 try:
                     os.killpg(display.pid, signal.SIGKILL)

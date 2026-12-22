@@ -14,8 +14,15 @@ BURST_SECONDS = 900
 
 
 class Page(BaseHTTPRequestHandler):
+    colors = {}
+
     def do_GET(self):
-        body = f"<title>{self.path}</title><h1>{self.path}</h1>{'<p>text</p>' * 400}".encode()
+        name = self.path.strip("/")
+        style = ""
+        if name in self.colors:
+            style = f"<style>body{{background:rgb{self.colors[name]}}}b{{position:absolute;animation:a 2s infinite}}" \
+                    "@keyframes a{to{transform:translateX(200px)}}</style><b>moving</b>"
+        body = f"<title>{self.path}</title>{style}<h1>{self.path}</h1>{'<p>text</p>' * 400}".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -33,8 +40,25 @@ def flood(app, pane):
                  seconds=25)
 
 
-def click(app, label):
-    app.wait_for("const b = document.querySelector(`[aria-label^='${arguments[0]}']`); b?.click(); return !!b", label)
+def serve(port, colors=None):
+    Page.colors = colors or {}
+    server = ThreadingHTTPServer(("127.0.0.1", port), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def click(app, label, area="body"):
+    app.wait_for("""const b = document.querySelector(`${arguments[1]} [aria-label^='${arguments[0]}']`);
+        b?.click(); return !!b""", label, area)
+
+
+def type_address(app, url, area="body"):
+    app.wait_for("""const i = document.querySelector(arguments[1] + ' [aria-label="Page URL"]');
+        if (!i) return false;
+        if (i.value === arguments[0]) return true;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, arguments[0]);
+        i.dispatchEvent(new Event('input', { bubbles: true }));
+        return false""", url, area)
+    app.run("""document.querySelector(arguments[0] + ' [aria-label="Page URL"]').form.requestSubmit()""", area)
 
 
 def open_and_close_tab(app, port, n):
@@ -43,14 +67,7 @@ def open_and_close_tab(app, port, n):
     click(app, "New tab")
     app.wait_for(f"{count} > arguments[0]", before)
     time.sleep(0.2)  # the new tab clears the address field once
-    url = f"http://127.0.0.1:{port}/tab-{n}"
-    app.wait_for("""const i = document.querySelector('[aria-label="Page URL"]');
-        if (!i) return false;
-        if (i.value === arguments[0]) return true;
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, arguments[0]);
-        i.dispatchEvent(new Event('input', { bubbles: true }));
-        return false""", url)
-    app.run("""document.querySelector('[aria-label="Page URL"]').form.requestSubmit()""")
+    type_address(app, f"http://127.0.0.1:{port}/tab-{n}")
     title = f"Close tab /tab-{n}"
     app.wait_for("return !!document.querySelector(`[aria-label='${arguments[0]}']`)", title)
     click(app, title)
@@ -91,8 +108,7 @@ def settled(app, memory):
 
 
 def run(app, port, memory, summary, only=None, rounds=1):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Page)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    serve(port)
     # Everything that has a limit is filled once first, so only real growth is counted.
     visit_all(app)
     open_and_close_tab(app, port, 100)
