@@ -38,7 +38,7 @@ export function getShortcutLabels(platform: TerminalPlatform): ShortcutLabels {
 export type KeyEventLike = Pick<
   KeyboardEvent,
   "type" | "key" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey"
-> & { code?: string };
+> & { code?: string; getModifierState?: (key: string) => boolean };
 
 /**
  * Classifies a terminal keyboard event into a clipboard/selection action or passthrough.
