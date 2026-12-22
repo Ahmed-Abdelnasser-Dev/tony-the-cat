@@ -147,6 +147,7 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       const { unmount } = render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await waitFor(() => expect(editor).toHaveValue("a"));
       await user.type(editor, "xyz");
       unmount();
       expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "axyz", "v1");
@@ -158,6 +159,7 @@ describe("PaneViews", () => {
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await waitFor(() => expect(editor).toHaveValue("a"));
       await user.type(editor, "b");
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
@@ -319,7 +321,7 @@ describe("PaneViews", () => {
 
     render(<TextEditorView workspaceId="ws1" filePath="/tmp/note.md" onDirtyChange={onDirtyChange} />);
     const editor = await screen.findByRole("textbox", { name: "File editor" });
-    expect(editor).toHaveValue("initial");
+    await waitFor(() => expect(editor).toHaveValue("initial"));
 
     await user.type(editor, " edited");
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
