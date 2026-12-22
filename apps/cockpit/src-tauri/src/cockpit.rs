@@ -1227,7 +1227,9 @@ mod agent_spawn_tests {
 
     #[test]
     fn terminal_path_contains_resolver_discovery_directories() {
-        let discovered = PathBuf::from(r"C:\Users\Jane\.opencode\bin");
+        // A real path of this platform: `:` separates PATH entries on Linux.
+        let dir = tempfile::tempdir().unwrap();
+        let discovered = dir.path().join(".opencode").join("bin");
         let resolver = SystemToolResolver::with_paths_and_env(
             vec![discovered.clone()],
             HashMap::new(),
