@@ -14,7 +14,8 @@ Delivery is staged. Stage 1 (this ADR's scope): the Resource contract and policy
 
 ## Consequences
 
-- A browser webview no longer lives as long as its Pane: hidden tabs are frozen after 5 s and closed after about 30 min hidden (halved in an inactive Workspace, scaled by measured cost), then recreated at the saved URL when shown. A frozen tab is thawed before it is shown; a tab hidden under 5 s is never touched.
+- A browser webview no longer lives as long as its Pane: hidden tabs are frozen after 5 s and closed after about 10 min hidden (halved in an inactive Workspace, scaled by measured cost), or sooner when more than three are hidden, then recreated at the saved URL when shown. A frozen tab is thawed before it is shown; a tab hidden under 5 s is never touched.
+- A hidden tab that holds typed text stays awake, so a page that never empties its fields can stay loaded until it is shown and emptied, or closed. Text in an embedded page cannot be seen, so a page whose embedded page had the keyboard counts as holding text.
 - Unsaved editor text is kept as a draft under `<config_dir>/tony-the-cat/drafts/` and is never written over the real file.
 - Terminal history survives Workspace switches and restarts: 2 MiB in memory per Pane, plus a file under `terminal-history/` that compacts to the last 4 MiB once it exceeds 8 MiB.
 - On Linux there is no freeze (WebKitGTK has no suspend API); tabs go from Awake straight to Asleep.
