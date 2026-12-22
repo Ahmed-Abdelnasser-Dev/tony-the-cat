@@ -18,6 +18,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { hasRelevantMutation } from "../lib/relevantMutation";
 import {
   DEFAULT_BROWSER_HOME_URL,
   classifyUrlTrust,
@@ -400,7 +401,7 @@ export function WebpageView({
               if (!nextIds.has(oldTab.id) && createdTabsRef.current.has(oldTab.id)) {
                 closedTabsRef.current.add(oldTab.id);
                 createdTabsRef.current.delete(oldTab.id);
-                void enqueueNative(() => api.browserHide?.(paneId, oldTab.id));
+                void enqueueNative(() => api.browserHide?.(paneId, oldTab.id, false));
                 void enqueueNative(() => api.browserCloseTab?.(paneId, oldTab.id));
               }
             }
@@ -731,6 +732,7 @@ export function WebpageView({
     let frame = 0;
     let disposed = false;
     let shown = false;
+    let coveredOnly = false;
     let lastKey = "";
     let lastCoveringKind: "layout" | "overlay" | null = null;
 
@@ -783,17 +785,21 @@ export function WebpageView({
       const covered = nextCoveringKind !== null;
       const targetUrl = activeUrlRef.current;
       const hasErr = activeErrorRef.current !== null;
-      const visible =
-        targetUrl !== null && !hasErr && !covered && clippedWidth >= 2 && clippedHeight >= 2;
+      const inView =
+        targetUrl !== null && !hasErr && clippedWidth >= 2 && clippedHeight >= 2;
+      const visible = inView && !covered;
 
       if (!visible) {
-        if (shown) {
+        // Told twice when a covered page then goes away for real: only that starts its hidden time.
+        if (shown || (coveredOnly && !inView)) {
+          const stillInUse = inView;
           shown = false;
+          coveredOnly = stillInUse;
           lastKey = "";
           void enqueueNative(
             () => {
               if (disposed || closedTabsRef.current.has(tabId)) return;
-              return api.browserHide(paneId, tabId);
+              return api.browserHide(paneId, tabId, stillInUse);
             },
             handleVisibilityError
           );
@@ -803,6 +809,7 @@ export function WebpageView({
         const key = `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
         if (!shown) {
           shown = true;
+          coveredOnly = false;
           lastKey = key;
           void enqueueNative(
             () => {
@@ -866,7 +873,11 @@ export function WebpageView({
     }
 
     const mo =
-      typeof MutationObserver === "function" ? new MutationObserver(scheduleSync) : null;
+      typeof MutationObserver === "function"
+        ? new MutationObserver((records) => {
+            if (hasRelevantMutation(records)) scheduleSync();
+          })
+        : null;
     if (mo && document.body) {
       mo.observe(document.body, {
         childList: true,
@@ -893,7 +904,7 @@ export function WebpageView({
       if (createdTabsRef.current.has(tabId) && !closedTabsRef.current.has(tabId)) {
         void enqueueNative(() => {
           if (closedTabsRef.current.has(tabId)) return;
-          return api.browserHide(paneId, tabId);
+          return api.browserHide(paneId, tabId, false);
         });
       }
     };
@@ -1204,7 +1215,7 @@ export function WebpageView({
 
       if (currentTabs.length === 1) {
         // Last-tab reset invariant: keep pane open with a fresh Quick-Jump New Tab.
-        void enqueueNative(() => api.browserHide?.(paneId, tabId));
+        void enqueueNative(() => api.browserHide?.(paneId, tabId, false));
         void enqueueNative(() => api.browserCloseTab?.(paneId, tabId));
         const resetTab = createNewTabState(DEFAULT_BROWSER_HOME_URL);
         const nextTabs = [resetTab];

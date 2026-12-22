@@ -75,6 +75,10 @@ pub struct Policy {
     pub cheap_sleep_after: Duration,
     pub resumable_sleep_after: Duration,
     pub wake_grace: Duration,
+    /// Hidden browser tabs that may stay loaded; past this the one hidden longest sleeps.
+    pub max_hidden_tabs: usize,
+    /// The limit never takes a tab hidden for less than this: the user may come right back.
+    pub limit_grace: Duration,
     pub reference_bytes: u64,
 }
 
@@ -82,9 +86,11 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             freeze_after: Duration::from_secs(5),
-            cheap_sleep_after: Duration::from_secs(30 * 60),
+            cheap_sleep_after: Duration::from_secs(10 * 60),
             resumable_sleep_after: Duration::from_secs(60 * 60),
             wake_grace: Duration::from_secs(2 * 60),
+            max_hidden_tabs: 3,
+            limit_grace: Duration::from_secs(30),
             reference_bytes: 300 * MIB,
         }
     }
@@ -96,7 +102,8 @@ pub fn loss_class(kind: ResourceKind, s: &Signals) -> LossClass {
     }
     match kind {
         ResourceKind::BrowserTab => {
-            if s.audio {
+            // `dirty`: the page holds text the user typed.
+            if s.audio || s.dirty {
                 LossClass::NeverAuto
             } else {
                 LossClass::Cheap
@@ -146,6 +153,41 @@ fn scaled(base: Duration, policy: &Policy, s: &Signals) -> Duration {
     base.mul_f64(cost * ws)
 }
 
+fn in_wake_grace(policy: &Policy, s: &Signals, now: Instant) -> bool {
+    s.woken_at
+        .is_some_and(|w| now.saturating_duration_since(w) < policy.wake_grace)
+}
+
+/// The tabs hidden longest, as many as it takes to get back to the limit. Tabs that already
+/// `sleep` for another reason, and those that may never sleep, do not count.
+fn tabs_over_limit(
+    policy: &Policy,
+    resources: &[ResourceSnapshot],
+    sleeps: &[(u8, ResourceId)],
+    now: Instant,
+) -> Vec<ResourceId> {
+    let mut hidden: Vec<&ResourceSnapshot> = resources
+        .iter()
+        .filter(|r| {
+            r.kind == ResourceKind::BrowserTab
+                && r.state != LifecycleState::Asleep
+                && !r.signals.visible
+                && loss_class(r.kind, &r.signals) != LossClass::NeverAuto
+                && !sleeps.iter().any(|(_, id)| *id == r.id)
+        })
+        .collect();
+    let excess = hidden.len().saturating_sub(policy.max_hidden_tabs);
+    hidden.retain(|r| {
+        let just_hidden = r
+            .signals
+            .hidden_since
+            .is_some_and(|h| now.saturating_duration_since(h) < policy.limit_grace);
+        !just_hidden && !in_wake_grace(policy, &r.signals, now)
+    });
+    hidden.sort_by_key(|r| r.signals.hidden_since); // never shown comes first
+    hidden.into_iter().take(excess).map(|r| r.id.clone()).collect()
+}
+
 pub fn decide(policy: &Policy, resources: &[ResourceSnapshot], now: Instant) -> Vec<Action> {
     let mut freezes = Vec::new();
     let mut sleeps: Vec<(u8, ResourceId)> = Vec::new();
@@ -156,10 +198,8 @@ pub fn decide(policy: &Policy, resources: &[ResourceSnapshot], now: Instant) -> 
         if s.visible || class == LossClass::NeverAuto || r.state == LifecycleState::Asleep {
             continue;
         }
-        if let Some(w) = s.woken_at {
-            if now.saturating_duration_since(w) < policy.wake_grace {
-                continue;
-            }
+        if in_wake_grace(policy, s, now) {
+            continue;
         }
         // Never shown (no hidden_since) counts as hidden forever.
         let hidden_for = s
@@ -194,6 +234,11 @@ pub fn decide(policy: &Policy, resources: &[ResourceSnapshot], now: Instant) -> 
             }
             LossClass::NeverAuto => unreachable!("filtered above"),
         }
+    }
+
+    for id in tabs_over_limit(policy, resources, &sleeps, now) {
+        freezes.retain(|f| *f != Action::Freeze(id.clone()));
+        sleeps.push((sleep_rank(ResourceKind::BrowserTab), id));
     }
 
     sleeps.sort_by_key(|(rank, _)| *rank); // stable
@@ -285,19 +330,21 @@ mod tests {
     #[test]
     fn tab_sleeps_after_cheap_threshold() {
         let n = now();
-        let r = snap(ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 31 * MIN));
+        let r = snap(ResourceKind::BrowserTab, LifecycleState::Frozen, hidden(n, 9 * MIN));
+        assert_eq!(run(&[r], n), vec![]);
+        let r = snap(ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 11 * MIN));
         assert_eq!(run(&[r], n), vec![Action::Sleep(id("p"))]);
     }
 
     #[test]
     fn inactive_workspace_halves_cheap_threshold() {
         let n = now();
-        let mut s = hidden(n, 16 * MIN);
+        let mut s = hidden(n, 6 * MIN);
         s.workspace_active = false;
         let r = snap(ResourceKind::BrowserTab, LifecycleState::Awake, s);
         assert_eq!(run(&[r], n), vec![Action::Sleep(id("p"))]);
 
-        let r = snap(ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 16 * MIN));
+        let r = snap(ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 6 * MIN));
         assert_eq!(run(&[r], n), vec![Action::Freeze(id("p"))]);
     }
 
@@ -361,7 +408,7 @@ mod tests {
         let n = now();
         let res = [
             snap_id("agent", ResourceKind::Agent, LifecycleState::Awake, hidden(n, 2 * 3600)),
-            snap_id("tab-sleep", ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 31 * MIN)),
+            snap_id("tab-sleep", ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 11 * MIN)),
             snap_id("tab-freeze", ResourceKind::BrowserTab, LifecycleState::Awake, hidden(n, 6)),
             snap_id("files", ResourceKind::Files, LifecycleState::Awake, hidden(n, 60)),
         ];
@@ -374,6 +421,87 @@ mod tests {
                 Action::Sleep(id("agent")),
             ]
         );
+    }
+
+    fn tab(n: &str, state: LifecycleState, signals: Signals) -> ResourceSnapshot {
+        snap_id(n, ResourceKind::BrowserTab, state, signals)
+    }
+
+    /// Three tabs hidden for 1, 2 and 3 minutes, already frozen.
+    fn three_hidden(n: Instant) -> Vec<ResourceSnapshot> {
+        [("a", 3), ("b", 1), ("c", 2)]
+            .map(|(name, min)| tab(name, LifecycleState::Frozen, hidden(n, min * MIN)))
+            .to_vec()
+    }
+
+    #[test]
+    fn three_hidden_tabs_stay() {
+        let n = now();
+        assert_eq!(run(&three_hidden(n), n), vec![]);
+    }
+
+    #[test]
+    fn with_four_the_one_hidden_longest_sleeps() {
+        let n = now();
+        let mut res = three_hidden(n);
+        res.push(tab("d", LifecycleState::Awake, hidden(n, 2)));
+        assert_eq!(run(&res, n), vec![Action::Sleep(id("a"))]);
+        res.push(tab("never-shown", LifecycleState::Awake, Signals { hidden_since: None, ..hidden(n, 0) }));
+        res[4].signals.woken_at = Some(n);
+        assert_eq!(
+            run(&res, n),
+            vec![Action::Sleep(id("a")), Action::Sleep(id("c"))],
+            "a tab in its wake grace counts, but is not slept"
+        );
+    }
+
+    #[test]
+    fn the_limit_never_takes_a_tab_that_was_just_hidden() {
+        let n = now();
+        let four = |secs| ["w", "x", "y", "z"].map(|name| tab(name, LifecycleState::Frozen, hidden(n, secs)));
+        assert_eq!(run(&four(29), n), vec![], "a quick look at another Workspace");
+        assert_eq!(run(&four(31), n).len(), 1);
+    }
+
+    #[test]
+    fn tabs_that_may_not_sleep_are_not_counted() {
+        let n = now();
+        let visible = Signals { visible: true, ..hidden(n, 9 * MIN) };
+        let audio = Signals { audio: true, ..hidden(n, 9 * MIN) };
+        let pinned = Signals { pinned: true, ..hidden(n, 9 * MIN) };
+        for signals in [visible, audio, pinned] {
+            let mut res = three_hidden(n);
+            res.push(tab("d", LifecycleState::Awake, signals));
+            assert_eq!(run(&res, n), vec![]);
+        }
+        let mut res = three_hidden(n);
+        res.push(tab("d", LifecycleState::Asleep, hidden(n, 9 * MIN)));
+        assert_eq!(run(&res, n), vec![]);
+    }
+
+    #[test]
+    fn a_tab_holding_typed_text_never_sleeps_and_is_not_counted() {
+        let n = now();
+        let typed = Signals { dirty: true, ..hidden(n, 10 * 3600) };
+        assert_eq!(loss_class(ResourceKind::BrowserTab, &typed), LossClass::NeverAuto);
+        let mut res = three_hidden(n);
+        res.push(tab("typed", LifecycleState::Awake, typed));
+        assert_eq!(run(&res, n), vec![]);
+    }
+
+    #[test]
+    fn a_tab_gets_one_action_per_decision() {
+        let n = now();
+        // "old" sleeps because of its time, which already brings the count down to three.
+        let mut res = three_hidden(n);
+        res.push(tab("old", LifecycleState::Awake, hidden(n, 11 * MIN)));
+        assert_eq!(run(&res, n), vec![Action::Sleep(id("old"))]);
+        // "x" could be frozen, but it is one too many: it only sleeps.
+        let res = ["w", "x", "y", "z"].map(|name| {
+            let secs = if name == "x" { 60 } else { 2 };
+            tab(name, LifecycleState::Awake, hidden(n, secs))
+        });
+        assert_eq!(run(&res, n), vec![Action::Sleep(id("x"))]);
     }
 
     #[test]

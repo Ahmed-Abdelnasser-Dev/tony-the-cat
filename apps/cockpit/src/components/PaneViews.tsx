@@ -7,10 +7,10 @@ import {
   type DirEntryItem,
   type DraftLoad,
   type LineEnding,
-  type TelemetrySnapshot,
   type TextFile,
   type TonyUsage,
 } from "../types";
+import { useTelemetry } from "../lib/telemetryStore";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { Notice, useNotice } from "./Notice";
 import { PcStrip, UsageTree } from "./TonyUsage";
@@ -638,17 +638,16 @@ const SYSTEM_POLL_MS = 3000;
 
 export function SystemView({
   workspaceId,
-  telemetry,
   focused = false,
   focusRequestSeq = 0,
   onOpenUsage,
 }: {
   workspaceId: string;
-  telemetry: TelemetrySnapshot | null;
   focused?: boolean;
   focusRequestSeq?: number;
   onOpenUsage: () => void;
 }) {
+  const telemetry = useTelemetry(true);
   const [usage, setUsage] = useState<TonyUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);

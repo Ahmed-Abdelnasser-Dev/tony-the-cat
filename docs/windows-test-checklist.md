@@ -52,6 +52,19 @@ Run this on the dual-boot Windows 11 against a CI-built artifact. Tick each item
 - [ ] After opening a URL externally, no `cmd` or PowerShell window flashes.
   Notes:
 
+## Speed and memory
+
+- [ ] In PowerShell run `1..200000 | % { "line $_" }`: it stays smooth, Ctrl+C stops it at once, and the last lines are in order.
+  Notes:
+- [ ] Open six pages in one Webpage **Pane** and visit each. After about 40 seconds only the visible page and three others are still loaded; the rest are dimmed and load again when opened.
+  Notes:
+- [ ] Type in a form on one page, open five others and wait 40 seconds: go back, and the text is still there.
+  Notes:
+- [ ] Play a video with sound in one page, open five others and wait 40 seconds: the sound goes on.
+  Notes:
+- [ ] Open the palette over a page and leave it open for a minute, then close it: the page is back at once and did not reload.
+  Notes:
+
 ## Integrations
 
 - [ ] If Neovim or micro is installed, launching it from the integrations menu opens it in a visible console window.

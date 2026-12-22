@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AppsModal,
   CloseGuardModal,
@@ -10,6 +10,7 @@ import {
   SettingsModal,
   type PaletteAction,
 } from "./Overlays";
+import { api } from "../types";
 
 describe("Sidebar-triggered Overlays", () => {
   it("AppsModal uses 'Apps & Tools' heading, dialog semantics, and closes on Escape", async () => {
@@ -196,5 +197,46 @@ describe("Sidebar-triggered Overlays", () => {
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("aria-modal", "true");
     await user.click(screen.getByRole("button", { name: "Dark" }));
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
+  });
+
+  describe("graphics card setting", () => {
+    const showSettings = () =>
+      render(<SettingsModal open={true} theme="dark" onToggleTheme={vi.fn()} onClose={vi.fn()} />);
+    const box = () => screen.findByRole("checkbox", { name: /Use the graphics card/ });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is hidden where Tony does not make the choice", async () => {
+      const get = vi
+        .spyOn(api, "getGraphics")
+        .mockResolvedValue({ available: false, on: false, failed: false });
+      showSettings();
+      await vi.waitFor(() => expect(get).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByText("Use the graphics card")).toBeNull();
+    });
+
+    it("turns off and says when that applies", async () => {
+      vi.spyOn(api, "getGraphics").mockResolvedValue({ available: true, on: true, failed: false });
+      const set = vi.spyOn(api, "setGraphics").mockResolvedValue(undefined);
+      showSettings();
+      expect(await box()).toBeChecked();
+      expect(screen.getByText("Changes apply the next time Tony starts.")).toBeInTheDocument();
+      await userEvent.click(await box());
+      expect(set).toHaveBeenCalledWith(false);
+      expect(await box()).not.toBeChecked();
+    });
+
+    it("explains a failed start until it is turned on again", async () => {
+      vi.spyOn(api, "getGraphics").mockResolvedValue({ available: true, on: false, failed: true });
+      const set = vi.spyOn(api, "setGraphics").mockResolvedValue(undefined);
+      const reason = "Turned off because Tony did not start properly last time.";
+      showSettings();
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+      await userEvent.click(await box());
+      expect(set).toHaveBeenCalledWith(true);
+      expect(await box()).toBeChecked();
+      expect(screen.queryByText(reason)).toBeNull();
+    });
   });
 });

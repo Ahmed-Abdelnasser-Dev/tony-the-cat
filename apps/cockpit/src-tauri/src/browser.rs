@@ -8,6 +8,7 @@
 //! Child webviews load remote content and get zero Tauri IPC access: the
 //! `default` capability is scoped to the `main` webview only.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -53,68 +54,7 @@ pub const MAX_ZOOM: f64 = 2.5;
 ///
 /// Communicates strictly over native WebView2 / WebKitGTK postMessage channels
 /// without touching Tauri IPC.
-const INITIALIZATION_SCRIPT: &str = r#"(() => {
-  const postMsg = (obj) => {
-    const payload = JSON.stringify(obj);
-    try {
-      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
-        window.chrome.webview.postMessage(payload);
-      } else if (
-        window.webkit &&
-        window.webkit.messageHandlers &&
-        window.webkit.messageHandlers.tonyBrowser &&
-        typeof window.webkit.messageHandlers.tonyBrowser.postMessage === "function"
-      ) {
-        window.webkit.messageHandlers.tonyBrowser.postMessage(payload);
-      }
-    } catch (_) {}
-  };
-
-  if (window.top !== window.self) return;
-  let lastHref = null;
-  const send = (href) => {
-    if (!href || href === lastHref || href.length > 16384) return;
-    if (!/^(https?:|data:image\/)/i.test(href)) return;
-    lastHref = href;
-    postMsg({ type: "favicon", href });
-  };
-  const readFavicon = () => {
-    try {
-      const icon = document.querySelector(
-        'link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]'
-      );
-      if (icon && icon.href) {
-        send(icon.href);
-        return;
-      }
-      if (location.protocol === "http:" || location.protocol === "https:") {
-        send(location.origin + "/favicon.ico");
-      }
-    } catch (_) {}
-  };
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", readFavicon, { once: true });
-  } else {
-    readFavicon();
-  }
-  const observeHead = () => {
-    const target = document.head || document.documentElement;
-    if (!target || typeof MutationObserver !== "function") return;
-    const observer = new MutationObserver(() => readFavicon());
-    observer.observe(target, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["href", "rel"],
-    });
-  };
-  if (document.head) {
-    observeHead();
-  } else {
-    document.addEventListener("DOMContentLoaded", observeHead, { once: true });
-  }
-  window.addEventListener("load", readFavicon, { once: true });
-})();"#;
+const INITIALIZATION_SCRIPT: &str = include_str!("browser_page.js");
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct Bounds {
@@ -267,6 +207,48 @@ pub fn sleep_tab<R: Runtime>(app: &AppHandle<R>, pane_id: &str, tab_id: &str) {
             tab_id: tab_id.to_string(),
         },
     );
+}
+
+/// How long the pages may take, together, to say whether they hold typed text.
+const ANSWER_WITHIN: Duration = Duration::from_secs(1);
+const ASK_FOR_TEXT: &str = "window.__tonyHoldsText()";
+
+/// Anything else, such as an error or an empty answer, counts as holding text.
+fn says_no_text(answer: &str) -> bool {
+    answer.trim() == "false"
+}
+
+/// Asks these tabs whether they hold text the user typed, and returns the ones that clearly
+/// said no. The text itself never leaves the page.
+pub async fn tabs_without_text<R: Runtime>(
+    app: &AppHandle<R>,
+    tabs: Vec<ResourceId>,
+) -> HashSet<ResourceId> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut empty = HashSet::new();
+    for id in tabs {
+        let Some(tab_id) = id.sub_id.clone() else { continue };
+        let Some(webview) = webview_for(app, &id.pane_id, &tab_id) else {
+            empty.insert(id); // no page, so nothing to lose
+            continue;
+        };
+        // A frozen page cannot answer.
+        thaw_tab(app, &id.pane_id, &tab_id);
+        let tx = tx.clone();
+        let _ = webview.eval_with_callback(ASK_FOR_TEXT, move |answer| {
+            if says_no_text(&answer) {
+                let _ = tx.send(id.clone());
+            }
+        });
+    }
+    drop(tx);
+    let collect = async {
+        while let Some(id) = rx.recv().await {
+            empty.insert(id);
+        }
+    };
+    let _ = tokio::time::timeout(ANSWER_WITHIN, collect).await;
+    empty
 }
 
 /// Requests suspension of a hidden tab's page. `Ok(true)` means the freeze was
@@ -577,6 +559,7 @@ fn create<R: Runtime>(
     let window = app
         .get_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
+    crate::graphics::watch_first_page();
     let label = label_for(pane_id, tab_id);
     let caps = Arc::new(NavCaps::default());
 
@@ -748,11 +731,6 @@ pub async fn browser_show(
     if prev_state == Some(LifecycleState::Frozen) && existing.is_some() {
         thaw_tab(&app, &pane_id, &tab_id);
     }
-    if let Some((ws, mm)) = &tracked {
-        // Audio is re-detected the next time the tab is frozen.
-        mm.note_audio(&tab_resource_id(ws, &pane_id, &tab_id), false);
-    }
-
     let webview = match existing {
         Some(webview) => webview,
         None => create(
@@ -786,10 +764,16 @@ pub async fn browser_set_bounds(
 }
 
 #[tauri::command]
-pub async fn browser_hide(app: AppHandle, pane_id: String, tab_id: String) -> Result<(), String> {
+pub async fn browser_hide(
+    app: AppHandle,
+    pane_id: String,
+    tab_id: String,
+    covered: bool,
+) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
     if let (Some(mm), Some(ws)) = (app.try_state::<MemoryManager>(), workspace_of_pane(&app, &pane_id)) {
-        mm.note_hidden(&tab_resource_id(&ws, &pane_id, &tab_id), std::time::Instant::now());
+        let id = tab_resource_id(&ws, &pane_id, &tab_id);
+        mm.note_tab_hidden(&id, covered, std::time::Instant::now());
     }
     let res = match webview_for(&app, &pane_id, &tab_id) {
         Some(webview) => webview.hide().map_err(|e| e.to_string()),
@@ -1767,6 +1751,8 @@ mod linux_hooks {
             let _ = ucm.register_script_message_handler("tonyBrowser");
         }
 
+        crate::graphics::watch_for_crash(inner, false);
+
         let audio_app = app.clone();
         let audio_pane = pane_id.clone();
         let audio_tab = tab_id.clone();
@@ -1958,6 +1944,14 @@ mod gtk_layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clear_no_counts_as_no_text() {
+        assert!(says_no_text("false"));
+        for answer in ["true", "", "null", "\"false\"", "undefined", "0"] {
+            assert!(!says_no_text(answer), "{answer:?}");
+        }
+    }
 
     #[test]
     fn tab_label_format_and_pane_prefix_matching() {

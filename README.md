@@ -58,6 +58,16 @@ install -Dm644 assets/tony-the-cat.png ~/.local/share/icons/tony-the-cat.png
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/tony-the-cat#" assets/tony-the-cat.desktop > ~/.local/share/applications/tony-the-cat.desktop
 ```
 
+### Blank window or crashes at the start (Linux, Wayland with NVIDIA)
+
+Tony draws with the graphics card, and stops using it by himself after a start that fails. If the window stays blank anyway, close Tony and turn the card off by hand:
+
+```bash
+echo '{"choice": "off"}' > ~/.config/tony-the-cat/graphics.json
+```
+
+"Use the graphics card" in Settings turns it back on.
+
 ## Windows
 
 Windows 10 22H2 or later and Windows 11 (x64) are supported. Two unsigned downloads are produced for each build:

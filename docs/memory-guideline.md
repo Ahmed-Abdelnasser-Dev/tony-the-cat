@@ -22,15 +22,15 @@ State all six in the PR description (and in code comments where it helps):
 | Loss class | Meaning | Examples | May sleep |
 |---|---|---|---|
 | Free | Nothing lost, instant wake | File listing, System poller, clean editor | After 5 s hidden (`freeze_after`) |
-| Cheap | Re-loadable, small visible cost | Browser tab (Frozen, then Asleep) | When hidden long enough (scaled, see below) |
+| Cheap | Re-loadable, small visible cost | Browser tab (Frozen, then Asleep) | When hidden long enough (scaled, see below), or when more than 3 tabs are hidden: the one hidden longest goes first. Never while it plays sound, is kept awake, or holds typed text; those do not count toward the 3 |
 | Resumable | Restorable in a few seconds | Idle agent (resume by session id), idle shell | When there is strong evidence it is not needed |
-| Never-auto | Work in progress | Busy agent, shell with a child process, dirty editor, tab playing audio, anything pinned | Never automatically |
+| Never-auto | Work in progress | Busy agent, shell with a child process, dirty editor, tab playing audio or holding typed text, anything pinned | Never automatically |
 
 ## Per-kind sleep and wake
 
 | Kind | Sleep saves | Wake does | Status |
 |---|---|---|---|
-| Browser tab | URL and title (`browser-state.json`) | Frozen: resume. Asleep: recreate the webview at the saved URL | Stage 1 |
+| Browser tab | URL and title (`browser-state.json`) | Frozen: resume. Asleep: recreate the webview at the saved URL. A page is asked before it sleeps whether it holds typed text; only a clear no lets it sleep, and the text never leaves the page. A menu or dialog over a page does not make it hidden | Stage 1 |
 | Editor | Unsaved text as a draft in `drafts/`, written while the editor is dirty (debounced) and on unmount, not by the sleep policy (a dirty editor is Never-auto) | Draft restored, still marked unsaved; never written over the real file | Stage 1 |
 | Terminal history | Capped history file per Pane in `terminal-history/` | Restored into the terminal on a fresh start | Stage 1 |
 | Agent | Tony-assigned session id, cwd, agent kind, history | Resume the same chat in the same cwd. Only Claude Panes with a session id sleep; Codex, Gemini, Ollama, OpenCode and Claude without an id are Never-auto (resume unverified) | Stage 2 |
@@ -46,7 +46,9 @@ Linux has no freeze (WebKitGTK has no suspend API): `freeze` is a no-op and the 
 | Constant | Value | Where |
 |---|---|---|
 | Freeze a hidden tab after | 5 s | `freeze_after` |
-| Sleep a hidden Cheap Resource after | 30 min | `cheap_sleep_after` |
+| Sleep a hidden Cheap Resource after | 10 min | `cheap_sleep_after` |
+| Hidden browser tabs that may stay loaded | 3 | `max_hidden_tabs` |
+| The limit leaves a hidden tab alone for | 30 s | `limit_grace` |
 | Sleep an idle Resumable Resource after | 60 min | `resumable_sleep_after` |
 | Wake grace (no re-sleep after a user wake) | 2 min | `wake_grace` |
 | Cost reference size | 300 MiB | `reference_bytes` |

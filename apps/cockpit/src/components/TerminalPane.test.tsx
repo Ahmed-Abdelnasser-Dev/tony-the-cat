@@ -9,6 +9,7 @@ import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 
 interface MockTerminalRecord {
   writes: string[];
+  bytes: number[];
   pasted: string[];
   disposed: boolean;
   selection: string;
@@ -47,6 +48,7 @@ vi.mock("@xterm/xterm", () => {
       this.textarea = textarea;
       this.instance = {
         writes: [],
+        bytes: [],
         pasted: [],
         disposed: false,
         selection: "",
@@ -116,6 +118,7 @@ vi.mock("@xterm/xterm", () => {
       const text =
         typeof data === "string" ? data : new TextDecoder().decode(data);
       this.instance.writes.push(text);
+      if (typeof data !== "string") this.instance.bytes.push(...data);
     }
     writeln(line: string) {
       this.write(`${line}\n`);
@@ -315,7 +318,6 @@ describe("TerminalPane startup and remount behavior", () => {
         splitRatio: 70,
         onSplitRatioChange: vi.fn(),
         theme: "dark",
-        telemetry: null,
         onOpenUsage: vi.fn(),
         errorBanner: null,
         onDismissError: vi.fn(),
@@ -658,6 +660,43 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     out("D", 4);
     out("new", 3, 8);
     expect(text()).toBe("ABCDnew");
+  });
+
+  it("shows only the new part of a batch the replay cut in half", async () => {
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({
+      started: false,
+      restored_b64: "",
+      backlog_b64: btoa("abcde"),
+      backlog_session: 7,
+      backlog_end: 5,
+    });
+    render(<TerminalPane paneId="half" focused={true} theme="dark" />);
+    const text = () => terminalInstances[0].writes.join("");
+    await waitFor(() => expect(text()).toBe("abcde"));
+    // One batch covering positions 4 to 8.
+    emitEvent("pty-output", { pane_id: "half", data_b64: btoa("defgh"), session: 7, end: 8 });
+    expect(text()).toBe("abcdefgh");
+  });
+
+  it("passes on the bytes of a character split across two batches", async () => {
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({
+      started: true,
+      restored_b64: "",
+      backlog_b64: "",
+    });
+    render(<TerminalPane paneId="emoji" focused={true} theme="dark" />);
+    await waitFor(() => expect(listeners.get("pty-output")?.size ?? 0).toBe(1));
+    const cat = [...new TextEncoder().encode("🐈")];
+    const send = (part: number[], end: number) =>
+      emitEvent("pty-output", {
+        pane_id: "emoji",
+        data_b64: btoa(String.fromCharCode(...part)),
+        session: 1,
+        end,
+      });
+    send(cat.slice(0, 2), 2);
+    send(cat.slice(2), 4);
+    await waitFor(() => expect(terminalInstances[0].bytes).toEqual(cat));
   });
 
   it("gives up the keyboard when the Pane loses it", async () => {

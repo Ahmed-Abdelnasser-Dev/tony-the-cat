@@ -5,7 +5,10 @@ pub mod browser_keys;
 pub mod browser_store;
 pub mod clipboard;
 pub mod drafts;
+pub mod graphics;
+pub mod heap;
 pub mod memory;
+mod pty_batch;
 mod startup;
 mod text_files;
 
@@ -963,6 +966,42 @@ fn set_workspace_keep_awake(
     Ok(snapshot)
 }
 
+/// Asks the web pages that are about to sleep whether they hold typed text, notes the ones that
+/// do (or did not answer), and returns the ones that may sleep.
+async fn ask_sleeping_tabs(app: &AppHandle) -> std::collections::HashSet<memory::ResourceId> {
+    let (Some(state), Some(mem)) = (
+        app.try_state::<AppState>(),
+        app.try_state::<memory::MemoryManager>(),
+    ) else {
+        return std::collections::HashSet::new();
+    };
+    let active = state
+        .manager
+        .lock()
+        .ok()
+        .and_then(|m| m.active_workspace_id().map(str::to_owned));
+    let now = std::time::Instant::now();
+    let snapshots = mem.snapshot(active.as_deref(), now);
+    let tabs: Vec<memory::ResourceId> = memory::decide(&memory::Policy::default(), &snapshots, now)
+        .into_iter()
+        .filter_map(|action| match action {
+            memory::Action::Sleep(id) => Some(id),
+            memory::Action::Freeze(_) => None,
+        })
+        .filter(|id| {
+            snapshots.iter().any(|s| s.id == *id && s.kind == memory::ResourceKind::BrowserTab)
+        })
+        .collect();
+    if tabs.is_empty() {
+        return std::collections::HashSet::new();
+    }
+    let without_text = browser::tabs_without_text(app, tabs.clone()).await;
+    for id in &tabs {
+        mem.note_unsaved(id, !without_text.contains(id));
+    }
+    without_text
+}
+
 /// Probes, off the async runtime and outside the show lock, every background shell the policy
 /// is about to sleep that has no fresh "has a child" answer. Positive results are remembered.
 async fn probe_sleeping_shells(app: &AppHandle) -> std::collections::HashMap<String, bool> {
@@ -1032,6 +1071,7 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     // Child probes scan processes: run them before the show lock, off the runtime, for the
     // shells that are about to be slept and have no fresh answer.
     let probed = probe_sleeping_shells(app).await;
+    let without_text = ask_sleeping_tabs(app).await;
     let _guard = browser::lock_native().await;
     let active = state
         .manager
@@ -1061,6 +1101,13 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
                 }
                 known_child = Some(false);
             }
+            // Holds typed text, or was chosen after the pages were asked: not in this pass.
+            if snap.kind == memory::ResourceKind::BrowserTab
+                && matches!(action, memory::Action::Sleep(_))
+                && !without_text.contains(id)
+            {
+                continue;
+            }
             memory::manager::execute_with(app, snap, action, false, known_child);
         }
     }
@@ -1078,38 +1125,54 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     }
 }
 
-fn spawn_background_loops(
-    app: AppHandle,
-    mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>,
-    adapters: Arc<dyn HostAdapters>,
-) {
+/// Sends a batch to the window. Idle Workspaces render nothing: their output is dropped here,
+/// because the PTY registry keeps a bounded backlog that the Pane replays when it remounts.
+fn emit_output(app: &AppHandle, batch: pty_batch::Batch) {
+    let active = app
+        .try_state::<AppState>()
+        .and_then(|state| state.manager.lock().ok().map(|m| m.is_pane_active(&batch.pane_id)))
+        .unwrap_or(true);
+    if !active {
+        return;
+    }
+    let payload = PtyOutputPayload {
+        data_b64: BASE64.encode(&batch.data),
+        pane_id: batch.pane_id,
+        session: batch.session,
+        end: batch.end,
+    };
+    let _ = app.emit_to("main", "pty-output", payload);
+}
+
+fn spawn_background_loops(app: AppHandle, mut pty_rx: mpsc::UnboundedReceiver<PtyEvent>) {
     let pty_app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(ev) = pty_rx.recv().await {
-            match ev {
-                PtyEvent::Output { pane_id, data, session, end } => {
+        let mut batcher = pty_batch::OutputBatcher::default();
+        loop {
+            let due = batcher.next_due();
+            let wait = tokio::time::sleep_until(due.unwrap_or_else(std::time::Instant::now).into());
+            let event = tokio::select! {
+                ev = pty_rx.recv() => match ev {
+                    Some(ev) => Some(ev),
+                    None => break,
+                },
+                () = wait, if due.is_some() => None,
+            };
+            let now = std::time::Instant::now();
+            match event {
+                Some(PtyEvent::Output { pane_id, data, session, end }) => {
                     // Every chunk counts toward the busy window, even for idle Workspaces.
                     if let Some(mem) = pty_app.try_state::<memory::MemoryManager>() {
-                        mem.note_output(&pane_id, std::time::Instant::now());
+                        mem.note_output(&pane_id, now);
                     }
-                    // Idle Workspaces render nothing: skip base64 + IPC; the PTY registry
-                    // keeps a bounded backlog that the Pane replays when it remounts.
-                    let active = pty_app
-                        .try_state::<AppState>()
-                        .and_then(|state| state.manager.lock().ok().map(|m| m.is_pane_active(&pane_id)))
-                        .unwrap_or(true);
-                    if !active {
-                        continue;
+                    for batch in batcher.push(&pane_id, &data, session, end, now) {
+                        emit_output(&pty_app, batch);
                     }
-                    let payload = PtyOutputPayload {
-                        pane_id,
-                        data_b64: BASE64.encode(&data),
-                        session,
-                        end,
-                    };
-                    let _ = pty_app.emit("pty-output", payload);
                 }
-                PtyEvent::Exited { pane_id, code } => {
+                Some(PtyEvent::Exited { pane_id, code }) => {
+                    if let Some(batch) = batcher.finish(&pane_id) {
+                        emit_output(&pty_app, batch);
+                    }
                     if let Some(state) = pty_app.try_state::<AppState>() {
                         // A newer session of this pane is running: this exit is stale.
                         if state.pty.is_running(&pane_id) {
@@ -1119,13 +1182,18 @@ fn spawn_background_loops(
                             mgr.set_pane_running(&pane_id, false);
                         }
                     }
-                    let _ = pty_app.emit("pty-exit", PtyExitPayload { pane_id, code });
+                    let _ = pty_app.emit_to("main", "pty-exit", PtyExitPayload { pane_id, code });
                 }
+                None => {}
+            }
+            // Also after an event, so one flooding Pane cannot hold up the others.
+            for batch in batcher.take_due(now) {
+                emit_output(&pty_app, batch);
             }
         }
     });
 
-    let mem_app = app.clone();
+    let mem_app = app;
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(MEMORY_TICK);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1135,22 +1203,6 @@ fn spawn_background_loops(
             ticker.tick().await;
             memory_tick(&mem_app, tick, &mut last_asleep).await;
             tick = tick.wrapping_add(1);
-        }
-    });
-
-    let tel_app = app;
-    tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(2));
-        loop {
-            ticker.tick().await;
-            let snap = tokio::task::spawn_blocking({
-                let adapters = Arc::clone(&adapters);
-                move || adapters.sample_telemetry()
-            })
-            .await;
-            if let Ok(telemetry) = snap {
-                let _ = tel_app.emit("telemetry-update", telemetry);
-            }
         }
     });
 }
@@ -1207,7 +1259,6 @@ pub fn run() {
     let adapters: Arc<dyn HostAdapters> = Arc::new(WindowsHostAdapters::new());
     #[cfg(not(any(target_os = "linux", windows)))]
     let adapters: Arc<dyn HostAdapters> = Arc::new(FallbackHostAdapters);
-    let bg_adapters = Arc::clone(&adapters);
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1241,8 +1292,12 @@ pub fn run() {
                     app.state::<memory::MemoryManager>().set_keep_awake(&ws.id, true);
                 }
             }
+            #[cfg(target_os = "linux")]
+            if let Some(main) = app.get_webview("main") {
+                let _ = main.with_webview(|view| graphics::watch_for_crash(&view.inner(), true));
+            }
             tauri::async_runtime::spawn_blocking(clipboard::prune_saved_pictures);
-            spawn_background_loops(app.handle().clone(), pty_rx, bg_adapters);
+            spawn_background_loops(app.handle().clone(), pty_rx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1309,9 +1364,18 @@ pub fn run() {
             park_workspace_idle,
             deactivate_workspace,
             set_workspace_keep_awake,
+            graphics::graphics_drew,
+            graphics::graphics_ready,
+            graphics::get_graphics,
+            graphics::set_graphics,
         ])
-        .run(tauri::generate_context!())
-        .expect("error running Tony The Cat desktop cockpit");
+        .build(tauri::generate_context!())
+        .expect("error running Tony The Cat desktop cockpit")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                graphics::closed_normally();
+            }
+        });
 }
 
 #[cfg(test)]

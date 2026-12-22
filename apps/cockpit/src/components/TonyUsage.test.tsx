@@ -10,6 +10,7 @@ vi.mock("../types", async (importOriginal) => {
     ...mod,
     api: {
       ...mod.api,
+      getTelemetry: vi.fn(),
       getTonyUsage: vi.fn(),
       makeWorkspaceIdle: vi.fn(),
       setWorkspaceKeepAwake: vi.fn(),
@@ -90,7 +91,6 @@ function renderModal(props: Partial<React.ComponentProps<typeof TonyUsageModal>>
     <TonyUsageModal
       open
       onClose={onClose}
-      telemetry={telemetry}
       activeWorkspaceId="ws-1"
       onSwitchWorkspace={onSwitchWorkspace}
       {...props}
@@ -103,6 +103,33 @@ describe("TonyUsageModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getTonyUsage).mockResolvedValue(usage());
+    vi.mocked(api.getTelemetry).mockResolvedValue(telemetry);
+  });
+
+  it("reads the PC only while open", async () => {
+    const props = { activeWorkspaceId: "ws-1", onSwitchWorkspace: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(<TonyUsageModal open={false} {...props} />);
+    await act(async () => {});
+    expect(api.getTelemetry).not.toHaveBeenCalled();
+    rerender(<TonyUsageModal open {...props} />);
+    expect(await screen.findByLabelText("Whole PC usage")).toHaveTextContent("23%");
+    expect(api.getTelemetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the result of stopping a container at once", async () => {
+    const container = { id: "c1", name: "shop-db", image: "postgres", status: "Up", state: "running", ports: "" };
+    vi.mocked(api.getTelemetry).mockResolvedValue({
+      ...telemetry,
+      docker: { status: "running", running_count: 1, total_count: 1, containers: [container] },
+    } as never);
+    vi.mocked(api.stopContainer).mockResolvedValue({
+      ...telemetry,
+      docker: { status: "running", running_count: 0, total_count: 1, containers: [{ ...container, state: "exited" }] },
+    } as never);
+    renderModal();
+    await userEvent.click(await screen.findByRole("button", { name: /1 running/ }));
+    await userEvent.click(screen.getByRole("button", { name: /stop/i }));
+    expect(await screen.findByRole("button", { name: /0 running/ })).toBeInTheDocument();
   });
 
   it("renders total saved and workspace rows", async () => {
@@ -213,6 +240,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.mocked(api.getTonyUsage).mockResolvedValue(usage());
+    vi.mocked(api.getTelemetry).mockResolvedValue(telemetry);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -222,7 +250,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
 
   it("polls every 3 s while open and stops after close", async () => {
     const view = render(
-      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
     expect(api.getTonyUsage).toHaveBeenCalledTimes(1);
@@ -233,7 +261,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
     await flush(3000);
     expect(api.getTonyUsage).toHaveBeenCalledTimes(3);
     view.rerender(
-      <TonyUsageModal open={false} onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open={false} onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(10000);
     expect(api.getTonyUsage).toHaveBeenCalledTimes(3);
@@ -242,7 +270,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
   it("does not stack requests while one is in flight", async () => {
     vi.mocked(api.getTonyUsage).mockImplementation(() => new Promise(() => {}));
     render(
-      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(10000);
     expect(api.getTonyUsage).toHaveBeenCalledTimes(1);
@@ -251,7 +279,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
   it("ignores a response that resolves after close", async () => {
     let resolve!: (u: TonyUsage) => void;
     vi.mocked(api.getTonyUsage).mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
-    const props = { telemetry, activeWorkspaceId: "ws-1", onSwitchWorkspace: vi.fn(), onClose: vi.fn() };
+    const props = { activeWorkspaceId: "ws-1", onSwitchWorkspace: vi.fn(), onClose: vi.fn() };
     const view = render(<TonyUsageModal open {...props} />);
     await flush(0);
     view.rerender(<TonyUsageModal open={false} {...props} />);
@@ -265,7 +293,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
   it("shows the error text when make idle rejects", async () => {
     vi.mocked(api.makeWorkspaceIdle).mockRejectedValueOnce("workspace is active");
     render(
-      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
     fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
@@ -277,7 +305,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
     vi.mocked(api.makeWorkspaceIdle).mockImplementation(() => new Promise(() => {}));
     vi.mocked(api.setWorkspaceKeepAwake).mockImplementation(() => new Promise(() => {}));
     render(
-      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
     fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
@@ -294,7 +322,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
       blockers: [{ pane_id: "p9", title: "Claude", reason: "agent_working" }],
     });
     render(
-      <TonyUsageModal open onClose={vi.fn()} telemetry={telemetry} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
+      <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
     fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));

@@ -233,7 +233,6 @@ describe("App keyboard owner", () => {
 
     await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("footer")! });
     await settle();
-    await emit("telemetry-update", null);
     await emit("pty-output", { pane_id: "t2", data_b64: btoa("hello") });
     await act(async () => reply(snapshot([terminal("t1"), terminal("t2")], "t2")));
     expect(input("t2")).not.toHaveFocus();

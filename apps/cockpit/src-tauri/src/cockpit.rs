@@ -865,6 +865,7 @@ impl CockpitManager {
                     program,
                     args,
                     env: terminal_path_env(resolver),
+                    env_remove: crate::graphics::env_to_hide(),
                     cols,
                     rows,
                 })
@@ -891,6 +892,7 @@ impl CockpitManager {
                     program,
                     args,
                     env: terminal_path_env(resolver),
+                    env_remove: crate::graphics::env_to_hide(),
                     cols,
                     rows,
                 })

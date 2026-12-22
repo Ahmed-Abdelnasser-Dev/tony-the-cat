@@ -32,6 +32,8 @@ pub struct PtySpawnConfig {
     pub program: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Inherited variables the program must not see. `env` wins over this.
+    pub env_remove: Vec<String>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -379,6 +381,9 @@ impl PtyRegistry {
             && cwd.is_dir()
         {
             cmd.cwd(cwd);
+        }
+        for name in &config.env_remove {
+            cmd.env_remove(name);
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
@@ -858,6 +863,7 @@ mod tests {
             program,
             args,
             env: Vec::new(),
+            env_remove: vec![],
             cols: 80,
             rows: 24,
         }
@@ -1079,6 +1085,7 @@ mod tests {
                 program,
                 args,
                 env: Vec::new(),
+                env_remove: vec![],
                 cols: 80,
                 rows: 24,
             }

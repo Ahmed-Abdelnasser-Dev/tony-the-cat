@@ -10,6 +10,7 @@ import {
   type TonyUsage,
   type WorkspaceUsage,
 } from "../types";
+import { setTelemetry, useTelemetry } from "../lib/telemetryStore";
 import { useDialogEscapeAndRestore } from "./Overlays";
 
 const MIB = 1024 * 1024;
@@ -122,10 +123,8 @@ export function PcStrip({ telemetry }: { telemetry: TelemetrySnapshot | null }) 
 
 function DockerSection({
   telemetry,
-  onTelemetryUpdate,
 }: {
   telemetry: TelemetrySnapshot | null;
-  onTelemetryUpdate?: (snap: TelemetrySnapshot) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -139,7 +138,7 @@ function DockerSection({
     setActionErr(null);
     try {
       const next = isRunning ? await api.stopContainer(idOrName) : await api.startContainer(idOrName);
-      onTelemetryUpdate?.(next);
+      setTelemetry(next);
     } catch (e) {
       setActionErr(String(e));
     } finally {
@@ -400,23 +399,20 @@ export interface TonyUsageModalProps {
   open: boolean;
   onClose: () => void;
   onFallbackFocus?: () => void;
-  telemetry: TelemetrySnapshot | null;
   activeWorkspaceId: string | null;
   onSwitchWorkspace: (id: string) => void | Promise<unknown>;
   /** Applies the snapshot returned by keep-awake changes. */
   onSnapshot?: (snap: BootstrapSnapshot) => void;
-  onTelemetryUpdate?: (snap: TelemetrySnapshot) => void;
 }
 
 export function TonyUsageModal({
   open,
   onClose,
   onFallbackFocus,
-  telemetry,
   onSwitchWorkspace,
   onSnapshot,
-  onTelemetryUpdate,
 }: TonyUsageModalProps) {
+  const telemetry = useTelemetry(open);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useDialogEscapeAndRestore(open, onClose, { containerRef: dialogRef, onFallbackFocus });
 
@@ -547,7 +543,7 @@ export function TonyUsageModal({
         </div>
 
         <PcStrip telemetry={telemetry} />
-        <DockerSection telemetry={telemetry} onTelemetryUpdate={onTelemetryUpdate} />
+        <DockerSection telemetry={telemetry} />
 
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] px-3 py-2.5 text-[13px] tabular-nums"

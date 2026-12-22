@@ -394,8 +394,9 @@ describe("PaneViews", () => {
       docker: { status: "off" },
       top_processes: [],
     };
-    render(<SystemView workspaceId="ws-2" telemetry={telemetry} onOpenUsage={onOpenUsage} />);
-    expect(screen.getByLabelText("Whole PC usage")).toBeInTheDocument();
+    vi.spyOn(api, "getTelemetry").mockResolvedValue(telemetry);
+    render(<SystemView workspaceId="ws-2" onOpenUsage={onOpenUsage} />);
+    expect(await screen.findByLabelText("Whole PC usage")).toBeInTheDocument();
     expect(await screen.findByText("Bravo")).toBeInTheDocument();
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open Tony usage" }));
@@ -443,14 +444,71 @@ describe("PaneViews", () => {
       const dialog = document.createElement("div");
       dialog.setAttribute("aria-modal", "true");
       document.body.appendChild(dialog);
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, true));
 
       dialog.remove();
       await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(2));
 
       vi.mocked(api.browserHide).mockClear();
       unmount();
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, false));
+    });
+
+    it("counts as hidden when it goes away while something covers it", async () => {
+      const { unmount } = render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      const dialog = document.createElement("div");
+      dialog.setAttribute("aria-modal", "true");
+      document.body.appendChild(dialog);
+      await waitFor(() => expect(api.browserHide).toHaveBeenLastCalledWith("pane-7", expect.any(String), true));
+      // Scrolled out of view behind the dialog.
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
+        ...rect, width: 0, right: rect.left, toJSON: () => rect,
+      } as DOMRect);
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(api.browserHide).toHaveBeenLastCalledWith("pane-7", expect.any(String), false));
+      expect(api.browserHide).toHaveBeenCalledTimes(2);
+      dialog.remove();
+      unmount();
+    });
+
+    it("is not measured again for terminal output, but follows every other change", async () => {
+      const pane = document.createElement("div");
+      pane.innerHTML = `<div class="xterm"><div></div></div>`;
+      document.body.appendChild(pane);
+      const frames = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
+      render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      await frames();
+      const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+
+      measure.mockClear();
+      pane.querySelector(".xterm > div")!.append(document.createElement("span"));
+      await frames();
+      expect(measure).not.toHaveBeenCalled();
+
+      let x = 40;
+      const moves = async (change: () => void) => {
+        x += 10;
+        measure.mockReturnValue({ ...rect, x, left: x, toJSON: () => rect } as DOMRect);
+        change();
+        await waitFor(() =>
+          expect(api.browserSetBounds).toHaveBeenLastCalledWith(
+            "pane-7",
+            expect.any(String),
+            expect.objectContaining({ x })
+          )
+        );
+      };
+      await moves(() => pane.setAttribute("style", "width: 10px"));
+      await moves(() => window.dispatchEvent(new Event("resize")));
+
+      const menu = document.createElement("div");
+      menu.setAttribute("role", "menu");
+      document.body.appendChild(menu);
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalled());
+      menu.remove();
+      pane.remove();
     });
 
     it("hides the webview and renders a styled placeholder notice while layout is interacting", async () => {
@@ -462,7 +520,7 @@ describe("PaneViews", () => {
       canvas.setAttribute("data-layout-interacting", "true");
       document.body.appendChild(canvas);
 
-      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId));
+      await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-7", tabId, true));
       const host = screen.getByTestId("browser-host");
       expect(host).toHaveTextContent("Adjusting layout...");
       expect(host).toHaveTextContent("http://localhost:5173");
