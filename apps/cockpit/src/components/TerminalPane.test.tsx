@@ -564,12 +564,19 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     expect(screen.queryByRole("menu", { name: "Terminal actions" })).not.toBeInTheDocument();
   });
 
+  const runOn = (platform: string) =>
+    Object.defineProperty(navigator, "platform", { configurable: true, value: platform });
+
   const press = (inst: MockTerminalRecord, key: string, mods: KeyboardEventInit = {}) =>
     inst.keyHandler?.(
       new KeyboardEvent("keydown", { key, ctrlKey: true, cancelable: true, ...mods })
     );
 
-  it("pastes a screenshot into an agent as the path of a saved picture", async () => {
+  it.each([
+    ["Linux x86_64", "'/home/a b/tony-paste-1.png' "],
+    ["Win32", '"/home/a b/tony-paste-1.png" '],
+  ])("pastes a screenshot into an agent as a quoted path on %s", async (platform, pasted) => {
+    runOn(platform);
     vi.mocked(api.clipboardReadPaste).mockResolvedValue({
       kind: "image",
       path: "/home/a b/tony-paste-1.png",
@@ -577,11 +584,22 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     render(<TerminalPane paneId="shot" isAgent focused={true} theme="dark" />);
     const inst = terminalInstances[0];
     expect(press(inst, "v")).toBe(false);
-    await waitFor(() => expect(inst.pasted).toEqual(["'/home/a b/tony-paste-1.png' "]));
+    await waitFor(() => expect(inst.pasted).toEqual([pasted]));
     expect(api.clipboardReadPaste).toHaveBeenCalledWith(true);
   });
 
+  it("copies once with Ctrl+C on Windows, then interrupts", async () => {
+    runOn("Win32");
+    render(<TerminalPane paneId="win" focused={true} theme="dark" />);
+    const inst = terminalInstances[0];
+    inst.selection = "picked";
+    expect(press(inst, "c")).toBe(false);
+    await waitFor(() => expect(api.clipboardWriteText).toHaveBeenCalledWith("picked"));
+    expect(press(inst, "c")).toBe(true);
+  });
+
   it("leaves Ctrl+V to the program in a Linux terminal", () => {
+    runOn("Linux x86_64");
     render(<TerminalPane paneId="vim" focused={true} theme="dark" />);
     expect(press(terminalInstances[0], "v")).toBe(true);
     expect(api.clipboardReadPaste).not.toHaveBeenCalled();
