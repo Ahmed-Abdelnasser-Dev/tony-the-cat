@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -7,7 +7,7 @@ import {
   TextEditorView,
   WebpageView,
 } from "./PaneViews";
-import { api, type BrowserNavPayload, type TelemetrySnapshot } from "../types";
+import { api, type BrowserNavPayload, type TelemetrySnapshot, type SaveOutcome, type TextFile } from "../types";
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
@@ -48,6 +48,14 @@ vi.mock("../types", async (importOriginal) => {
       openExternalUrl: vi.fn().mockResolvedValue(undefined),
     },
   };
+});
+
+const textFile = (content: string, over: Partial<TextFile> = {}): TextFile => ({
+  content,
+  version: "v1",
+  line_ending: "lf",
+  mixed_endings: false,
+  ...over,
 });
 
 describe("PaneViews", () => {
@@ -109,7 +117,7 @@ describe("PaneViews", () => {
     });
 
     it("restores draft as unsaved", async () => {
-      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: false });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       expect(await screen.findByDisplayValue("b")).toBeInTheDocument();
@@ -119,14 +127,14 @@ describe("PaneViews", () => {
     });
 
     it("shows file-changed warning", async () => {
-      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: true });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       expect(await screen.findByText(/file changed on disk/)).toBeInTheDocument();
     });
 
     it("clears a draft equal to the file", async () => {
-      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "a", file_changed: false });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       await screen.findByDisplayValue("a");
@@ -136,18 +144,18 @@ describe("PaneViews", () => {
 
     it("flushes draft on unmount while dirty", async () => {
       const user = userEvent.setup();
-      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       const { unmount } = render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
       await user.type(editor, "xyz");
       unmount();
-      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "axyz");
+      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "axyz", "v1");
     });
 
     it("save clears draft", async () => {
       const user = userEvent.setup();
-      vi.mocked(api.readTextFile).mockResolvedValueOnce("a");
-      vi.mocked(api.writeTextFile).mockResolvedValueOnce(undefined);
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
       await user.type(editor, "b");
@@ -156,11 +164,158 @@ describe("PaneViews", () => {
     });
   });
 
+  describe("TextEditorView safe saving", () => {
+    const ctrlS = (el: HTMLElement) => fireEvent.keyDown(el, { key: "s", ctrlKey: true });
+    const openEditor = () => {
+      render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
+      return screen.getByRole("textbox", { name: "File editor" });
+    };
+
+    beforeEach(() => {
+      vi.mocked(api.readTextFile).mockReset();
+      vi.mocked(api.writeTextFile).mockReset();
+      vi.mocked(api.draftSave).mockClear();
+      vi.mocked(api.draftClear).mockClear();
+      vi.mocked(api.draftLoad).mockReset().mockResolvedValue(null);
+    });
+
+    it("never saves a file that failed to load", async () => {
+      vi.mocked(api.readTextFile).mockRejectedValueOnce("file is not valid UTF-8 text");
+      const editor = openEditor();
+      await screen.findByText("file is not valid UTF-8 text");
+      expect(editor).toHaveAttribute("readonly");
+      ctrlS(editor);
+      expect(api.writeTextFile).not.toHaveBeenCalled();
+    });
+
+    it("never saves a file that is still loading", () => {
+      vi.mocked(api.readTextFile).mockReturnValueOnce(new Promise(() => {}));
+      const editor = openEditor();
+      expect(editor).toHaveAttribute("readonly");
+      ctrlS(editor);
+      expect(api.writeTextFile).not.toHaveBeenCalled();
+    });
+
+    it("saves with the file's line ending and the version it last saw", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a", { line_ending: "crlf" }));
+      vi.mocked(api.writeTextFile).mockResolvedValue({ status: "saved", version: "v2" });
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("a"));
+      fireEvent.change(editor, { target: { value: "ab" } });
+      ctrlS(editor);
+      await screen.findByText("Changes saved");
+      fireEvent.change(editor, { target: { value: "abc" } });
+      ctrlS(editor);
+      await waitFor(() => expect(api.writeTextFile).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(api.writeTextFile).mock.calls).toEqual([
+        ["/tmp/n.md", "ab", "crlf", "v1"],
+        ["/tmp/n.md", "abc", "crlf", "v2"],
+      ]);
+    });
+
+    it("sends one save for a double Ctrl+S", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
+      vi.mocked(api.writeTextFile).mockResolvedValue({ status: "saved", version: "v2" });
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("a"));
+      act(() => {
+        ctrlS(editor);
+        ctrlS(editor);
+      });
+      await screen.findByText("Changes saved");
+      expect(api.writeTextFile).toHaveBeenCalledTimes(1);
+    });
+
+    const openWithConflict = async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "conflict" });
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("a"));
+      fireEvent.change(editor, { target: { value: "mine" } });
+      ctrlS(editor);
+      expect(
+        await screen.findByText("This file changed on disk since you opened it.")
+      ).toBeInTheDocument();
+      return editor;
+    };
+
+    it("keeps the text unsaved when the file changed on disk, and can overwrite", async () => {
+      const user = userEvent.setup();
+      const editor = await openWithConflict();
+      expect(editor).toHaveValue("mine");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      expect(api.draftClear).not.toHaveBeenCalled();
+
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v3" });
+      await user.click(screen.getByRole("button", { name: "Overwrite" }));
+      expect(api.writeTextFile).toHaveBeenLastCalledWith("/tmp/n.md", "mine", "lf", null);
+      await screen.findByText("Changes saved");
+      expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
+    });
+
+    it("can reload the changed file instead", async () => {
+      const user = userEvent.setup();
+      const editor = await openWithConflict();
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("agent edit", { version: "v9" }));
+      await user.click(screen.getByRole("button", { name: "Reload" }));
+      await waitFor(() => expect(editor).toHaveValue("agent edit"));
+      expect(screen.queryByText("Unsaved")).toBeNull();
+      expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md");
+    });
+
+    it("keeps the user's text when reloading fails", async () => {
+      const user = userEvent.setup();
+      const editor = await openWithConflict();
+      vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
+      await user.click(screen.getByRole("button", { name: "Reload" }));
+      await screen.findByText("No such file");
+      expect(editor).toHaveValue("mine");
+      expect(screen.getByRole("button", { name: "Overwrite" })).toBeInTheDocument();
+    });
+
+    it("asks before the first save of a restored draft whose file changed", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("theirs"));
+      vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("mine"));
+      expect(screen.getByRole("button", { name: "Overwrite" })).toBeInTheDocument();
+      ctrlS(editor);
+      expect(api.writeTextFile).not.toHaveBeenCalled();
+      // The draft must keep saying that it started from an older version.
+      await waitFor(() =>
+        expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "mine", null)
+      );
+    });
+
+    it("warns that saving unifies mixed line endings", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(
+        textFile("a\nb", { line_ending: "crlf", mixed_endings: true })
+      );
+      openEditor();
+      expect(
+        await screen.findByText("Mixed line endings. Saving will use CRLF throughout.")
+      ).toBeInTheDocument();
+    });
+
+    it("keeps text typed during a save marked unsaved", async () => {
+      let finish!: (o: SaveOutcome) => void;
+      vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
+      vi.mocked(api.writeTextFile).mockReturnValueOnce(new Promise((r) => (finish = r)));
+      const editor = openEditor();
+      await waitFor(() => expect(editor).toHaveValue("a"));
+      fireEvent.change(editor, { target: { value: "ab" } });
+      ctrlS(editor);
+      fireEvent.change(editor, { target: { value: "abc" } });
+      await act(async () => finish({ status: "saved", version: "v2" }));
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    });
+  });
+
   it("TextEditorView exposes aria-label, tracks dirty edits, and resets dirty on Save", async () => {
     const user = userEvent.setup();
     const onDirtyChange = vi.fn();
-    vi.mocked(api.readTextFile).mockResolvedValueOnce("initial");
-    vi.mocked(api.writeTextFile).mockResolvedValueOnce(undefined);
+    vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("initial"));
+    vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
 
     render(<TextEditorView workspaceId="ws1" filePath="/tmp/note.md" onDirtyChange={onDirtyChange} />);
     const editor = await screen.findByRole("textbox", { name: "File editor" });

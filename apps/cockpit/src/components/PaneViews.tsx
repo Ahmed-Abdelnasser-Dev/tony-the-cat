@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, FileCode2, Folder, RefreshCw, Save } from "lucide-react";
 import { isRoot, parentDir } from "../lib/paths";
-import { api, type DirEntryItem, type TelemetrySnapshot, type TonyUsage } from "../types";
+import {
+  api,
+  type DirEntryItem,
+  type DraftLoad,
+  type LineEnding,
+  type TelemetrySnapshot,
+  type TextFile,
+  type TonyUsage,
+} from "../types";
 import { PcStrip, UsageTree } from "./TonyUsage";
 
 function formatSize(bytes: number): string {
@@ -248,23 +256,41 @@ export function TextEditorView({
   // A draft may exist on disk (restored, or editing started) and must be cleared when clean.
   const draftMayExistRef = useRef(false);
   const latestRef = useRef({ content: "", dirty: false });
+  // Version of the file this text was edited from; null for a draft from an older version.
+  const baseVersionRef = useRef<string | null>(null);
+  const [lineEnding, setLineEnding] = useState<LineEnding>("lf");
+  const [mixedEndings, setMixedEndings] = useState(false);
+  // The file on disk is not the one this text came from, so saving needs a decision.
+  const [conflict, setConflict] = useState(false);
+  const savingRef = useRef(false);
+
+  const applyFile = useCallback((file: TextFile, draft: DraftLoad | null) => {
+    const changed = draft?.file_changed ?? false;
+    baseVersionRef.current = changed ? null : file.version;
+    setLineEnding(file.line_ending);
+    setMixedEndings(file.mixed_endings);
+    setSavedContent(file.content);
+    setContent(draft?.content ?? file.content);
+    setConflict(changed);
+    setError(null);
+    setLoaded(true);
+  }, []);
 
   useEffect(() => {
     if (!filePath) return;
     let cancelled = false;
     setLoaded(false);
+    setConflict(false);
     draftMayExistRef.current = false;
     api
       .readTextFile(filePath)
-      .then(async (text) => {
+      .then(async (file) => {
         if (cancelled) return;
-        let restored: string | null = null;
-        let fileChanged = false;
+        let restored: DraftLoad | null = null;
         try {
           const draft = await api.draftLoad(workspaceId, filePath);
-          if (draft && draft.content !== text) {
-            restored = draft.content;
-            fileChanged = draft.file_changed;
+          if (draft && draft.content !== file.content) {
+            restored = draft;
           } else if (draft) {
             void api.draftClear(workspaceId, filePath).catch(() => {});
           }
@@ -272,20 +298,13 @@ export function TextEditorView({
           // Draft problems never block editing.
         }
         if (cancelled) return;
-        setSavedContent(text);
-        setContent(restored ?? text);
-        if (restored !== null) {
+        if (restored) {
           draftMayExistRef.current = true;
-          setStatus(
-            fileChanged
-              ? "Restored unsaved changes — file changed on disk since"
-              : "Restored unsaved changes"
-          );
+          setStatus("Restored unsaved changes");
         } else {
           setStatus(null);
         }
-        setError(null);
-        setLoaded(true);
+        applyFile(file, restored);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -293,7 +312,7 @@ export function TextEditorView({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspaceId]);
+  }, [filePath, workspaceId, applyFile]);
 
   const dirty = Boolean(filePath) && content !== savedContent;
   latestRef.current = { content, dirty: dirty && loaded };
@@ -304,7 +323,7 @@ export function TextEditorView({
     if (dirty) {
       draftMayExistRef.current = true;
       const timer = setTimeout(() => {
-        void api.draftSave(workspaceId, filePath, content).catch(() => {});
+        void api.draftSave(workspaceId, filePath, content, baseVersionRef.current).catch(() => {});
       }, DRAFT_DEBOUNCE_MS);
       return () => clearTimeout(timer);
     }
@@ -321,7 +340,11 @@ export function TextEditorView({
       const key = draftKey(workspaceId, filePath);
       if (discardedDrafts.delete(key)) return;
       const { content: latest, dirty: isDirty } = latestRef.current;
-      if (isDirty) void api.draftSave(workspaceId, filePath, latest).catch(() => {});
+      if (isDirty) {
+        void api
+          .draftSave(workspaceId, filePath, latest, baseVersionRef.current)
+          .catch(() => {});
+      }
     };
   }, [filePath, workspaceId]);
 
@@ -342,12 +365,25 @@ export function TextEditorView({
     };
   }, []);
 
-  const save = async () => {
-    if (!filePath || saving) return;
+  const save = async (overwrite = false) => {
+    if (!filePath || !loaded || savingRef.current || (conflict && !overwrite)) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
-      await api.writeTextFile(filePath, content);
+      const outcome = await api.writeTextFile(
+        filePath,
+        content,
+        lineEnding,
+        overwrite ? null : baseVersionRef.current
+      );
+      if (outcome.status === "conflict") {
+        setConflict(true);
+        return;
+      }
+      baseVersionRef.current = outcome.version;
+      setConflict(false);
+      setMixedEndings(false);
       setSavedContent(content);
       setStatus("Changes saved");
       if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
@@ -355,7 +391,22 @@ export function TextEditorView({
     } catch (e) {
       setError(String(e));
     } finally {
+      savingRef.current = false;
       setSaving(false);
+    }
+  };
+
+  // Replaces the text with the file on disk. The text stays if the file cannot be read.
+  const reload = async () => {
+    if (!filePath || savingRef.current) return;
+    try {
+      const file = await api.readTextFile(filePath);
+      applyFile(file, null);
+      setStatus(null);
+      draftMayExistRef.current = false;
+      void api.draftClear(workspaceId, filePath).catch(() => {});
+    } catch (e) {
+      setError(String(e));
     }
   };
 
@@ -413,7 +464,7 @@ export function TextEditorView({
         <button
           type="button"
           onClick={() => void save()}
-          disabled={!dirty || saving}
+          disabled={!dirty || saving || !loaded || conflict}
           title="Save file (Ctrl+S)"
           className="flex min-h-[26px] items-center gap-1 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-opacity disabled:opacity-40"
           style={{
@@ -438,6 +489,50 @@ export function TextEditorView({
           {error}
         </div>
       )}
+      {conflict && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px]"
+          style={{
+            background: "var(--color-bg-canvas)",
+            borderBottom: "1px solid var(--color-border-subtle)",
+            color: "var(--color-status-warn)",
+          }}
+        >
+          <span className="min-w-0 flex-1">This file changed on disk since you opened it.</span>
+          {(
+            [
+              ["Reload", reload],
+              ["Overwrite", () => save(true)],
+            ] as const
+          ).map(([label, run]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => void run()}
+              disabled={saving}
+              className="min-h-[24px] rounded-[6px] px-2.5 py-0.5 text-[11.5px] font-medium hover:bg-[var(--color-bg-hover)] disabled:opacity-40"
+              style={{
+                border: "1px solid var(--color-border-strong)",
+                color: "var(--color-text-primary)",
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {mixedEndings && (
+        <div
+          className="px-3 py-1.5 text-[12px]"
+          style={{
+            borderBottom: "1px solid var(--color-border-subtle)",
+            color: "var(--color-text-muted)",
+          }}
+        >
+          Mixed line endings. Saving will use {lineEnding === "crlf" ? "CRLF" : "LF"} throughout.
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           ref={gutterRef}
@@ -453,6 +548,7 @@ export function TextEditorView({
           ref={textareaRef}
           aria-label="File editor"
           value={content}
+          readOnly={!loaded}
           onChange={(e) => setContent(e.target.value)}
           onScroll={(e) => {
             if (gutterRef.current) {

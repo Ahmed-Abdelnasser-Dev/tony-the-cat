@@ -300,6 +300,18 @@ export type BrowserTabSleptPayload = {
   tab_id: string;
 };
 
+export type LineEnding = "lf" | "crlf";
+
+/** A file as the Text Editor sees it: `content` always uses `\n`. */
+export interface TextFile {
+  content: string;
+  version: string;
+  line_ending: LineEnding;
+  mixed_endings: boolean;
+}
+
+export type SaveOutcome = { status: "saved"; version: string } | { status: "conflict" };
+
 export interface DraftLoad {
   content: string;
   file_changed: boolean;
@@ -467,11 +479,21 @@ export const api = {
   stopContainer: (idOrName: string) =>
     invoke<TelemetrySnapshot>("stop_container", { idOrName }),
   listDirEntries: (path: string) => invoke<DirEntryItem[]>("list_dir_entries", { path }),
-  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
-  writeTextFile: (path: string, content: string) =>
-    invoke<void>("write_text_file", { path, content }),
-  draftSave: (workspaceId: string, filePath: string, content: string) =>
-    invoke<void>("draft_save", { workspaceId, filePath, content }),
+  readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
+  /** `expectedVersion: null` overwrites whatever is on disk. */
+  writeTextFile: (
+    path: string,
+    content: string,
+    lineEnding: LineEnding,
+    expectedVersion: string | null
+  ) => invoke<SaveOutcome>("write_text_file", { path, content, lineEnding, expectedVersion }),
+  /** `baseVersion: null` keeps the version an existing draft started from. */
+  draftSave: (
+    workspaceId: string,
+    filePath: string,
+    content: string,
+    baseVersion: string | null
+  ) => invoke<void>("draft_save", { workspaceId, filePath, content, baseVersion }),
   draftLoad: (workspaceId: string, filePath: string) =>
     invoke<DraftLoad | null>("draft_load", { workspaceId, filePath }),
   draftClear: (workspaceId: string, filePath: string) =>

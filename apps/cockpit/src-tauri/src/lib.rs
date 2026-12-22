@@ -4,6 +4,7 @@ pub mod browser;
 pub mod browser_store;
 pub mod drafts;
 pub mod memory;
+mod text_files;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -518,65 +519,6 @@ async fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Resul
 #[tauri::command(async)]
 fn list_dir_entries(path: String) -> Result<Vec<DirEntryItem>, String> {
     list_directory(&PathBuf::from(path)).map_err(|e| e.to_string())
-}
-
-const MAX_TEXT_FILE_BYTES: u64 = 16 * 1024 * 1024;
-
-#[tauri::command(async)]
-fn read_text_file(path: String) -> Result<String, String> {
-    use std::io::Read as _;
-    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if !meta.is_file() {
-        return Err("cannot open non-regular file (device, pipe, socket, or directory)".into());
-    }
-    if meta.len() > MAX_TEXT_FILE_BYTES {
-        return Err(format!(
-            "file exceeds {} MiB editor limit",
-            MAX_TEXT_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::with_capacity(meta.len().min(MAX_TEXT_FILE_BYTES) as usize);
-    file.take(MAX_TEXT_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
-        return Err(format!(
-            "file exceeds {} MiB editor limit",
-            MAX_TEXT_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    String::from_utf8(bytes).map_err(|_| "file is not valid UTF-8 text".into())
-}
-
-#[tauri::command(async)]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
-    use std::io::Write as _;
-    let target = PathBuf::from(&path);
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let file_name = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("file");
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp = parent.join(format!(".{file_name}.tony-{pid}-{nanos}.tmp"));
-    let write_res = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, &target)?;
-        Ok(())
-    })();
-    if write_res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    write_res.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1298,8 +1240,8 @@ pub fn run() {
             start_container,
             stop_container,
             list_dir_entries,
-            read_text_file,
-            write_text_file,
+            text_files::read_text_file,
+            text_files::write_text_file,
             drafts::draft_save,
             drafts::draft_load,
             drafts::draft_clear,
