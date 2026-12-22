@@ -101,8 +101,8 @@ describe("CockpitCanvas", () => {
       onNewWorkspace,
       onOpenDefaultTerminal,
     });
-    expect(screen.getByText("No workspaces open.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
+    expect(screen.getByText("No projects yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open a folder" }));
     expect(onNewWorkspace).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -113,7 +113,7 @@ describe("CockpitCanvas", () => {
         onOpenDefaultTerminal={onOpenDefaultTerminal}
       />
     );
-    expect(screen.getByText("No panes open in tony-the-cat.")).toBeInTheDocument();
+    expect(screen.getByText("No sessions in tony-the-cat.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open Terminal" }));
     expect(onOpenDefaultTerminal).toHaveBeenCalledTimes(1);
   });
@@ -296,7 +296,7 @@ describe("CockpitCanvas", () => {
     expect(onResetSplitRatio).toHaveBeenLastCalledWith("root.second");
 
     onUpdateSplitRatio.mockClear();
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
     const p1Region = screen.getByRole("region", { name: "Pane 1" });
     await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
 
@@ -348,7 +348,7 @@ describe("CockpitCanvas", () => {
     });
 
     const p1Handle = screen.getByRole("button", { name: "Reorder File Explorer" });
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
 
     fireEvent.pointerDown(p1Handle, { button: 0, clientX: 40, clientY: 16 });
     fireEvent.pointerMove(window, { clientX: 640, clientY: 400 });
@@ -605,7 +605,7 @@ describe("CockpitCanvas", () => {
       onResetSplitRatio: vi.fn(),
     });
 
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
     const p1Handle = screen.getByRole("button", { name: "Reorder File Explorer" });
 
     // Start a Pane drag, then switch workspace.id mid-drag

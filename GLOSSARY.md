@@ -15,10 +15,12 @@ _Avoid_: app, shell, dashboard
 **Workspace**:
 A named project context in the vertical rail, owning a root directory and a set of **Panes**.
 _Avoid_: tab, project tab
+_On screen_: **project**. Code, files and docs keep Workspace.
 
 **Pane**:
 Any content slot inside a **Workspace**, such as a terminal, AI CLI, webpage preview, file explorer, text editor, or system view.
 _Avoid_: terminal, window, widget, surface
+_On screen_: **session**. Code, files and docs keep Pane.
 
 **Keyboard owner**:
 Who receives the keys: the focused **Pane**, or the **Cockpit** after a click outside the **Panes**.

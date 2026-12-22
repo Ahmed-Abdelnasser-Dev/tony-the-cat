@@ -93,7 +93,7 @@ export function BrowserHistoryMenu({
   return (
     <div
       role="menu"
-      aria-label="Workspace browser history"
+      aria-label="Browser history of this project"
       onMouseDown={(e) => {
         // Keep focus in the address bar while interacting with menu buttons.
         e.preventDefault();
@@ -121,7 +121,7 @@ export function BrowserHistoryMenu({
           className="text-[10.5px] font-medium uppercase tracking-wider"
           style={{ color: "var(--color-text-muted)" }}
         >
-          {query.trim() ? "Matching History" : "Workspace History"}
+          {query.trim() ? "Matching History" : "History of this project"}
         </span>
         {entries.length > 0 && (
           <button
@@ -142,7 +142,7 @@ export function BrowserHistoryMenu({
             className="px-2.5 py-3 text-center text-[11.5px]"
             style={{ color: "var(--color-text-muted)" }}
           >
-            {entries.length === 0 ? "No workspace history yet" : "No matching history entries"}
+            {entries.length === 0 ? "No history yet" : "No matching history entries"}
           </div>
         ) : (
           filtered.map((entry, idx) => {

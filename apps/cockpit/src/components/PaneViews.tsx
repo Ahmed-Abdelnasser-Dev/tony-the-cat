@@ -696,7 +696,7 @@ export function SystemView({
         </div>
       ) : mine.length === 0 ? (
         <div className="text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-          No usage data for this Workspace.
+          No usage data for this project.
         </div>
       ) : (
         <UsageTree key={workspaceId} workspaces={mine} defaultExpandedIds={[workspaceId]} />

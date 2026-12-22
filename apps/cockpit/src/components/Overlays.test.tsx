@@ -109,7 +109,7 @@ describe("Sidebar-triggered Overlays", () => {
     const onClose = vi.fn();
     render(<CommandPalette open={true} actions={actions} onClose={onClose} />);
 
-    expect(screen.getByRole("dialog", { name: "Command palette" })).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByRole("dialog", { name: "Search" })).toHaveAttribute("aria-modal", "true");
     const input = screen.getByRole("combobox", { name: "Search commands" });
     expect(screen.getByRole("listbox")).toBeInTheDocument();
     expect(screen.getByText("Workspaces")).toBeInTheDocument();

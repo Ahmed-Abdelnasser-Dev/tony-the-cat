@@ -24,7 +24,7 @@ import {
 import { shortcutLabel, withShortcut } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { AGENT_BRAND } from "./BrandIcons";
-import { PaneKindIcon } from "./Sidebar";
+import { PaneKindIcon } from "./PaneKindIcon";
 import { ContextMenu } from "./ContextMenu";
 import { TerminalPane } from "./TerminalPane";
 import {
@@ -597,12 +597,11 @@ export function CockpitCanvas({
   return (
     <main
       ref={canvasRef}
-      aria-label="Cockpit canvas"
+      aria-label="Open sessions"
       data-layout-interacting={isInteracting ? "true" : undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5 ${
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2 ${
         isInteracting ? "select-none" : ""
       }`}
-      style={{ background: "var(--color-bg-canvas)" }}
     >
       {errorBanner && (
         <div
@@ -648,19 +647,19 @@ export function CockpitCanvas({
                 className="text-[16px] font-semibold tracking-tight"
                 style={{ color: "var(--color-text-primary)" }}
               >
-                No active workspace
+                No project is open
               </h2>
               <p
                 className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed"
                 style={{ color: "var(--color-text-muted)" }}
               >
-                Pick a workspace to wake it and start working. Inactive workspaces use zero terminal or browser memory.
+                Pick a project to wake it. Sleeping projects use no memory for terminals or pages.
               </p>
 
               <div
                 className="mt-5 grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
                 role="list"
-                aria-label="Inactive workspaces"
+                aria-label="Sleeping projects"
               >
                 {workspaces.map((ws) => {
                   const wsState = resolveWorkspaceActivityState(ws.id, null, asleepWorkspaceIds);
@@ -724,7 +723,7 @@ export function CockpitCanvas({
                   }}
                 >
                   <Plus size={14} aria-hidden="true" />
-                  <span>New Workspace</span>
+                  <span>Open a folder</span>
                 </button>
                 {onOpenPalette && (
                   <button
@@ -738,7 +737,7 @@ export function CockpitCanvas({
                     }}
                   >
                     <Search size={13} aria-hidden="true" />
-                    <span>Command Palette</span>
+                    <span>Search</span>
                     <span className="ml-1 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
                       {shortcutLabel(shortcuts, "palette")}
                     </span>
@@ -750,7 +749,7 @@ export function CockpitCanvas({
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
             <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-              No workspaces open.
+              No projects yet.
             </p>
             <button
               type="button"
@@ -761,14 +760,14 @@ export function CockpitCanvas({
                 color: "var(--color-text-on-primary)",
               }}
             >
-              Create Workspace
+              Open a folder
             </button>
           </div>
         )
       ) : visiblePanes.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-            No panes open in {workspace.name}.
+            No sessions in {workspace.name}.
           </p>
           <button
             type="button"
@@ -1115,7 +1114,7 @@ function PaneContainer({
             <button
               type="button"
               aria-label={`Reorder ${pane.title}`}
-              title="Drag to rearrange pane, or press Arrow keys / Home"
+              title="Drag to move this session, or press Arrow keys / Home"
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 e.stopPropagation();

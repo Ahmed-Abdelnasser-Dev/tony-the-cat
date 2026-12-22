@@ -369,7 +369,7 @@ export function WebpageView({
     [paneId]
   );
 
-  // Hydrate persisted pane tabs and Workspace history safely on mount.
+  // Hydrate persisted pane tabs and History of this project safely on mount.
   useEffect(() => {
     let cancelled = false;
     mutatedTabsRef.current = false;
@@ -1733,10 +1733,10 @@ export function WebpageView({
                 inputRef.current?.focus();
               }
             }}
-            aria-label="Workspace history"
+            aria-label="History of this project"
             aria-expanded={historyOpen}
             aria-haspopup="menu"
-            title="Workspace history"
+            title="History of this project"
             className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)]"
             style={{ color: "var(--color-text-muted)" }}
           >
@@ -2054,7 +2054,7 @@ export function WebpageView({
                   className="mt-0.5 text-[12px]"
                   style={{ color: "var(--color-text-muted)" }}
                 >
-                  Local development ports and recent activity in this workspace
+                  Local development ports and recent activity in this project
                 </p>
               </div>
 

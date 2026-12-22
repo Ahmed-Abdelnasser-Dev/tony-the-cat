@@ -250,7 +250,7 @@ fn pty_has_active_child(pane_id: String, state: State<'_, AppState>) -> Result<b
 #[tauri::command]
 async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = oneshot::channel();
-    let mut dialog = app.dialog().file().set_title("Choose Workspace Folder");
+    let mut dialog = app.dialog().file().set_title("Choose a project folder");
     if let Some(home) = dirs::home_dir() {
         let prog = home.join("Programming");
         dialog = dialog.set_directory(if prog.is_dir() { prog } else { home });
@@ -731,7 +731,7 @@ async fn park_workspace_idle(
     let (snapshot, panes_to_hide) = {
         let mut m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         let panes_to_hide: Vec<String> = ws.panes.iter().map(|p| p.id.clone()).collect();
         if m.active_workspace_id() == Some(workspace_id.as_str()) {
@@ -779,7 +779,7 @@ async fn deactivate_workspace(
     let (titles, ws_name, panes_to_hide) = {
         let m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         (
             ws.panes
@@ -908,10 +908,10 @@ async fn make_workspace_idle(
     let (titles, ws_name) = {
         let m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         if m.active_workspace_id() == Some(ws.id.as_str()) {
-            return Err("workspace is active".into());
+            return Err("this project is open".into());
         }
         (
             ws.panes
@@ -932,7 +932,7 @@ async fn make_workspace_idle(
         m.active_workspace_id().map(str::to_owned)
     };
     if active.as_deref() == Some(workspace_id.as_str()) {
-        return Err("workspace is active".into());
+        return Err("this project is open".into());
     }
     if !force && mem.keep_awake_workspaces().contains(&workspace_id) {
         return Ok(memory::usage::MakeIdleResult {

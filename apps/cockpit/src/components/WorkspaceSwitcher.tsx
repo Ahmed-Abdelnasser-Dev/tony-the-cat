@@ -49,7 +49,7 @@ export function WorkspaceSwitcher({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Switch workspace"
+        aria-label="Switch project"
         data-cockpit-overlay="true"
         onMouseDown={(e) => e.stopPropagation()}
         className="modal-enter w-[460px] max-w-[92vw] overflow-hidden rounded-[12px] shadow-2xl"
@@ -76,7 +76,7 @@ export function WorkspaceSwitcher({
 
         <div
           role="listbox"
-          aria-label="Workspaces"
+          aria-label="Projects"
           className="max-h-[340px] overflow-y-auto p-1.5"
         >
           {workspaces.map((ws, idx) => {

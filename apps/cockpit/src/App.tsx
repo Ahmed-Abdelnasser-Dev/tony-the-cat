@@ -45,13 +45,14 @@ import {
 import { EditMenu } from "./components/EditMenu";
 import { startAgentStatus } from "./lib/agentStatus";
 import { TooltipHost } from "./components/ui";
-import { Sidebar } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { ProjectRail } from "./components/frame/ProjectRail";
+import { SessionList } from "./components/frame/SessionList";
+import { TopBar } from "./components/frame/TopBar";
+import { columnsOf, useSessionsList } from "./components/frame/useSessionsList";
+import { LAYOUTS } from "./components/LayoutPicker";
 import { CockpitCanvas } from "./components/CockpitCanvas";
 import { markDraftDiscarded } from "./components/PaneViews";
-import { StatusBar } from "./components/StatusBar";
 import { TonyUsageModal } from "./components/TonyUsage";
-import { WindowBar } from "./components/WindowBar";
 import { WindowResizeHandles } from "./components/WindowResizeHandles";
 import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { WorkspaceAppearanceModal } from "./components/WorkspaceAppearanceModal";
@@ -103,7 +104,7 @@ function resolveNonFocusLayout(
 
 function measureCanvasViewport(): ViewportSize {
   if (typeof document === "undefined") return DEFAULT_VIEWPORT;
-  const el = document.querySelector<HTMLElement>('[aria-label="Cockpit canvas"]');
+  const el = document.querySelector<HTMLElement>('[aria-label="Open sessions"]');
   if (!el) return DEFAULT_VIEWPORT;
   const rect = el.getBoundingClientRect();
   const width = Math.round(rect.width);
@@ -142,7 +143,6 @@ export function App() {
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     localStorage.getItem("cockpit-theme") === "light" ? "light" : "dark"
   );
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
@@ -348,6 +348,10 @@ export function App() {
       measureCanvasViewport()
     );
   }, [activeWs]);
+  const [listShown, toggleList] = useSessionsList(
+    activeWs?.id ?? null,
+    activeWs?.layout === "focus" ? 1 : columnsOf(activeLayoutTree)
+  );
 
   const applyServerSnapshot = useCallback(
     (next: BootstrapSnapshot) => {
@@ -659,6 +663,17 @@ export function App() {
     [applyServerSnapshot, flushPendingPersist]
   );
 
+  const handleKeepAwake = useCallback(
+    async (workspace: DesktopWorkspace) => {
+      try {
+        applyServerSnapshot(await api.setWorkspaceKeepAwake(workspace.id, !workspace.keep_awake));
+      } catch (e) {
+        setErrorBanner(String(e));
+      }
+    },
+    [applyServerSnapshot]
+  );
+
   const handleFocusPane = useCallback(
     async (workspaceId: string, paneId: string, transferDomFocus = false) => {
       const currentSnap = snapRef.current;
@@ -854,6 +869,7 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
+    toggleList,
     givePaneKeyboard,
     restoreKeyboard,
     commitWorkspaceSwitcher,
@@ -869,6 +885,7 @@ export function App() {
     handleSwitchWorkspace,
     handleFocusPane,
     handleToggleFocus,
+    toggleList,
     givePaneKeyboard,
     restoreKeyboard,
     commitWorkspaceSwitcher,
@@ -957,7 +974,7 @@ export function App() {
         e.preventDefault?.();
         e.stopPropagation?.();
         if (e.repeat) return;
-        setSidebarOpen((v) => !v);
+        ctx.toggleList();
       } else if (action.type === "workspace-switcher") {
         if (liveSnap && liveSnap.workspaces.length > 1) {
           e.preventDefault?.();
@@ -1152,7 +1169,7 @@ export function App() {
         // Space must not press a clicked bar button again. Menu buttons keep their focus.
         const clickedBarButton =
           active?.contains(target) === true &&
-          active.closest("header, footer") !== null &&
+          active.closest("header") !== null &&
           !isTextField(active) &&
           !active.hasAttribute("aria-haspopup");
         if (nothingFocused || clickedBarButton || active?.closest("[data-pane-id]")) {
@@ -1233,8 +1250,8 @@ export function App() {
     for (const ws of snap.workspaces) {
       list.push({
         id: `ws-${ws.id}`,
-        group: "Workspaces",
-        label: `Switch to ${ws.name}`,
+        group: "Projects",
+        label: ws.name,
         hint: ws.root_dir,
         icon: "workspace",
         run: () => void handleSwitchWorkspace(ws.id),
@@ -1245,7 +1262,7 @@ export function App() {
         list.push({
           id: `agent-${agent}`,
           group: "Agents",
-          label: `Open ${AGENT_BRAND[agent].label} in Terminal`,
+          label: `Open ${AGENT_BRAND[agent].label}`,
           hint: "CLI",
           icon: agent,
           run: () => void handleOpenPane({ type: "agent", agent }, false),
@@ -1254,8 +1271,8 @@ export function App() {
       list.push(
         {
           id: "pane-next",
-          group: "Panes",
-          label: "Focus Next Pane",
+          group: "Sessions",
+          label: "Next session",
           hint: shortcutLabel(shortcuts, "pane-next") ?? undefined,
           icon: "terminal",
           run: () => {
@@ -1270,8 +1287,8 @@ export function App() {
         },
         {
           id: "pane-prev",
-          group: "Panes",
-          label: "Focus Previous Pane",
+          group: "Sessions",
+          label: "Previous session",
           hint: shortcutLabel(shortcuts, "pane-prev") ?? undefined,
           icon: "terminal",
           run: () => {
@@ -1286,43 +1303,33 @@ export function App() {
         },
         {
           id: "new-term",
-          group: "Panes",
-          label: "New Terminal",
+          group: "Sessions",
+          label: "New terminal",
           icon: "terminal",
           run: () => void handleOpenPane({ type: "terminal", shell_id: null }, true),
         },
         {
           id: "open-files",
-          group: "Panes",
-          label: "Open File Explorer",
+          group: "Sessions",
+          label: "Open files",
           icon: "workspace",
           run: () => void handleOpenPane({ type: "files" }, false),
         },
         {
           id: "open-system",
-          group: "Panes",
-          label: "Tony usage",
+          group: "Sessions",
+          label: "Usage",
           hint: shortcutLabel(shortcuts, "usage") ?? undefined,
           icon: "terminal",
           run: () => setUsageOpen(true),
         }
       );
 
-      const layoutPresets: ReadonlyArray<{ id: LayoutPresetId; label: string }> = [
-        { id: "auto", label: "Auto Balance" },
-        { id: "one_plus_two", label: "1+2 Split" },
-        { id: "two_plus_one", label: "2+1 (Wide Bottom)" },
-        { id: "grid_2x2", label: "2x2 Grid" },
-        { id: "columns", label: "Columns" },
-        { id: "rows", label: "Rows" },
-        { id: "split70_30", label: "70/30 Split" },
-        { id: "split50_50", label: "50/50 Split" },
-      ];
-      for (const preset of layoutPresets) {
+      for (const preset of LAYOUTS) {
         list.push({
           id: `layout-${preset.id}`,
           group: "Layout",
-          label: preset.label,
+          label: `Layout: ${preset.label}`,
           icon: "settings",
           run: () => handleApplyLayoutPreset(preset.id),
         });
@@ -1331,14 +1338,14 @@ export function App() {
         {
           id: "layout-equalize",
           group: "Layout",
-          label: "Equalize Sizes",
+          label: "Make all the same size",
           icon: "settings",
           run: () => handleEqualizeLayout(),
         },
         {
           id: "layout-focus",
           group: "Layout",
-          label: "Toggle Focus",
+          label: "Show only this session",
           hint: shortcutLabel(shortcuts, "focus-layout") ?? undefined,
           icon: "settings",
           run: () => handleToggleFocus(),
@@ -1348,23 +1355,23 @@ export function App() {
     list.push(
       {
         id: "new-workspace",
-        group: "Cockpit",
-        label: "New Workspace",
+        group: "Tony",
+        label: "Open a folder",
         icon: "workspace",
         run: () => setNewWsOpen(true),
       },
       {
         id: "toggle-sidebar",
-        group: "Cockpit",
-        label: sidebarOpen ? "Hide Sidebar" : "Show Sidebar",
+        group: "Tony",
+        label: listShown ? "Hide the list" : "Show the list",
         hint: shortcutLabel(shortcuts, "sidebar") ?? undefined,
         icon: "settings",
-        run: () => setSidebarOpen((v) => !v),
+        run: toggleList,
       },
       {
         id: "toggle-theme",
-        group: "Cockpit",
-        label: theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme",
+        group: "Tony",
+        label: theme === "dark" ? "Use the light theme" : "Use the dark theme",
         icon: "settings",
         run: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
       }
@@ -1375,7 +1382,8 @@ export function App() {
     shortcuts,
     activeWs,
     activeLayoutTree,
-    sidebarOpen,
+    listShown,
+    toggleList,
     theme,
     handleOpenPane,
     handleFocusPane,
@@ -1431,60 +1439,69 @@ export function App() {
         onStartResize={(dir) => void appWindow.startResizeDragging(dir)}
       />
 
-      <WindowBar
-        activeWorkspace={activeWs}
+      <TopBar
         maximized={windowMaximized}
         focused={windowFocused}
         onClose={() => void appWindow.close()}
         onMinimize={() => void appWindow.minimize()}
         onToggleMaximize={() => void appWindow.toggleMaximize()}
         onStartDragging={() => void appWindow.startDragging()}
+        listOpen={listShown}
+        onToggleList={toggleList}
+        onOpenSearch={() => setPaletteOpen(true)}
+        layout={
+          activeWs && {
+            activeLayout: activeWs.layout,
+            activePresetId: activePresetByWs[activeWs.id] ?? null,
+            paneCount: activeWs.panes.length,
+            onApplyLayoutPreset: handleApplyLayoutPreset,
+            onEqualizeLayout: handleEqualizeLayout,
+            onToggleFocus: handleToggleFocus,
+          }
+        }
+        onOpenApps={() => setAppsOpen(true)}
+        onOpenUsage={() => setUsageOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      {/* FIXED 1: TOP SECTION (44px) */}
-      <TopBar
-        sidebarOpen={sidebarOpen}
-        workspaces={snap?.workspaces ?? []}
-        activeWorkspace={activeWs}
-        availableShells={snap?.available_shells ?? []}
-        theme={theme}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onSwitchWorkspace={(id) => void handleSwitchWorkspace(id)}
-        onNewWorkspace={() => setNewWsOpen(true)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenPane={(kind, forceNew, title = null) => void handleOpenPane(kind, forceNew, title)}
-        activePresetId={activeWs ? (activePresetByWs[activeWs.id] ?? null) : null}
-        onApplyLayoutPreset={handleApplyLayoutPreset}
-        onEqualizeLayout={handleEqualizeLayout}
-        onToggleFocus={handleToggleFocus}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-      />
-
-      {/* MIDDLE AREA: SIDEBAR + COCKPIT CANVAS */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar
-          open={sidebarOpen}
+      <div className="frame">
+        <ProjectRail
           loading={snap === null}
           workspaces={snap?.workspaces ?? []}
           activeWorkspaceId={activeWs?.id ?? null}
           pendingWorkspaceId={pendingWorkspaceId}
-          onNewWorkspace={() => setNewWsOpen(true)}
-          onSwitchWorkspace={handleSwitchWorkspace}
-          onRenameWorkspace={handleRenameWorkspace}
-          onReorderWorkspaces={handleReorderWorkspaces}
-          onCustomizeWorkspace={(ws) => setCustomizeWorkspaceId(ws.id)}
-          onParkWorkspaceIdle={(ws) => void handleParkWorkspaceIdle(ws)}
-          onDeactivateWorkspace={(ws) => void handleDeactivateWorkspace(ws, false)}
-          onRequestRemoveWorkspace={(ws) => void handleRequestRemoveWorkspace(ws)}
-          onFocusPane={(wsId, paneId) => handleFocusPane(wsId, paneId, true)}
-          onClosePane={(pane) => void handleRequestClosePane(pane)}
-          onOpenApps={() => setAppsOpen(true)}
-          onOpenUsage={() => setUsageOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
           asleepWorkspaceIds={asleepWorkspaceIds}
+          listOpen={listShown && activeWs !== null}
+          onSwitch={(id) => void handleSwitchWorkspace(id)}
+          onNew={() => setNewWsOpen(true)}
+          onReorder={(ids) => void handleReorderWorkspaces(ids)}
+          menu={{
+            onRename: handleRenameWorkspace,
+            onCustomize: (ws) => setCustomizeWorkspaceId(ws.id),
+            onKeepAwake: (ws) => void handleKeepAwake(ws),
+            onPark: (ws) => void handleParkWorkspaceIdle(ws),
+            onSleep: (ws) => void handleDeactivateWorkspace(ws, false),
+            onRemove: (ws) => void handleRequestRemoveWorkspace(ws),
+          }}
+          foot={null}
         />
+        <div className="frame-body">
+        {listShown && activeWs && (
+          <SessionList
+            workspace={activeWs}
+            dirtyPanes={dirtyPanes}
+            onFocusPane={(paneId) => void handleFocusPane(activeWs.id, paneId, true)}
+            onClosePane={(pane) => void handleRequestClosePane(pane)}
+            onRename={(name) => handleRenameWorkspace(activeWs.id, name)}
+            newMenu={{
+              shells: snap?.available_shells ?? [],
+              agents: snap?.available_agents,
+              onOpenPane: (kind, forceNew, title) =>
+                void handleOpenPane(kind, forceNew, title ?? null),
+            }}
+          />
+        )}
 
-        {/* COCKPIT CANVAS */}
         <CockpitCanvas
           workspace={activeWs}
           workspaces={snap?.workspaces ?? []}
@@ -1522,10 +1539,8 @@ export function App() {
           }}
           onDirtyChange={handleDirtyChange}
         />
+        </div>
       </div>
-
-      {/* FIXED 3: BOTTOM SECTION (28px, quiet status bar) */}
-      <StatusBar workspace={activeWs} />
 
       <CommandPalette
         open={paletteOpen}

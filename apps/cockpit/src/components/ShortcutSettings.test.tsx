@@ -33,7 +33,7 @@ describe("ShortcutSettings", () => {
   afterEach(() => act(() => resetAllShortcuts()));
 
   it("records a new key and fires nothing meanwhile", () => {
-    fireEvent.click(button("Command palette: Ctrl+Shift+P"));
+    fireEvent.click(button("Search: Ctrl+Shift+P"));
     expect(isShortcutRecording()).toBe(true);
     expect(getShortcutConfig().enabled).toBe(false);
     press({ key: "Control", code: "ControlLeft", ctrlKey: true });
@@ -41,11 +41,11 @@ describe("ShortcutSettings", () => {
     expect(press(CTRL_ALT_P)).toBe(false);
     expect(isShortcutRecording()).toBe(false);
     expect(bindings("palette")).toEqual(["Ctrl+Alt+P", "Ctrl+K"]);
-    expect(button("Command palette: Ctrl+Alt+P")).toBeInTheDocument();
+    expect(button("Search: Ctrl+Alt+P")).toBeInTheDocument();
   });
 
   it("cancels with Esc and keeps Settings open", () => {
-    fireEvent.click(button("Command palette: Ctrl+Shift+P"));
+    fireEvent.click(button("Search: Ctrl+Shift+P"));
     press({ key: "Tab", code: "Tab" });
     press({ key: "Escape", code: "Escape" });
     expect(isShortcutRecording()).toBe(false);
@@ -56,38 +56,38 @@ describe("ShortcutSettings", () => {
   });
 
   it("stops recording when the focus moves elsewhere or Settings closes", () => {
-    fireEvent.click(button("Command palette: Ctrl+Shift+P"));
+    fireEvent.click(button("Search: Ctrl+Shift+P"));
     act(() => button("Close dialog").focus());
     expect(isShortcutRecording()).toBe(false);
-    fireEvent.click(button("Command palette: Ctrl+Shift+P"));
+    fireEvent.click(button("Search: Ctrl+Shift+P"));
     unmount();
     expect(isShortcutRecording()).toBe(false);
   });
 
   it("turns one shortcut off, resets it, and resets all", () => {
-    fireEvent.click(button("Turn off Toggle sidebar"));
+    fireEvent.click(button("Turn off Show or hide the list"));
     expect(bindings("sidebar")).toEqual([null, null]);
-    expect(button("Toggle sidebar: Off")).toHaveTextContent("Off");
-    fireEvent.click(button("Reset Toggle sidebar"));
+    expect(button("Show or hide the list: Off")).toHaveTextContent("Off");
+    fireEvent.click(button("Reset Show or hide the list"));
     expect(bindings("sidebar")).toEqual(["Ctrl+Shift+B", "Ctrl+B"]);
-    expect(screen.queryByRole("button", { name: "Reset Toggle sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset Show or hide the list" })).toBeNull();
 
-    fireEvent.click(button("Turn off Tony usage"));
-    fireEvent.click(button("Turn off Command palette"));
+    fireEvent.click(button("Turn off Usage"));
+    fireEvent.click(button("Turn off Search"));
     fireEvent.click(button("Reset all"));
     expect(bindings("usage")).toEqual(["Ctrl+Alt+R", null]);
     expect(bindings("palette")).toEqual(["Ctrl+Shift+P", "Ctrl+K"]);
   });
 
   it("offers to move a key that another action uses", () => {
-    fireEvent.click(button("Tony usage: Ctrl+Alt+R"));
+    fireEvent.click(button("Usage: Ctrl+Alt+R"));
     press(CTRL_B);
-    expect(screen.getByText("Already used by Toggle sidebar.")).toBeInTheDocument();
+    expect(screen.getByText("Already used by Show or hide the list.")).toBeInTheDocument();
     expect(bindings("usage")).toEqual(["Ctrl+Alt+R", null]);
     fireEvent.click(button("Cancel"));
     expect(bindings("sidebar")).toEqual(["Ctrl+Shift+B", "Ctrl+B"]);
 
-    fireEvent.click(button("Tony usage: Ctrl+Alt+R"));
+    fireEvent.click(button("Usage: Ctrl+Alt+R"));
     press(CTRL_B);
     fireEvent.click(button("Move it here"));
     expect(bindings("usage")).toEqual(["Ctrl+B", null]);
@@ -96,11 +96,11 @@ describe("ShortcutSettings", () => {
   });
 
   it("asks before a reset takes a key back", () => {
-    fireEvent.click(button("Tony usage: Ctrl+Alt+R"));
+    fireEvent.click(button("Usage: Ctrl+Alt+R"));
     press(CTRL_B);
     fireEvent.click(button("Move it here"));
-    fireEvent.click(button("Reset Toggle sidebar"));
-    expect(screen.getByText("Already used by Tony usage.")).toBeInTheDocument();
+    fireEvent.click(button("Reset Show or hide the list"));
+    expect(screen.getByText("Already used by Usage.")).toBeInTheDocument();
     expect(bindings("sidebar")).toEqual(["Ctrl+Shift+B", null]);
     fireEvent.click(button("Move it here"));
     expect(bindings("sidebar")).toEqual(["Ctrl+Shift+B", "Ctrl+B"]);
@@ -108,7 +108,7 @@ describe("ShortcutSettings", () => {
   });
 
   it("explains a refused key and keeps recording", () => {
-    fireEvent.click(button("Tony usage: Ctrl+Alt+R"));
+    fireEvent.click(button("Usage: Ctrl+Alt+R"));
     press({ key: "k", code: "KeyK" });
     expect(screen.getByText("Add Ctrl, Alt or Meta.")).toBeInTheDocument();
     press({ key: "c", code: "KeyC", ctrlKey: true });
@@ -122,14 +122,14 @@ describe("ShortcutSettings", () => {
   it("warns when an everywhere key is taken from the agents", () => {
     const note = "Agents will no longer receive this key.";
     expect(screen.queryByText(note)).toBeNull();
-    fireEvent.click(button("Tony usage: Ctrl+Alt+R"));
+    fireEvent.click(button("Usage: Ctrl+Alt+R"));
     press({ key: "g", code: "KeyG", ctrlKey: true });
     expect(bindings("usage")).toEqual(["Ctrl+G", null]);
     expect(screen.getByText(note)).toBeInTheDocument();
   });
 
   it("changes only the modifiers of a group", () => {
-    fireEvent.click(button("Jump to workspace: Ctrl+Alt+1-9"));
+    fireEvent.click(button("Go to a project by number: Ctrl+Alt+1-9"));
     press({ key: "A", code: "KeyA", ctrlKey: true, altKey: true });
     expect(screen.getByText("Hold the modifiers and press a number.")).toBeInTheDocument();
     press({ key: "$", code: "Digit4", ctrlKey: true, shiftKey: true });
@@ -137,14 +137,14 @@ describe("ShortcutSettings", () => {
   });
 
   it("switches everything off and on without losing changes", () => {
-    fireEvent.click(button("Command palette: Ctrl+Shift+P"));
+    fireEvent.click(button("Search: Ctrl+Shift+P"));
     press(CTRL_ALT_P);
     const main = screen.getByRole("switch", { name: "Keyboard shortcuts" });
     expect(main).toHaveAttribute("aria-checked", "true");
     fireEvent.click(main);
     expect(main).toHaveAttribute("aria-checked", "false");
     expect(getShortcutConfig().enabled).toBe(false);
-    expect(button("Command palette: Ctrl+Alt+P")).toBeDisabled();
+    expect(button("Search: Ctrl+Alt+P")).toBeDisabled();
     fireEvent.click(main);
     expect(getShortcutConfig().enabled).toBe(true);
     expect(bindings("palette")).toEqual(["Ctrl+Alt+P", "Ctrl+K"]);
@@ -153,7 +153,7 @@ describe("ShortcutSettings", () => {
   it("lists every shortcut and marks the keys agents receive", () => {
     const list = screen.getByRole("list", { name: "Keyboard shortcuts" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
-    expect(button("Command palette outside terminals: Ctrl+K")).toHaveTextContent("Ctrl+K*");
+    expect(button("Search outside terminals: Ctrl+K")).toHaveTextContent("Ctrl+K*");
     expect(
       screen.getByText("* Goes to the agent when a terminal or agent is focused")
     ).toBeInTheDocument();

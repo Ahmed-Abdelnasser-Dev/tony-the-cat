@@ -27,16 +27,16 @@ import {
 } from "../lib/shortcutStore";
 
 const NAMES: Record<ShortcutId, string> = {
-  palette: "Command palette",
-  sidebar: "Toggle sidebar",
-  "workspace-next": "Next workspace",
-  "workspace-prev": "Previous workspace",
-  "workspace-jump": "Jump to workspace",
-  "pane-direction": "Focus pane by direction",
-  "pane-next": "Next pane",
-  "pane-prev": "Previous pane",
-  usage: "Tony usage",
-  "focus-layout": "Focus layout",
+  palette: "Search",
+  sidebar: "Show or hide the list",
+  "workspace-next": "Next project",
+  "workspace-prev": "Previous project",
+  "workspace-jump": "Go to a project by number",
+  "pane-direction": "Go to the session in a direction",
+  "pane-next": "Next session",
+  "pane-prev": "Previous session",
+  usage: "Usage",
+  "focus-layout": "Show only this session",
 };
 
 interface Target {

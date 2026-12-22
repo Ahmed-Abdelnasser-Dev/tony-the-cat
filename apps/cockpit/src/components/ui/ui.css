@@ -34,7 +34,7 @@ html.light .ui-button:hover { filter: brightness(0.95); }
   transition: background-color 150ms ease, color 150ms ease;
 }
 .ui-icon-button:hover,
-.ui-icon-button[aria-expanded="true"] { background: var(--color-selected); color: var(--color-ink); }
+.ui-icon-button[aria-haspopup][aria-expanded="true"] { background: var(--color-selected); color: var(--color-ink); }
 .ui-dialog .ui-icon-button:hover { background: var(--color-pop-hover); }
 .ui-icon-button[data-small] { width: 28px; height: 28px; }
 .ui-icon-button:disabled { opacity: 0.35; pointer-events: none; }
@@ -121,6 +121,12 @@ html.light .ui-button:hover { filter: brightness(0.95); }
 .ui-menu-item:disabled { color: var(--color-faint); }
 .ui-menu-item[data-danger] { color: var(--color-bad); }
 .ui-menu-icon { display: grid; width: 18px; flex: none; place-items: center; }
+.ui-menu-tiles { display: grid; grid-template-columns: repeat(4, 74px); gap: 4px; }
+.ui-menu-tile { padding: 8px 4px 6px; border-radius: 8px; color: var(--color-soft); font-size: 12px; text-align: center; }
+.ui-menu-tile .ui-menu-icon { width: auto; margin-bottom: 6px; }
+.ui-menu-tile[data-active]:not(:disabled),
+.ui-menu-tile[aria-current] { background: var(--color-pop-hover); color: var(--color-ink); }
+.ui-menu-tile:disabled { opacity: 0.45; }
 .ui-menu-note { flex: none; color: var(--color-faint); font-size: 13px; }
 .ui-menu-item .ui-kbd { padding-left: 14px; color: var(--color-soft); opacity: 1; }
 .ui-menu-heading { padding: 7px 9px 3px; color: var(--color-faint); font-size: 12px; }

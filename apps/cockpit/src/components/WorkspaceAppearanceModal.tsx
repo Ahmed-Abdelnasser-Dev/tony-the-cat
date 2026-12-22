@@ -122,7 +122,7 @@ export function WorkspaceAppearanceModal({
               disabled={!canMoveUp}
               onClick={() => onMove(-1)}
               aria-label={`Move ${workspace.name} up`}
-              title="Move workspace up"
+              title="Move up"
               className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-35"
               style={{ color: "var(--color-text-secondary)" }}
             >
@@ -133,7 +133,7 @@ export function WorkspaceAppearanceModal({
               disabled={!canMoveDown}
               onClick={() => onMove(1)}
               aria-label={`Move ${workspace.name} down`}
-              title="Move workspace down"
+              title="Move down"
               className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-35"
               style={{ color: "var(--color-text-secondary)" }}
             >
@@ -142,7 +142,7 @@ export function WorkspaceAppearanceModal({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close customize workspace"
+              aria-label="Close"
               className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--color-bg-hover)]"
               style={{ color: "var(--color-text-muted)" }}
             >
@@ -293,7 +293,7 @@ export function WorkspaceAppearanceModal({
             <div
               className="grid grid-cols-8 gap-1.5 sm:grid-cols-10"
               role="group"
-              aria-label="Workspace icons"
+              aria-label="Icons"
             >
               {filteredIcons.map((entry) => {
                 const isSelected = (selectedIcon ?? "folder") === entry.id;

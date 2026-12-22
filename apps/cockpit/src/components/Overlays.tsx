@@ -109,7 +109,7 @@ export function CommandPalette({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label="Search"
         className="modal-enter w-[540px] max-w-[92vw] overflow-hidden rounded-[12px] shadow-2xl"
         style={{
           background: "var(--color-bg-surface)",
@@ -155,7 +155,7 @@ export function CommandPalette({
               setQuery(e.target.value);
               setIndex(0);
             }}
-            placeholder="Search workspaces, agents, or commands..."
+            placeholder="Search projects, sessions and commands"
             className="flex-1 bg-transparent text-[13.5px] outline-none select-text"
             style={{ color: "var(--color-text-primary)" }}
           />
@@ -667,10 +667,10 @@ export function RemoveWorkspaceModal({
         </h3>
         <p id={descId} className="mb-4 text-[13px]" style={{ color: "var(--color-text-secondary)" }}>
           {activeProcessCount > 0
-            ? `This workspace has ${activeProcessCount} active ${
+            ? `This project has ${activeProcessCount} active ${
                 activeProcessCount === 1 ? "process" : "processes"
               } across ${paneCount} ${paneCount === 1 ? "pane" : "panes"}. Removing it terminates those sessions and removes it from your Cockpit.`
-            : `This removes the workspace and closes its ${paneCount} ${
+            : `This removes the project from Tony and closes its ${paneCount} ${
                 paneCount === 1 ? "pane" : "panes"
               }. Files on disk are not deleted.`}
         </p>
@@ -798,7 +798,7 @@ export function AppsModal({
           <button
             type="button"
             disabled={!workspace}
-            title={workspace ? "Open Webpage Pane" : "Create a workspace first"}
+            title={workspace ? "Open a web page" : "Open a project first"}
             onClick={() => {
               onOpenSurface({ type: "webpage", url: DEFAULT_BROWSER_HOME_URL });
               onClose();
@@ -974,7 +974,7 @@ export function SettingsModal({
           </span>
         </div>
         <div className="mt-2 text-[12px]" style={{ color: "var(--color-text-muted)" }}>
-          Workspaces are saved to workspaces.toml in the tony-the-cat config folder (~/.config on Linux, %APPDATA% on Windows).
+          Projects are saved in workspaces.toml in the tony-the-cat config folder (~/.config on Linux, %APPDATA% on Windows).
         </div>
       </div>
     </div>
@@ -1034,7 +1034,7 @@ export function DeactivateWorkspaceModal({
           Make {workspaceName} inactive?
         </h3>
         <p className="mt-1.5 text-[12.5px] leading-relaxed" style={{ color: "var(--color-text-secondary)" }}>
-          This workspace has active work that will be interrupted if you put it to sleep now:
+          This project has active work that will be interrupted if you put it to sleep now:
         </p>
         <ul
           className="mt-3 flex flex-col gap-1.5 rounded-[8px] p-2.5 text-[12px]"

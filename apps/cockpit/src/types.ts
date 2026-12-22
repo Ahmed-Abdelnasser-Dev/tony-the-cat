@@ -81,6 +81,8 @@ export interface BootstrapSnapshot {
   workspaces: DesktopWorkspace[];
   active_workspace_id: string | null;
   available_shells: ShellOption[];
+  /** Agents found on this computer. */
+  available_agents?: AgentKind[];
   suggested_folders: FolderSuggestion[];
   integrations: IntegrationItem[];
 }

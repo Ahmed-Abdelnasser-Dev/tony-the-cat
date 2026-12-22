@@ -88,15 +88,11 @@ describe("App window bar integration", () => {
     mockAppWindow.isMaximized.mockResolvedValue(false);
   });
 
-  it("renders WindowBar above TopBar with unmaximized outer border and routes window controls", async () => {
+  it("draws a border around the window and routes the window buttons", async () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
 
-    const windowBar = await screen.findByRole("region", { name: "Window bar" });
-    const header = screen.getByRole("banner");
-    expect(
-      Boolean(windowBar.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING)
-    ).toBe(true);
+    await screen.findByRole("banner", { name: "Window bar" });
 
     const shell = container.firstElementChild as HTMLElement;
     expect(shell.className).toContain("border");

@@ -4,6 +4,7 @@ import "@fontsource-variable/figtree";
 import "@fontsource-variable/jetbrains-mono";
 import "./index.css";
 import "./components/ui/ui.css";
+import "./components/frame/frame.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

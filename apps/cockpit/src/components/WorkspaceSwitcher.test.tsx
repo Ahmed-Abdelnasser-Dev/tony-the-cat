@@ -57,7 +57,7 @@ describe("WorkspaceSwitcher", () => {
       />
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Switch workspace" });
+    const dialog = screen.getByRole("dialog", { name: "Switch project" });
     expect(dialog.getAttribute("data-cockpit-overlay")).toBe("true");
     expect(screen.getByText("Current")).toBeTruthy();
     expect(screen.getByText("Asleep")).toBeTruthy();

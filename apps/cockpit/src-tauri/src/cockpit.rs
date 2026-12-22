@@ -20,10 +20,14 @@ pub enum AgentKind {
     Gemini,
     Codex,
     Ollama,
+    #[serde(rename = "opencode", alias = "open_code")]
     OpenCode,
 }
 
 impl AgentKind {
+    pub const ALL: [Self; 5] =
+        [Self::Claude, Self::Gemini, Self::Codex, Self::Ollama, Self::OpenCode];
+
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
@@ -199,6 +203,8 @@ pub struct BootstrapSnapshot {
     pub workspaces: Vec<DesktopWorkspace>,
     pub active_workspace_id: Option<String>,
     pub available_shells: Vec<ShellOption>,
+    /// Agents found on this computer.
+    pub available_agents: Vec<AgentKind>,
     pub suggested_folders: Vec<FolderSuggestion>,
     pub integrations: Vec<IntegrationItem>,
 }
@@ -358,6 +364,10 @@ impl CockpitManager {
             workspaces: self.workspaces.clone(),
             active_workspace_id: self.active_workspace_id.clone(),
             available_shells: detect_available_shells(resolver),
+            available_agents: AgentKind::ALL
+                .into_iter()
+                .filter(|a| resolver.resolve_binary(a.candidates()).is_some())
+                .collect(),
             suggested_folders: discover_folder_suggestions(&seed_roots),
             integrations: detect_integrations(resolver),
         }
@@ -416,7 +426,7 @@ impl CockpitManager {
 
     pub fn switch_workspace(&mut self, workspace_id: &str) -> anyhow::Result<()> {
         if !self.workspaces.iter().any(|w| w.id == workspace_id) {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         }
         self.active_workspace_id = Some(workspace_id.to_string());
         self.persist()
@@ -425,7 +435,7 @@ impl CockpitManager {
     pub fn set_active_workspace(&mut self, workspace_id: Option<&str>) -> anyhow::Result<()> {
         if let Some(id) = workspace_id {
             if !self.workspaces.iter().any(|w| w.id == id) {
-                anyhow::bail!("workspace not found: {id}");
+                anyhow::bail!("project not found: {id}");
             }
             self.active_workspace_id = Some(id.to_string());
         } else {
@@ -489,7 +499,7 @@ impl CockpitManager {
 
     pub fn set_keep_awake(&mut self, workspace_id: &str, keep_awake: bool) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.keep_awake = keep_awake;
         self.persist()
@@ -502,10 +512,10 @@ impl CockpitManager {
     ) -> anyhow::Result<()> {
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
-            anyhow::bail!("workspace name cannot be empty");
+            anyhow::bail!("the project name cannot be empty");
         }
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.name = trimmed.to_string();
         self.persist()
@@ -538,7 +548,7 @@ impl CockpitManager {
         color: Option<String>,
     ) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.icon = sanitize_appearance_token(icon);
         ws.color = sanitize_appearance_token(color);
@@ -547,7 +557,7 @@ impl CockpitManager {
 
     pub fn remove_workspace(&mut self, workspace_id: &str) -> anyhow::Result<Vec<String>> {
         let Some(idx) = self.workspaces.iter().position(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         let removed = self.workspaces.remove(idx);
         self.last_split_layout.remove(workspace_id);
@@ -565,7 +575,7 @@ impl CockpitManager {
         layout: LayoutPreset,
     ) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.layout = layout;
         if layout != LayoutPreset::Focus {
@@ -582,7 +592,7 @@ impl CockpitManager {
         pane_order: Option<Vec<String>>,
     ) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.layout = layout;
         if layout != LayoutPreset::Focus {
@@ -607,7 +617,7 @@ impl CockpitManager {
                 .workspaces
                 .iter()
                 .find(|w| w.id == workspace_id)
-                .ok_or_else(|| anyhow::anyhow!("workspace not found: {workspace_id}"))?;
+                .ok_or_else(|| anyhow::anyhow!("project not found: {workspace_id}"))?;
             match &kind {
                 PaneKind::Agent { agent } => ws
                     .panes
@@ -657,7 +667,7 @@ impl CockpitManager {
             .workspaces
             .iter_mut()
             .find(|w| w.id == workspace_id)
-            .ok_or_else(|| anyhow::anyhow!("workspace not found: {workspace_id}"))?;
+            .ok_or_else(|| anyhow::anyhow!("project not found: {workspace_id}"))?;
 
         let pane = DesktopPane {
             id: pane_id.clone(),
@@ -682,10 +692,10 @@ impl CockpitManager {
 
     pub fn focus_pane(&mut self, workspace_id: &str, pane_id: &str) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         if !ws.panes.iter().any(|p| p.id == pane_id) {
-            anyhow::bail!("pane not found: {pane_id}");
+            anyhow::bail!("session not found: {pane_id}");
         }
         ws.focused_pane_id = Some(pane_id.to_string());
         self.persist()
@@ -693,7 +703,7 @@ impl CockpitManager {
 
     pub fn close_pane(&mut self, workspace_id: &str, pane_id: &str) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         ws.panes.retain(|p| p.id != pane_id);
         ws.layout_tree = ws
@@ -717,10 +727,10 @@ impl CockpitManager {
             anyhow::bail!("only http:// or https:// URLs are supported");
         }
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         let Some(pane) = ws.panes.iter_mut().find(|p| p.id == pane_id) else {
-            anyhow::bail!("pane not found: {pane_id}");
+            anyhow::bail!("session not found: {pane_id}");
         };
         if let PaneKind::Webpage { url: slot } = &mut pane.kind {
             *slot = trimmed.to_string();
@@ -735,13 +745,13 @@ impl CockpitManager {
         target_pane_id: &str,
     ) -> anyhow::Result<()> {
         let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) else {
-            anyhow::bail!("workspace not found: {workspace_id}");
+            anyhow::bail!("project not found: {workspace_id}");
         };
         let Some(src_idx) = ws.panes.iter().position(|p| p.id == source_pane_id) else {
-            anyhow::bail!("pane not found: {source_pane_id}");
+            anyhow::bail!("session not found: {source_pane_id}");
         };
         let Some(dst_idx) = ws.panes.iter().position(|p| p.id == target_pane_id) else {
-            anyhow::bail!("pane not found: {target_pane_id}");
+            anyhow::bail!("session not found: {target_pane_id}");
         };
         if src_idx != dst_idx {
             ws.panes.swap(src_idx, dst_idx);

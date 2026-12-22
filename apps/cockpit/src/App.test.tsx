@@ -107,12 +107,12 @@ describe("App dynamic layout wiring", () => {
     vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
 
     render(<App />);
-    const layoutBtn = await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    const layoutBtn = await screen.findByRole("button", { name: "Layout: 70 / 30" });
     expect(layoutBtn).not.toBeDisabled();
 
     // Apply 2+1 (Wide Bottom) from LayoutPicker
     await user.click(layoutBtn);
-    await user.click(screen.getByRole("menuitem", { name: "2+1 (Wide Bottom)" }));
+    await user.click(screen.getByRole("menuitem", { name: "2 + 1" }));
 
     expect(api.setWorkspaceLayoutTree).toHaveBeenCalledWith(
       "ws-1",
@@ -136,7 +136,7 @@ describe("App dynamic layout wiring", () => {
     // Equalize Sizes updates root ratio proportionally (2 leaves top vs 1 leaf bottom -> 667)
     vi.mocked(api.setWorkspaceLayoutTree).mockClear();
     await user.click(screen.getByRole("button", { name: /Layout:/i }));
-    await user.click(screen.getByRole("menuitem", { name: "Equalize Sizes" }));
+    await user.click(screen.getByRole("menuitem", { name: "Make all the same size" }));
     expect(api.setWorkspaceLayoutTree).toHaveBeenCalledWith(
       "ws-1",
       "split50_50",
@@ -147,7 +147,7 @@ describe("App dynamic layout wiring", () => {
     // Toggle Focus on then off restores prior split layout (split50_50)
     vi.mocked(api.setWorkspaceLayoutTree).mockClear();
     await user.click(screen.getByRole("button", { name: /Layout:/i }));
-    await user.click(screen.getByRole("menuitem", { name: "Focus" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Show (only this session|all sessions)/ }));
     expect(api.setWorkspaceLayoutTree).toHaveBeenLastCalledWith(
       "ws-1",
       "focus",
@@ -155,8 +155,8 @@ describe("App dynamic layout wiring", () => {
       null
     );
 
-    await user.click(screen.getByRole("button", { name: "Layout: Focus" }));
-    await user.click(screen.getByRole("menuitem", { name: "Focus" }));
+    await user.click(screen.getByRole("button", { name: "Layout: one session" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Show (only this session|all sessions)/ }));
     expect(api.setWorkspaceLayoutTree).toHaveBeenLastCalledWith(
       "ws-1",
       "split50_50",
@@ -165,25 +165,25 @@ describe("App dynamic layout wiring", () => {
     );
 
     // CommandPalette exposes all layout actions
-    await user.click(screen.getByRole("button", { name: /Open command palette/i }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
     const paletteInput = screen.getByRole("combobox", { name: "Search commands" });
     for (const label of [
-      "Auto Balance",
-      "1+2 Split",
-      "2+1 (Wide Bottom)",
-      "2x2 Grid",
+      "Auto",
+      "1 + 2",
+      "2 + 1",
+      "Grid",
       "Columns",
       "Rows",
-      "Equalize Sizes",
-      "Toggle Focus",
+      "Make all the same size",
+      "Show only this session",
     ]) {
       const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       expect(screen.getByRole("option", { name: new RegExp(escaped, "i") })).toBeInTheDocument();
     }
 
     vi.mocked(api.setWorkspaceLayoutTree).mockClear();
-    await user.type(paletteInput, "2x2 Grid");
-    await user.click(screen.getByRole("option", { name: /2x2 Grid/i }));
+    await user.type(paletteInput, "Grid");
+    await user.click(screen.getByRole("option", { name: /Layout: Grid/i }));
     expect(api.setWorkspaceLayoutTree).toHaveBeenCalledWith(
       "ws-1",
       "split50_50",
@@ -269,7 +269,7 @@ describe("App dynamic layout wiring", () => {
     );
 
     render(<App />);
-    const canvas = await screen.findByLabelText("Cockpit canvas");
+    const canvas = await screen.findByLabelText("Open sessions");
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
       x: 0,
       y: 0,
@@ -283,11 +283,11 @@ describe("App dynamic layout wiring", () => {
     });
 
     // Enter Focus mode
-    const layoutBtn = await screen.findByRole("button", { name: "Layout: 50/50 Split" });
+    const layoutBtn = await screen.findByRole("button", { name: "Layout: 50 / 50" });
     await user.click(layoutBtn);
-    await user.click(screen.getByRole("menuitem", { name: "Focus" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Show (only this session|all sessions)/ }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Layout: Focus" })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Layout: one session" })).toBeInTheDocument()
     );
 
     // Focusing an existing Pane (created: false) keeps Focus active
@@ -302,10 +302,10 @@ describe("App dynamic layout wiring", () => {
       }),
     });
     vi.mocked(api.setWorkspaceLayoutTree).mockClear();
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
-    await user.click(screen.getByRole("menuitem", { name: "System & Containers" }));
+    await user.click(screen.getByRole("button", { name: "New session" }));
+    await user.click(screen.getByRole("menuitem", { name: "System and containers" }));
     await waitFor(() => expect(api.openPane).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: "Layout: Focus" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Layout: one session" })).toBeInTheDocument();
     expect(api.setWorkspaceLayoutTree).not.toHaveBeenCalled();
 
     // Creating a new Pane (created: true) exits Focus -> split50_50, preserves 650 ratio, inserts p3
@@ -321,8 +321,8 @@ describe("App dynamic layout wiring", () => {
       }),
     });
 
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
-    await user.click(screen.getByRole("menuitem", { name: "Webpage" }));
+    await user.click(screen.getByRole("button", { name: "New session" }));
+    await user.click(screen.getByRole("menuitem", { name: "Web page" }));
 
     await waitFor(() =>
       expect(api.setWorkspaceLayoutTree).toHaveBeenCalledWith(
@@ -344,7 +344,7 @@ describe("App dynamic layout wiring", () => {
         ["p1", "p3", "p2"]
       )
     );
-    expect(screen.getByRole("button", { name: "Layout: 50/50 Split" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Layout: 50 / 50" })).toBeInTheDocument();
   });
 
   it("commits drag-and-drop Pane moves immediately via setWorkspaceLayoutTree with visual paneOrder", async () => {
@@ -460,12 +460,11 @@ describe("App dynamic layout wiring", () => {
     fireEvent.pointerMove(window, { clientX: 700, clientY: 200 });
 
     // Switch to ws-2 within 150ms (flushes ws-1 persist in-flight, then switches to ws-2)
-    await user.click(screen.getByRole("button", { name: "Switch workspace: Workspace One" }));
-    await user.click(screen.getByRole("menuitem", { name: "Workspace Two" }));
+    await user.click(screen.getByRole("button", { name: "Workspace Two" }));
 
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Switch workspace: Workspace Two" })
+        screen.getByRole("heading", { name: "Workspace Two" })
       ).toBeInTheDocument()
     );
     expect(api.setWorkspaceLayoutTree).toHaveBeenCalledTimes(1);
@@ -478,13 +477,13 @@ describe("App dynamic layout wiring", () => {
 
     // Must remain on Workspace Two, never reverted to Workspace One
     expect(
-      screen.getByRole("button", { name: "Switch workspace: Workspace Two" })
+      screen.getByRole("heading", { name: "Workspace Two" })
     ).toBeInTheDocument();
 
     // Real IPC errors surface an error banner
     vi.mocked(api.setWorkspaceLayoutTree).mockRejectedValueOnce(new Error("Disk full"));
     await user.click(screen.getByRole("button", { name: /Layout:/i }));
-    await user.click(screen.getByRole("menuitem", { name: "Focus" }));
+    await user.click(screen.getByRole("menuitem", { name: /^Show (only this session|all sessions)/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Disk full");
   });
 
@@ -579,7 +578,7 @@ describe("App dynamic layout wiring", () => {
       );
 
     render(<App />);
-    const canvas = await screen.findByLabelText("Cockpit canvas");
+    const canvas = await screen.findByLabelText("Open sessions");
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
       x: 0,
       y: 0,
@@ -593,11 +592,11 @@ describe("App dynamic layout wiring", () => {
     });
 
     // Trigger two openPane actions before either resolves
-    await screen.findByRole("button", { name: "Layout: 50/50 Split" });
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
-    await user.click(screen.getByRole("menuitem", { name: "System & Containers" }));
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
-    await user.click(screen.getByRole("menuitem", { name: "Webpage" }));
+    await screen.findByRole("button", { name: "Layout: 50 / 50" });
+    await user.click(screen.getByRole("button", { name: "New session" }));
+    await user.click(screen.getByRole("menuitem", { name: "System and containers" }));
+    await user.click(screen.getByRole("button", { name: "New session" }));
+    await user.click(screen.getByRole("menuitem", { name: "Web page" }));
 
     expect(api.openPane).toHaveBeenCalledTimes(2);
 
@@ -659,7 +658,7 @@ describe("App dynamic layout wiring", () => {
   it("Ctrl+Alt+R opens Tony usage", async () => {
     vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
     render(<App />);
-    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    await screen.findByRole("button", { name: "Layout: 70 / 30" });
     expect(screen.queryByRole("dialog", { name: "Tony usage" })).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: "r", ctrlKey: true, altKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
@@ -721,7 +720,7 @@ describe("App dynamic layout wiring", () => {
 
     // Hold Ctrl + Tab: opens switcher highlighting ws-2 (index 1), does NOT wake ws-2
     fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
-    const switcher = await screen.findByRole("dialog", { name: "Switch workspace" });
+    const switcher = await screen.findByRole("dialog", { name: "Switch project" });
     expect(switcher).toHaveAttribute("data-cockpit-overlay", "true");
     expect(api.switchWorkspace).not.toHaveBeenCalled();
 
@@ -738,9 +737,9 @@ describe("App dynamic layout wiring", () => {
 
     // Re-open with Ctrl+Tab and cancel with Escape: zero additional switchWorkspace calls
     fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
-    await screen.findByRole("dialog", { name: "Switch workspace" });
+    await screen.findByRole("dialog", { name: "Switch project" });
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Switch workspace" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Switch project" })).not.toBeInTheDocument();
     expect(api.switchWorkspace).toHaveBeenCalledTimes(1);
   });
 
@@ -835,14 +834,14 @@ describe("App dynamic layout wiring", () => {
   it("ignores key-repeat on toggle shortcuts so holding Ctrl+K or Ctrl+Alt+F does not double-toggle", async () => {
     vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
     render(<App />);
-    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    await screen.findByRole("button", { name: "Layout: 70 / 30" });
 
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true, repeat: false });
-    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Search" })).toBeInTheDocument();
 
     // Key repeat while still holding Ctrl+K must NOT close the palette
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true, repeat: true });
-    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Search" })).toBeInTheDocument();
   });
 
   it("advances across multiple panes on rapid Ctrl+Alt+] presses before focusPane IPC resolves", async () => {
@@ -879,7 +878,7 @@ describe("App dynamic layout wiring", () => {
     vi.mocked(api.focusPane).mockImplementation(() => new Promise(() => {}));
 
     render(<App />);
-    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    await screen.findByRole("button", { name: "Layout: 70 / 30" });
 
     fireEvent.keyDown(window, { key: "]", code: "BracketRight", ctrlKey: true, altKey: true });
     fireEvent.keyDown(window, { key: "]", code: "BracketRight", ctrlKey: true, altKey: true });
@@ -916,7 +915,7 @@ describe("App dynamic layout wiring", () => {
     await screen.findByText("beta");
 
     fireEvent.keyDown(window, { key: "Tab", code: "Tab", ctrlKey: true });
-    await screen.findByRole("dialog", { name: "Switch workspace" });
+    await screen.findByRole("dialog", { name: "Switch project" });
 
     fireEvent.keyUp(window, { key: "Unidentified", code: "ControlLeft", ctrlKey: false });
     await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-2"));
@@ -934,7 +933,7 @@ describe("App dynamic layout wiring", () => {
 
     vi.mocked(api.getBootstrapState).mockResolvedValueOnce(makeSnapshot());
     render(<App />);
-    await screen.findByRole("button", { name: "Layout: 70/30 Split" });
+    await screen.findByRole("button", { name: "Layout: 70 / 30" });
 
     const handler = listeners.get("browser-shortcut");
     expect(handler).toBeDefined();
@@ -954,7 +953,7 @@ describe("App dynamic layout wiring", () => {
       });
     });
 
-    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Search" })).toBeInTheDocument();
   });
 
   it("renders the No active workspace resting screen on startup and activates on click", async () => {
@@ -970,9 +969,9 @@ describe("App dynamic layout wiring", () => {
     vi.mocked(api.switchWorkspace).mockResolvedValueOnce(activeSnap);
 
     render(<App />);
-    expect(await screen.findByText("No active workspace")).toBeInTheDocument();
+    expect(await screen.findByText("No project is open")).toBeInTheDocument();
 
-    const list = screen.getByRole("list", { name: "Inactive workspaces" });
+    const list = screen.getByRole("list", { name: "Sleeping projects" });
     fireEvent.click(within(list).getByRole("listitem"));
     await waitFor(() => expect(api.switchWorkspace).toHaveBeenCalledWith("ws-1"));
   });
@@ -995,17 +994,15 @@ describe("App dynamic layout wiring", () => {
       });
 
     render(<App />);
-    await screen.findByRole("button", { name: "Workspace actions for tony-the-cat" });
-
-    await user.click(screen.getByRole("button", { name: "Workspace actions for tony-the-cat" }));
-    await user.click(screen.getByRole("menuitem", { name: "Make inactive (sleep)" }));
+    fireEvent.contextMenu(await screen.findByRole("button", { name: "tony-the-cat" }));
+    await user.click(screen.getByRole("menuitem", { name: "Put to sleep" }));
 
     const dialog = await screen.findByRole("alertdialog", { name: "Make tony-the-cat inactive?" });
     expect(dialog).toHaveTextContent("Running a command or process");
 
     await user.click(screen.getByRole("button", { name: "Sleep anyway" }));
     await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
-    expect(await screen.findByText("No active workspace")).toBeInTheDocument();
+    expect(await screen.findByText("No project is open")).toBeInTheDocument();
   });
 });
 
@@ -1081,8 +1078,8 @@ describe("App shortcuts", () => {
       },
     });
   }
-  const switcher = () => screen.queryByRole("dialog", { name: "Switch workspace" });
-  const palette = () => screen.queryByRole("dialog", { name: "Command palette" });
+  const switcher = () => screen.queryByRole("dialog", { name: "Switch project" });
+  const palette = () => screen.queryByRole("dialog", { name: "Search" });
 
   it("switches once when Ctrl+Tab and its release arrive before a render", async () => {
     await renderWorkspaces();
@@ -1197,8 +1194,8 @@ describe("App shortcuts", () => {
 
   it("shows the current keys, or none when shortcuts are off", async () => {
     await renderWorkspaces();
-    const search = screen.getByRole("button", { name: "Open command palette" });
-    expect(search).toHaveAttribute("title", "Search commands (Ctrl+K)");
+    const search = screen.getByRole("button", { name: "Search" });
+    expect(search).toHaveTextContent("Ctrl+K");
     act(() =>
       setBinding("palette", "outsideTerminal", chord({ alt: true, code: "KeyJ", key: "j" }))
     );
@@ -1206,11 +1203,9 @@ describe("App shortcuts", () => {
     expect(search).toHaveAttribute("aria-keyshortcuts", "Alt+J");
     act(() => setShortcutsEnabled(false));
     expect(search).not.toHaveTextContent("+");
-    expect(search).toHaveAttribute("title", "Search commands");
     expect(search).not.toHaveAttribute("aria-keyshortcuts");
-    expect(screen.getByRole("button", { name: "Toggle sidebar" })).toHaveAttribute(
-      "title",
-      "Toggle sidebar"
+    expect(screen.getByRole("button", { name: "Hide the list" })).not.toHaveAttribute(
+      "data-tip-key"
     );
   });
 });

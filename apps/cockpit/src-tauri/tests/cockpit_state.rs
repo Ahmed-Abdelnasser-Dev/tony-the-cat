@@ -302,6 +302,22 @@ panes = [
         assert!(created_new);
         assert_eq!(mgr.workspaces()[0].layout, LayoutPreset::Split50_50);
     }
+
+    #[test]
+    fn snapshot_lists_the_agents_found_on_this_computer() {
+        let dir = tempdir().unwrap();
+        let store = WorkspaceConfigStore::new(dir.path().join("workspaces.toml"));
+        let mgr = CockpitManager::load(store).unwrap();
+        let resolver = FakeToolResolver::new()
+            .with_binary("claude", "/usr/bin/claude")
+            .with_binary("opencode", "/usr/bin/opencode");
+        let json = serde_json::to_value(mgr.snapshot(&resolver)).unwrap();
+        // The names the interface uses, also when it asks to open one.
+        assert_eq!(json["available_agents"], serde_json::json!(["claude", "opencode"]));
+        let kind: PaneKind =
+            serde_json::from_value(serde_json::json!({ "type": "agent", "agent": "opencode" })).unwrap();
+        assert_eq!(kind, PaneKind::Agent { agent: AgentKind::OpenCode });
+    }
 }
 
 #[cfg(test)]

@@ -374,7 +374,7 @@ export function UsageTree({
               >
                 {ws.panes.length === 0 ? (
                   <li className="px-2 py-1 text-[12px]" style={mutedStyle}>
-                    No panes.
+                    No sessions.
                   </li>
                 ) : (
                   ws.panes.map((p) => <PaneRow key={p.id} pane={p} />)

@@ -10,6 +10,10 @@ export interface MenuItem {
   disabled?: boolean;
   checked?: boolean;
   danger?: boolean;
+  /** Drawn as a square in a grid of four columns. Tiles come first in a menu. */
+  tile?: boolean;
+  /** The choice in use. */
+  current?: boolean;
   onSelect: () => void;
 }
 
@@ -32,6 +36,7 @@ export interface MenuProps {
 }
 
 const MARGIN = 6;
+const TILE_COLUMNS = 4;
 const FOCUSABLE = 'button:not(:disabled), input, [tabindex="0"]';
 
 function place(at: number, size: number, low: number, high: number, limit: number): number {
@@ -128,6 +133,15 @@ export function Menu({
       const from = enabled.indexOf(
         keepFocus ? active : Number(document.activeElement?.getAttribute("data-index") ?? -1)
       );
+      /** Up and down move by a row while on a tile. */
+      const step = (direction: 1 | -1) => {
+        const at = enabled[from] ?? -1;
+        if (!entries[at]?.tile) return go(from < 0 && direction < 0 ? -1 : from + direction);
+        for (let i = at + TILE_COLUMNS * direction; entries[i]?.tile; i += TILE_COLUMNS * direction) {
+          if (!entries[i].disabled) return go(enabled.indexOf(i));
+        }
+        go(direction > 0 ? enabled.findIndex((i) => !entries[i].tile) : -1);
+      };
       const stop = () => {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -137,10 +151,16 @@ export function Menu({
         shutRef.current();
       } else if (entries.length > 0 && ev.key === "ArrowDown") {
         stop();
-        go(from + 1);
+        step(1);
       } else if (entries.length > 0 && ev.key === "ArrowUp") {
         stop();
-        go(from < 0 ? -1 : from - 1);
+        step(-1);
+      } else if (
+        entries[enabled[from] ?? -1]?.tile &&
+        (ev.key === "ArrowLeft" || ev.key === "ArrowRight")
+      ) {
+        stop();
+        go(from + (ev.key === "ArrowRight" ? 1 : -1));
       } else if (entries.length > 0 && !inField && ev.key === "Home") {
         stop();
         go(0);
@@ -172,6 +192,54 @@ export function Menu({
   }, []);
 
   let index = -1;
+  const draw = (entry: MenuEntry, key: number) => {
+    if (entry === "line") return <div key={key} role="separator" className="ui-menu-line" />;
+    if (!isItem(entry)) {
+      return (
+        <div key={key} role="presentation" className="ui-menu-heading">
+          {entry.heading}
+        </div>
+      );
+    }
+    index += 1;
+    const i = index;
+    const icon = entry.checked ? "✓" : entry.icon;
+    return (
+      <button
+        key={key}
+        type="button"
+        role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+        aria-checked={entry.checked}
+        aria-current={entry.current || undefined}
+        aria-label={entry.tile ? entry.label : undefined}
+        title={entry.tile ? entry.note : undefined}
+        disabled={entry.disabled}
+        tabIndex={-1}
+        data-index={i}
+        data-active={i === active || undefined}
+        data-danger={entry.danger || undefined}
+        onFocus={() => setActive(i)}
+        onMouseEnter={() => setActive(i)}
+        onMouseLeave={() => setActive(-1)}
+        onClick={() => {
+          shutRef.current();
+          entry.onSelect();
+        }}
+        className={entry.tile ? "ui-menu-tile" : "ui-menu-item"}
+      >
+        {icon && (
+          <span aria-hidden="true" className="ui-menu-icon">
+            {icon}
+          </span>
+        )}
+        <span className="truncate">{entry.label}</span>
+        {entry.note && !entry.tile && <span className="ui-menu-note">{entry.note}</span>}
+        {entry.shortcut && <kbd className="ui-kbd ml-auto">{entry.shortcut}</kbd>}
+      </button>
+    );
+  };
+  const tiles = items.filter((entry) => isItem(entry) && entry.tile).length;
+
   return createPortal(
     <div
       ref={ref}
@@ -192,48 +260,8 @@ export function Menu({
       style={{ left: pos.x, top: pos.y }}
     >
       {children}
-      {items.map((entry, key) => {
-        if (entry === "line") return <div key={key} role="separator" className="ui-menu-line" />;
-        if (!isItem(entry)) {
-          return (
-            <div key={key} role="presentation" className="ui-menu-heading">
-              {entry.heading}
-            </div>
-          );
-        }
-        index += 1;
-        const i = index;
-        return (
-          <button
-            key={key}
-            type="button"
-            role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-            aria-checked={entry.checked}
-            disabled={entry.disabled}
-            tabIndex={-1}
-            data-index={i}
-            data-active={i === active || undefined}
-            data-danger={entry.danger || undefined}
-            onFocus={() => setActive(i)}
-            onMouseEnter={() => setActive(i)}
-            onMouseLeave={() => setActive(-1)}
-            onClick={() => {
-              shutRef.current();
-              entry.onSelect();
-            }}
-            className="ui-menu-item"
-          >
-            {(entry.checked || entry.icon) && (
-              <span aria-hidden="true" className="ui-menu-icon">
-                {entry.checked ? "✓" : entry.icon}
-              </span>
-            )}
-            <span className="truncate">{entry.label}</span>
-            {entry.note && <span className="ui-menu-note">{entry.note}</span>}
-            {entry.shortcut && <kbd className="ui-kbd ml-auto">{entry.shortcut}</kbd>}
-          </button>
-        );
-      })}
+      {tiles > 0 && <div className="ui-menu-tiles">{items.slice(0, tiles).map(draw)}</div>}
+      {items.slice(tiles).map((entry, i) => draw(entry, tiles + i))}
       {hint && <div className="ui-menu-hint">{hint}</div>}
     </div>,
     document.body

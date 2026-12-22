@@ -104,7 +104,7 @@ function snapshot(panes: DesktopPane[], focused = panes[0].id): BootstrapSnapsho
 const pane = (id: string) => document.querySelector<HTMLElement>(`[data-pane-id="${id}"]`)!;
 const input = (id: string) => pane(id).querySelector("textarea")!;
 const highlighted = (id: string) => pane(id).style.border.includes("--color-border-focus");
-const palette = () => screen.queryByRole("dialog", { name: "Command palette" });
+const palette = () => screen.queryByRole("dialog", { name: "Search" });
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 5))));
 const emit = (name: string, payload: unknown) =>
   act(async () => events.get(name)?.forEach((fn) => fn({ payload })));
@@ -134,8 +134,8 @@ describe("App keyboard owner", () => {
 
   const outside: Array<[string, () => Element]> = [
     ["top bar", () => document.querySelector("header")!],
-    ["sidebar", () => document.querySelector("aside")!],
-    ["status bar", () => document.querySelector("footer")!],
+    ["projects", () => document.querySelector("nav")!],
+    ["sessions list", () => document.querySelector(".session-list")!],
     ["gap around the Panes", () => document.querySelector("[data-cockpit-viewport]")!],
   ];
 
@@ -159,7 +159,7 @@ describe("App keyboard owner", () => {
 
   async function cockpitOwner(panes = [terminal("t1"), terminal("t2")]) {
     const user = await start(panes);
-    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("footer")! });
+    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("nav")! });
     await settle();
     expect(input("t1")).not.toHaveFocus();
     return user;
@@ -172,7 +172,7 @@ describe("App keyboard owner", () => {
     expect(highlighted("t1")).toBe(true);
     expect(input("t1")).toHaveFocus();
 
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
+    await user.click(screen.getByRole("button", { name: "New session" }));
     vi.mocked(api.focusCockpit).mockClear();
     fireEvent.mouseDown(screen.getAllByRole("menuitem")[0]);
     expect(api.focusCockpit).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe("App keyboard owner", () => {
   it("keeps the caret in a text field outside the Panes", async () => {
     const user = await start([terminal("t1")]);
     const field = document.createElement("input");
-    document.querySelector("aside")!.append(field);
+    document.querySelector("nav")!.append(field);
     await user.click(field);
     await settle();
     expect(field).toHaveFocus();
@@ -208,9 +208,9 @@ describe("App keyboard owner", () => {
     await user.keyboard("{Escape}");
     expect(input("t1")).toHaveFocus();
 
-    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("footer")! });
+    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("nav")! });
     await settle();
-    await user.click(screen.getByRole("button", { name: "New Pane" }));
+    await user.click(screen.getByRole("button", { name: "New session" }));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(input("t1")).not.toHaveFocus();
@@ -230,7 +230,7 @@ describe("App keyboard owner", () => {
     await settle();
     expect(input("t2")).toHaveFocus();
 
-    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("footer")! });
+    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("nav")! });
     await settle();
     await emit("pty-output", { pane_id: "t2", data_b64: btoa("hello") });
     await act(async () => reply(snapshot([terminal("t1"), terminal("t2")], "t2")));
@@ -241,7 +241,7 @@ describe("App keyboard owner", () => {
   it("choosing, opening or switching gives that Pane the keyboard", async () => {
     const user = await cockpitOwner();
     const toCockpit = async () => {
-      await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("footer")! });
+      await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("nav")! });
       await settle();
     };
 
@@ -250,14 +250,14 @@ describe("App keyboard owner", () => {
     expect(input("t2")).toHaveFocus();
 
     await toCockpit();
-    const row = screen.getAllByText("Shell t1").find((el) => el.closest("aside"))!;
+    const row = screen.getAllByText("Shell t1").find((el) => el.closest(".session-list"))!;
     await user.click(row);
     await settle();
     expect(input("t1")).toHaveFocus();
 
     // Opened from t1, whose focus the closing palette would otherwise restore.
-    await user.click(screen.getByRole("button", { name: "Open command palette" }));
-    await user.click(screen.getByRole("option", { name: /Focus Next Pane/ }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(screen.getByRole("option", { name: /Next session/ }));
     await settle();
     expect(input("t2")).toHaveFocus();
 
@@ -269,7 +269,7 @@ describe("App keyboard owner", () => {
       snapshot: snapshot(three, "t3"),
     });
     fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
-    await user.click(screen.getByRole("option", { name: /New Terminal/ }));
+    await user.click(screen.getByRole("option", { name: /New terminal/ }));
     await settle();
     expect(input("t3")).toHaveFocus();
 
@@ -291,7 +291,7 @@ describe("App keyboard owner", () => {
 
   it("does not press a clicked top bar button again on Space", async () => {
     const user = await start([terminal("t1")]);
-    const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
+    const toggle = screen.getByRole("button", { name: "Hide the list" });
     await user.click(toggle);
     await settle();
     expect(toggle).not.toHaveFocus();
@@ -412,11 +412,11 @@ describe("App keyboard owner", () => {
 it("a later change does not wake a sleeping Pane's running mark", async () => {
   vi.mocked(api.browserGetState).mockResolvedValue({ panes: {}, history_by_workspace: {} });
   await start([terminal("t1"), terminal("t2")]);
-  const running = () => screen.getAllByRole("img", { name: "Running" }).length;
+  const running = () => screen.queryAllByText("Running").length;
   const before = running();
   await emit("pane-slept", { pane_id: "t2" });
   expect(running()).toBe(before - 1);
-  fireEvent.contextMenu(document.querySelector('[data-workspace-id="ws-1"]')!);
+  fireEvent.contextMenu(document.querySelector('[data-workspace-id="ws-1"] button')!);
   fireEvent.click(screen.getByRole("menuitem", { name: /Move down/ }));
   await settle();
   expect(running()).toBe(before - 1);

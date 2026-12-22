@@ -808,7 +808,7 @@ describe("BrowserPane", () => {
     expect(api.browserNavigate).toHaveBeenCalledWith("pane-1", tabId, "https://tauri.app");
 
     // Re-open via history chevron button and clear workspace history
-    await user.click(screen.getByRole("button", { name: /Workspace history/i }));
+    await user.click(screen.getByRole("button", { name: /History of this project/i }));
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear history" }));
     expect(api.browserClearWorkspaceHistory).toHaveBeenCalledWith("ws-1");
@@ -940,7 +940,7 @@ describe("BrowserPane", () => {
 
     // Open history menu: "Vite Docs" and its favicon are visible; clicking it does not clobber "Vite Docs"
     vi.mocked(api.browserRecordHistory).mockClear();
-    await user.click(screen.getByRole("button", { name: /Workspace history/i }));
+    await user.click(screen.getByRole("button", { name: /History of this project/i }));
     const menu = await screen.findByRole("menu", { name: /history/i });
     expect(menu).toHaveTextContent("Vite Docs");
     expect(menu.querySelector('img[src="https://vitejs.dev/logo.svg"]')).not.toBeNull();
@@ -966,9 +966,9 @@ describe("BrowserPane", () => {
     await user.click(urlInput);
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
 
-    // First Tab moves to "Workspace history" button inside addressBoxRef -> stays open
+    // First Tab moves to "History of this project" button inside addressBoxRef -> stays open
     await user.tab();
-    expect(screen.getByRole("button", { name: /Workspace history/i })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /History of this project/i })).toHaveFocus();
     expect(screen.getByRole("menu", { name: /history/i })).toBeInTheDocument();
 
     // Second Tab moves to "Copy URL" button inside addressBoxRef -> stays open
