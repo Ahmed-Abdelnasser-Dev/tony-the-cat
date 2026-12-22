@@ -409,6 +409,7 @@ mod tests {
         assert_eq!(load(&path), CLEAN);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn this_process_is_running_and_a_reused_id_is_not() {
         let me = Process::current();
