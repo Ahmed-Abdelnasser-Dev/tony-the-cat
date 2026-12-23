@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
+import { AArrowDown, AArrowUp, GripVertical, Maximize2, Minimize2, X } from "lucide-react";
 import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
@@ -20,6 +20,7 @@ import {
 import { shortcutLabel } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { useMark } from "../lib/agentStatus";
+import { TEXT_MAX, TEXT_MIN, TEXT_NORMAL, changeTextSize, useTextSize } from "../lib/textSize";
 import { IconButton, StatusMark } from "./ui";
 import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
 import { PaneKindIcon } from "./PaneKindIcon";
@@ -831,6 +832,8 @@ function PaneContainer({
   const focusLabel = isFocusMode ? "Show all sessions" : "Show only this session";
   const isWebpage = pane.kind.type === "webpage";
   const isEditor = pane.kind.type === "editor";
+  const hasText = pane.kind.type === "terminal" || pane.kind.type === "agent";
+  const size = useTextSize(pane.id);
   const [place, setPlace] = useState<HTMLElement | null>(null);
   // The tabs of a browser have icons of their own.
   const icon = isWebpage ? <GripVertical size={14} aria-hidden="true" /> : <PaneKindIcon kind={pane.kind} />;
@@ -889,6 +892,35 @@ function PaneContainer({
         {mark !== "running" && <StatusMark status={mark} />}
         <span ref={setPlace} className="pane-place" data-end={isEditor || undefined} />
         <span className="pane-actions">
+          {hasText && (
+            // A press here must not move the keyboard or the focus to this pane.
+            <span
+              className="pane-text"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <IconButton
+                small
+                label="Smaller text"
+                shortcut={shortcutLabel(shortcuts, "text-smaller")}
+                disabled={size <= TEXT_MIN}
+                onClick={() => changeTextSize(pane.id, -1)}
+              >
+                <AArrowDown size={15} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                small
+                label="Larger text"
+                shortcut={shortcutLabel(shortcuts, "text-larger")}
+                disabled={size >= TEXT_MAX}
+                onClick={() => changeTextSize(pane.id, 1)}
+              >
+                <AArrowUp size={15} aria-hidden="true" />
+              </IconButton>
+            </span>
+          )}
           <IconButton
             small
             label={focusLabel}
@@ -920,6 +952,29 @@ function PaneContainer({
           onClose={() => setHeaderMenu(null)}
           items={[
             { label: focusLabel, onSelect: onToggleFocus },
+            ...(hasText
+              ? [
+                  {
+                    label: "Larger text",
+                    separated: true,
+                    shortcut: shortcutLabel(shortcuts, "text-larger") ?? undefined,
+                    disabled: size >= TEXT_MAX,
+                    onSelect: () => changeTextSize(pane.id, 1),
+                  },
+                  {
+                    label: "Smaller text",
+                    shortcut: shortcutLabel(shortcuts, "text-smaller") ?? undefined,
+                    disabled: size <= TEXT_MIN,
+                    onSelect: () => changeTextSize(pane.id, -1),
+                  },
+                  {
+                    label: "Normal text size",
+                    shortcut: shortcutLabel(shortcuts, "text-normal") ?? undefined,
+                    disabled: size === TEXT_NORMAL,
+                    onSelect: () => changeTextSize(pane.id, 0),
+                  },
+                ]
+              : []),
             { label: "Close", separated: true, onSelect: onClose },
           ]}
         />

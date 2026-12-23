@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { resetAllShortcuts, setBinding } from "./lib/shortcutStore";
+import { keepTextSizes, textSize } from "./lib/textSize";
 import { api, type BootstrapSnapshot, type DesktopPane } from "./types";
 
 const events = vi.hoisted(() => new Map<string, Set<(ev: { payload: unknown }) => void>>());
@@ -22,6 +23,8 @@ vi.mock("@xterm/xterm", () => ({
     rows = 24;
     options = {};
     modes = {};
+    buffer = { active: { viewportY: 0, baseY: 0 } };
+    scrollToBottom() {}
     parser = { registerOscHandler: () => ({ dispose() {} }) };
     textarea = document.createElement("textarea");
     open(el: HTMLElement) {
@@ -422,4 +425,87 @@ it("a later change does not wake a sleeping Pane's running mark", async () => {
   expect(running()).toBe(before - 1);
   await emit("pane-started", { pane_id: "t2" });
   expect(running()).toBe(before);
+});
+
+describe("text size keys", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    events.clear();
+    resetAllShortcuts();
+    keepTextSizes([]);
+    vi.mocked(api.listDirEntries).mockResolvedValue([]);
+    vi.mocked(api.browserGetState).mockResolvedValue({ panes: {}, history_by_workspace: {} });
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue(undefined as never);
+  });
+
+  const larger = { key: "=", code: "Equal", ctrlKey: true };
+  const smaller = { key: "-", code: "Minus", ctrlKey: true };
+  const normal = { key: "0", code: "Digit0", ctrlKey: true };
+  /** False when Tony took the key. */
+  const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.activeElement!, init);
+  const agent: DesktopPane = { ...terminal("a1"), kind: { type: "agent", agent: "claude" } };
+
+  it.each([
+    ["terminal", terminal("t1")],
+    ["agent", agent],
+  ])("change the focused %s, also with the keyboard on the project rail", async (_name, first) => {
+    const user = await start([first, terminal("t2")]);
+    expect(input(first.id)).toHaveFocus();
+    expect(press(larger)).toBe(false);
+    expect(textSize(first.id)).toBe(14);
+    press(smaller);
+    press(smaller);
+    expect(textSize(first.id)).toBe(12);
+    press(normal);
+    expect(textSize(first.id)).toBe(13);
+
+    await user.pointer({ keys: "[MouseLeft]", target: document.querySelector("nav")! });
+    await settle();
+    expect(input(first.id)).not.toHaveFocus();
+    expect(press(larger)).toBe(false);
+    expect(textSize(first.id)).toBe(14);
+    expect(textSize("t2")).toBe(13);
+  });
+
+  it("repeat while the key is held", async () => {
+    await start([terminal("t1")]);
+    press(larger);
+    press({ ...larger, repeat: true });
+    press({ ...larger, repeat: true });
+    expect(textSize("t1")).toBe(16);
+  });
+
+  const files: DesktopPane = { ...terminal("f1"), title: "Files", kind: { type: "files" } };
+  const system: DesktopPane = { ...terminal("s1"), title: "System", kind: { type: "system" } };
+
+  it.each([
+    ["web page", webpage],
+    ["files pane", files],
+    ["system pane", system],
+  ])("are left alone with a %s focused", async (_name, other) => {
+    await start([other, terminal("t1")]);
+    for (const key of [larger, smaller, normal]) expect(press(key)).toBe(true);
+    expect(textSize(other.id)).toBe(13);
+    expect(textSize("t1")).toBe(13);
+  });
+
+  it("are left alone while the cursor is in a text field", async () => {
+    const user = await start([terminal("t1")]);
+    const field = document.createElement("input");
+    document.querySelector("nav")!.append(field);
+    await user.click(field);
+    await settle();
+    expect(field).toHaveFocus();
+    expect(press(larger)).toBe(true);
+    expect(textSize("t1")).toBe(13);
+    field.remove();
+  });
+
+  it("do nothing while a window is open", async () => {
+    const user = await start([terminal("t1")]);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await settle();
+    press(larger);
+    expect(textSize("t1")).toBe(13);
+  });
 });

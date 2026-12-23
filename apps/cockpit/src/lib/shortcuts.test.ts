@@ -243,3 +243,50 @@ describe("editing shortcuts", () => {
     );
   });
 });
+
+describe("text size keys", () => {
+  const ctrl = (key: string, code: string, shiftKey = false) =>
+    keyEvent({ key, code, ctrlKey: true, shiftKey });
+  const size = (step: number) => ({ type: "text-size", step });
+
+  it.each([
+    ["Ctrl =", ctrl("=", "Equal"), 1],
+    ["Ctrl Shift +", ctrl("+", "Equal", true), 1],
+    ["Ctrl number pad +", ctrl("+", "NumpadAdd"), 1],
+    ["Ctrl -", ctrl("-", "Minus"), -1],
+    ["Ctrl number pad -", ctrl("-", "NumpadSubtract"), -1],
+    ["Ctrl 0", ctrl("0", "Digit0"), 0],
+    ["Ctrl number pad 0", ctrl("0", "Numpad0"), 0],
+  ])("%s changes the text size, in a terminal too", (_name, e, step) => {
+    expect(classify(e)).toEqual(size(step as number));
+    expect(inTerminal(e)).toEqual(size(step as number));
+  });
+
+  it("leaves Ctrl Shift - to the terminal, where it means undo", () => {
+    expect(inTerminal(ctrl("_", "Minus", true))).toBeNull();
+  });
+
+  it("gives way to a key the user gave to something else", () => {
+    const config: ShortcutConfig = {
+      enabled: true,
+      bindings: {
+        ...DEFAULT_SHORTCUTS.bindings,
+        usage: { everywhere: chord({ ctrl: true, key: "0", code: "Digit0" }), outsideTerminal: null },
+      },
+    };
+    expect(classifyShortcut(ctrl("0", "Digit0"), config, true)).toEqual({ type: "open-usage" });
+  });
+
+  it("is not claimed from web pages, which zoom with the same keys", () => {
+    const claimed = activeChords(DEFAULT_SHORTCUTS).map(formatChord);
+    expect(claimed).not.toContain("Ctrl++");
+    expect(claimed).not.toContain("Ctrl+-");
+    expect(claimed).not.toContain("Ctrl+0");
+    expect(
+      findConflict(DEFAULT_SHORTCUTS, chord({ ctrl: true, key: "-", code: "Minus" }), {
+        id: "usage",
+        slot: "everywhere",
+      })
+    ).toEqual({ id: "text-smaller", slot: "everywhere" });
+  });
+});

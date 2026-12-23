@@ -40,7 +40,7 @@ import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
 import { startAgentStatus } from "./lib/agentStatus";
-import { keepTextSizes } from "./lib/textSize";
+import { changeTextSize, keepTextSizes } from "./lib/textSize";
 import { TooltipHost } from "./components/ui";
 import { ProjectRail } from "./components/frame/ProjectRail";
 import { SessionList } from "./components/frame/SessionList";
@@ -1073,6 +1073,16 @@ export function App() {
         e.stopPropagation?.();
         if (e.repeat) return;
         ctx.handleToggleFocus();
+      } else if (action.type === "text-size") {
+        const pane = liveWs?.panes.find((p) => p.id === liveWs.focused_pane_id);
+        const kind = pane?.kind.type;
+        // A web page zooms itself with these keys, and a text field keeps them. The terminal's
+        // own hidden field does not count.
+        const inField = isTextField(document.activeElement) && !isTerminalFocused();
+        if (!pane || (kind !== "terminal" && kind !== "agent") || inField) return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        changeTextSize(pane.id, action.step);
       }
     };
 

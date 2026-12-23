@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi, afterEach } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { noteEnded, noteStarted } from "../lib/agentStatus";
+import { changeTextSize, keepTextSizes, textSize } from "../lib/textSize";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import {
   api,
@@ -744,5 +745,96 @@ describe("CockpitCanvas", () => {
     fireEvent.change(text, { target: { value: "ab" } });
     expect(header("total.ts").getByText("Unsaved")).toBeInTheDocument();
     expect(header("total.ts").getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+});
+
+describe("CockpitCanvas text size", () => {
+  const panes = [
+    makePane("t1", "Shell", { type: "terminal", shell_id: null }),
+    makePane("a1", "Claude", { type: "agent", agent: "claude" }),
+    makePane("f1", "Files", { type: "files" }),
+  ];
+  const render3 = () => renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+  const region = (name: string) => screen.getByRole("region", { name });
+  const header = (name: string) =>
+    within(region(name).querySelector<HTMLElement>("[data-pane-header]")!);
+  const names = (name: string) =>
+    header(name)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"));
+  const openMenu = (name: string) =>
+    fireEvent.contextMenu(region(name).querySelector("[data-pane-header]")!);
+  const items = () => screen.getAllByRole("menuitem");
+  const item = (label: RegExp) => screen.getByRole("menuitem", { name: label });
+
+  beforeEach(() => keepTextSizes([]));
+
+  it("terminals and agents have the two buttons before Expand, other panes do not", () => {
+    render3();
+    for (const name of ["Shell", "Claude"]) {
+      expect(names(name).slice(-4)).toEqual([
+        "Smaller text",
+        "Larger text",
+        "Show only this session",
+        `Close ${name}`,
+      ]);
+    }
+    expect(header("Files").queryByRole("button", { name: /text/ })).toBeNull();
+    openMenu("Files");
+    expect(items().map((i) => i.textContent)).toEqual(["Show only this session", "Close"]);
+  });
+
+  it("changes its own pane without moving the focus", async () => {
+    const user = userEvent.setup();
+    const { props } = render3();
+    const button = header("Claude").getByRole("button", { name: "Larger text" });
+    // Not prevented would move the keyboard out of the terminal that has it.
+    expect(fireEvent.mouseDown(button)).toBe(false);
+    await user.click(button);
+    await user.click(button);
+    await user.click(header("Claude").getByRole("button", { name: "Smaller text" }));
+    expect(textSize("a1")).toBe(14);
+    expect(textSize("t1")).toBe(13);
+    expect(props.onFocusPane).not.toHaveBeenCalled();
+  });
+
+  it("stops at 8 and at 28", () => {
+    render3();
+    const smaller = () => header("Shell").getByRole("button", { name: "Smaller text" });
+    const larger = () => header("Shell").getByRole("button", { name: "Larger text" });
+    act(() => {
+      for (let i = 0; i < 20; i++) changeTextSize("t1", -1);
+    });
+    expect(smaller()).toBeDisabled();
+    expect(larger()).toBeEnabled();
+    openMenu("Shell");
+    expect(item(/Smaller text/)).toBeDisabled();
+    expect(item(/Larger text/)).toBeEnabled();
+    act(() => {
+      for (let i = 0; i < 30; i++) changeTextSize("t1", 1);
+    });
+    expect(larger()).toBeDisabled();
+    expect(smaller()).toBeEnabled();
+    expect(item(/Larger text/)).toBeDisabled();
+    expect(item(/Smaller text/)).toBeEnabled();
+  });
+
+  it("has the sizes in the title's menu, with their keys", async () => {
+    const user = userEvent.setup();
+    render3();
+    openMenu("Shell");
+    expect(items().map((i) => i.textContent)).toEqual([
+      "Show only this session",
+      "Larger textCtrl++",
+      "Smaller textCtrl+-",
+      "Normal text sizeCtrl+0",
+      "Close",
+    ]);
+    expect(item(/Normal text size/)).toBeDisabled();
+    await user.click(item(/Larger text/));
+    expect(textSize("t1")).toBe(14);
+    openMenu("Shell");
+    await user.click(item(/Normal text size/));
+    expect(textSize("t1")).toBe(13);
   });
 });

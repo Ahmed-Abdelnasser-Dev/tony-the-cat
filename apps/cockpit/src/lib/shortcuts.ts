@@ -1,4 +1,5 @@
 import type { KeyEventLike } from "./terminalShortcuts";
+import type { TextStep } from "./textSize";
 
 export type PaneDirection = "left" | "right" | "up" | "down";
 
@@ -10,7 +11,8 @@ export type GlobalShortcutAction =
   | { type: "pane-focus-dir"; direction: PaneDirection }
   | { type: "pane-cycle"; delta: 1 | -1 }
   | { type: "open-usage" }
-  | { type: "toggle-focus" };
+  | { type: "toggle-focus" }
+  | { type: "text-size"; step: TextStep };
 
 function parseDigitIndex(e: KeyEventLike): number | null {
   if (e.code && /^(?:Digit|Numpad)[1-9]$/.test(e.code)) {
@@ -71,7 +73,10 @@ export type ShortcutId =
   | "pane-next"
   | "pane-prev"
   | "usage"
-  | "focus-layout";
+  | "focus-layout"
+  | "text-larger"
+  | "text-smaller"
+  | "text-normal";
 
 /** `everywhere` also works in a terminal or agent; `outsideTerminal` goes to the program there. */
 export type ShortcutSlot = "everywhere" | "outsideTerminal";
@@ -140,6 +145,10 @@ export const DEFAULT_SHORTCUTS: ShortcutConfig = {
     "pane-prev": only(chord("ctrl alt", "BracketLeft", "[")),
     usage: only(chord("ctrl alt", "KeyR", "r")),
     "focus-layout": only(chord("ctrl alt", "KeyF", "f")),
+    // Last, so that a key the user gave to something else wins.
+    "text-larger": only(chord("ctrl", "Equal", "+")),
+    "text-smaller": only(chord("ctrl", "Minus", "-")),
+    "text-normal": only(chord("ctrl", "Digit0", "0")),
   },
 };
 
@@ -153,9 +162,9 @@ export function isGroupChord(c: Chord): boolean {
 const isAsciiLetter = (key: string) => /^[a-z]$/i.test(key);
 
 function sameModifiers(e: KeyEventLike, c: Chord): boolean {
-  return (
-    e.ctrlKey === c.ctrl && e.altKey === c.alt && e.shiftKey === c.shift && e.metaKey === c.meta
-  );
+  // `+` is typed with Shift on most keyboards and without it on the number pad.
+  const shift = e.shiftKey === c.shift || (c.key === "+" && e.key === "+");
+  return e.ctrlKey === c.ctrl && e.altKey === c.alt && shift && e.metaKey === c.meta;
 }
 
 /** Windows reports AltGr as Ctrl+Alt, but the user is typing a character such as `@`. */
@@ -208,6 +217,12 @@ function toAction(id: ShortcutId, e: KeyEventLike): GlobalShortcutAction | null 
       return { type: "open-usage" };
     case "focus-layout":
       return { type: "toggle-focus" };
+    case "text-larger":
+      return { type: "text-size", step: 1 };
+    case "text-smaller":
+      return { type: "text-size", step: -1 };
+    case "text-normal":
+      return { type: "text-size", step: 0 };
   }
 }
 
@@ -280,10 +295,13 @@ function sameChord(a: Chord, b: Chord): boolean {
   return a.key === b.key || (a.code !== "" && a.code === b.code);
 }
 
-/** Every key the Cockpit currently claims, with groups spelled out. */
+/** Web pages zoom themselves with the same keys, so these are not claimed from them. */
+const LEFT_TO_WEB_PAGES = new Set<ShortcutId>(["text-larger", "text-smaller", "text-normal"]);
+
+/** Every key the Cockpit claims from web pages, with groups spelled out. */
 export function activeChords(config: ShortcutConfig): Chord[] {
   if (!config.enabled) return [];
-  return SHORTCUT_IDS.flatMap((id) => {
+  return SHORTCUT_IDS.filter((id) => !LEFT_TO_WEB_PAGES.has(id)).flatMap((id) => {
     const { everywhere, outsideTerminal } = config.bindings[id];
     return [everywhere, outsideTerminal].flatMap((c) => (c ? expandChord(c) : []));
   });

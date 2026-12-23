@@ -38,6 +38,9 @@ const NAMES: Record<ShortcutId, string> = {
   "pane-prev": "Previous session",
   usage: "Usage",
   "focus-layout": "Show only this session",
+  "text-larger": "Larger text",
+  "text-smaller": "Smaller text",
+  "text-normal": "Normal text size",
 };
 
 interface Target {
