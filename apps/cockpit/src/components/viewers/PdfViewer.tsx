@@ -12,6 +12,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getDocument, GlobalWorkerOptions, PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist";
+import { recallView, rememberView } from "../../lib/mediaPositions";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, Field, IconButton } from "../ui";
@@ -37,15 +38,36 @@ const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.25;
 const clampZoom = (zoom: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 
-export default function PdfViewer({ filePath }: { filePath: string }) {
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+/** Where a Pane was in a PDF. */
+interface Place {
+  page: number;
+  zoom: "fit" | number;
+  /** The page at the top and how far into it. */
+  anchor: { number: number; part: number };
+}
+
+export default function PdfViewer({
+  paneId,
+  filePath,
+  version = 0,
+}: {
+  /** The Pane whose page and zoom are remembered. */
+  paneId?: string;
+  filePath: string;
+  version?: number;
+}) {
+  const [was] = useState(() => recallView<Place>(paneId, filePath));
+  const [opened, setOpened] = useState<{ doc: PDFDocumentProxy; task: ReturnType<typeof getDocument> } | null>(null);
+  const doc = opened?.doc ?? null;
+  /** The password that opened it, for when it is read again. */
+  const knownPassword = useRef<string | null>(null);
   /** The size of page 1, taken for every page not seen yet. */
   const [first, setFirst] = useState<PageSize>({ width: 0, height: 0 });
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<{ wrong: boolean; give: (value: string) => void } | null>(null);
-  const [zoom, setZoom] = useState<"fit" | number>("fit");
+  const [zoom, setZoom] = useState<"fit" | number>(was?.zoom ?? "fit");
   const [width, setWidth] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(was?.page ?? 1);
   /** What is being typed in the page field. */
   const [typed, setTyped] = useState<string | null>(null);
   const [query, setQuery] = useState<string | null>(null);
@@ -54,7 +76,7 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
   const findRef = useRef<HTMLInputElement>(null);
   const sizes = useRef(new Map<number, PageSize>());
   /** The page at the top and how far into it the view is, which zooming keeps. */
-  const anchor = useRef({ number: 1, part: 0 });
+  const anchor = useRef(was?.anchor ?? { number: 1, part: 0 });
   /** Where "go to page" went: there the page stays, though an earlier one may be in view too. */
   const jumped = useRef<number | null>(null);
   const reveal = useRef(false);
@@ -62,6 +84,8 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
   useEffect(() => {
     let cancelled = false;
     let task: ReturnType<typeof getDocument> | null = null;
+    /** Whether the document is on screen, which then owns it. */
+    let shown = false;
 
     api
       .readBinaryFile(filePath)
@@ -74,14 +98,31 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
           standardFontDataUrl: assets("standard_fonts"),
           wasmUrl: assets("wasm"),
         });
-        task.onPassword = (give: (value: string) => void, reason: number) =>
-          setPassword({ wrong: reason === PasswordResponses.INCORRECT_PASSWORD, give });
-        const opened = await task.promise;
-        const { width, height } = (await opened.getPage(1)).getViewport({ scale: 1 });
+        task.onPassword = (give: (value: string) => void, reason: number) => {
+          if (reason === PasswordResponses.NEED_PASSWORD && knownPassword.current !== null) {
+            give(knownPassword.current);
+            return;
+          }
+          setPassword({
+            wrong: reason === PasswordResponses.INCORRECT_PASSWORD,
+            give: (value) => {
+              knownPassword.current = value;
+              give(value);
+            },
+          });
+        };
+        const next = await task.promise;
+        const { width, height } = (await next.getPage(1)).getViewport({ scale: 1 });
         if (cancelled) return;
+        shown = true;
+        // It may have fewer pages than before.
+        for (const number of sizes.current.keys()) if (number > next.numPages) sizes.current.delete(number);
+        if (anchor.current.number > next.numPages) anchor.current = { number: next.numPages, part: 0 };
+        setPage((p) => Math.min(p, next.numPages));
         setPassword(null);
+        setError(null);
         setFirst({ width, height });
-        setDoc(opened);
+        setOpened({ doc: next, task });
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -90,9 +131,14 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
     return () => {
       cancelled = true;
       // Also stops the worker and frees what it read.
-      if (task) void task.destroy();
+      if (task && !shown) void task.destroy();
     };
-  }, [filePath]);
+  }, [filePath, version]);
+
+  // The one on screen stays until the next one is ready.
+  useEffect(() => {
+    if (opened) return () => void opened.task.destroy();
+  }, [opened]);
 
   useEffect(() => {
     const area = areaRef.current;
@@ -169,11 +215,28 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
       number += 1;
     }
     anchor.current = { number, part: (top - (start - EDGE)) / (heightOf(number) + GAP) };
+    save();
     // The page to read is the next one once only a strip of this one is left.
     const strip = Math.min(area.clientHeight / 3, 200);
     const atEnd = top > 0 && top + area.clientHeight >= area.scrollHeight - 1 && area.scrollHeight > 0;
     setPage(atEnd ? numPages : start + heightOf(number) > top + strip ? number : Math.min(numPages, number + 1));
   };
+
+  // A column just put on screen starts where the Pane was.
+  const placedRef = useRef(false);
+  useLayoutEffect(() => {
+    const area = areaRef.current;
+    if (error) placedRef.current = false;
+    if (placedRef.current || !area || !doc || width <= 0 || password) return;
+    placedRef.current = true;
+    const { number, part } = anchor.current;
+    if (number === 1 && part === 0) return;
+    area.scrollTop = offsetOf(number) - EDGE + part * (heightOf(number) + GAP);
+    jumped.current = area.scrollTop;
+  });
+
+  const save = () => rememberView<Place>(paneId, filePath, { page, zoom, anchor: anchor.current });
+  useEffect(save, [paneId, filePath, page, zoom]);
 
   const lastScale = useRef(scale);
   useLayoutEffect(() => {
@@ -319,7 +382,7 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
         onKeyDown={pageKeys((step) => goTo(page + step))}
       >
         {/* No page is drawn before the width is known, or "fit" would draw them all twice. */}
-        {doc && width > 0 ? (
+        {doc && width > 0 && !password ? (
           <div className="viewer-pdf-column" style={{ width: columnWidth, height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {
               const number = item.index + 1;

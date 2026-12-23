@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Eye } from "lucide-react";
 import { classifyFile } from "../lib/fileKind";
+import { useFileVersion } from "../lib/fileWatch";
 import { TextEditorView, type TextEditorViewProps } from "./PaneViews";
 import { Button } from "./ui";
 import { ViewerFocus } from "./viewers/ScrollArea";
@@ -32,6 +33,9 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
   const { filePath } = props;
   const kind = classifyFile(filePath);
   const [editMode, setEditMode] = useState(false);
+  // The editor watches its own file.
+  const editable = !filePath || kind === "text" || kind === "svg" || kind === "csv" || kind === "markdown";
+  const version = useFileVersion(editable || kind === "binary" ? null : filePath);
 
   useEffect(() => {
     setEditMode(false);
@@ -39,7 +43,7 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
 
   // These are text: one editor holds it while going between the preview and the code, so unsaved
   // changes show in both and closing asks about them.
-  if (!filePath || kind === "text" || kind === "svg" || kind === "csv" || kind === "markdown") {
+  if (editable) {
     const file = { filePath: filePath ?? "", onEdit: () => setEditMode(true) };
     const preview = {
       svg: (text: string) => <SvgViewer content={text} {...file} />,
@@ -67,15 +71,17 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
     return <UnsupportedFileView filePath={filePath} />;
   }
 
+  // Another file starts a viewer afresh; a new version of the same one is read in place.
+  const viewed = { filePath: filePath!, version };
   return (
     <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
-      {kind === "image" && <ImageViewer filePath={filePath} />}
-      {kind === "video" && <VideoViewer paneId={paneId} filePath={filePath} />}
-      {kind === "audio" && <AudioViewer key={filePath} paneId={paneId} filePath={filePath} />}
-      {kind === "pdf" && <PdfViewer key={filePath} filePath={filePath} />}
-      {kind === "docx" && <DocxViewer filePath={filePath} onOpenFile={onOpenFile} />}
-      {kind === "excel" && <ExcelViewer filePath={filePath} />}
-      {kind === "pptx" && <PptxViewer filePath={filePath} />}
+      {kind === "image" && <ImageViewer key={filePath} {...viewed} />}
+      {kind === "video" && <VideoViewer key={filePath} {...viewed} paneId={paneId} />}
+      {kind === "audio" && <AudioViewer key={filePath} {...viewed} paneId={paneId} />}
+      {kind === "pdf" && <PdfViewer key={filePath} {...viewed} paneId={paneId} />}
+      {kind === "docx" && <DocxViewer key={filePath} {...viewed} onOpenFile={onOpenFile} />}
+      {kind === "excel" && <ExcelViewer key={filePath} {...viewed} />}
+      {kind === "pptx" && <PptxViewer key={filePath} {...viewed} paneId={paneId} />}
     </Suspense>
   );
 }

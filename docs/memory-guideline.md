@@ -37,6 +37,7 @@ State all six in the PR description (and in code comments where it helps):
 | Agent | Tony-assigned session id, cwd, agent kind, history | Resume the same chat in the same cwd. Only Claude Panes with a session id sleep; Codex, Gemini, Ollama, OpenCode and Claude without an id are Never-auto (resume unverified) | Stage 2 |
 | Shell | cwd, history | Fresh shell in the same cwd with restored history. A shell with a running child program (checked right before sleeping) is never slept | Stage 2 |
 | Files / System | Current directory / nothing | Re-list / restart polling | Planned (policy supports them; not yet wired) |
+| Folder watches (live refresh) | Nothing: a watch goes with its Pane and at a window reload. At most 64 folders, in the app core | The Pane watches again and reads its file or folder. Page, zoom and slide of a document come back from the 50 places kept in memory (shared with media positions) | Shipped |
 
 Linux has no freeze (WebKitGTK has no suspend API): `freeze` is a no-op and the policy skips Frozen when `supports_freeze` is false.
 

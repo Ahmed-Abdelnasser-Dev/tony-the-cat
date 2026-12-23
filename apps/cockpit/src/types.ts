@@ -585,6 +585,11 @@ export const api = {
   startFileJob: (kind: FileJobKind, sources: string[], destDir: string | null) =>
     invoke<string>("start_file_job", { kind, sources, destDir }),
   cancelFileJob: (id: string) => invoke<void>("cancel_file_job", { id }),
+  /** `false`: the path is not there yet. An error: it is not watched. Used by `lib/fileWatch`. */
+  watchPath: (path: string) => invoke<boolean>("watch_path", { path }),
+  unwatchPath: (path: string) => invoke<void>("unwatch_path", { path }),
+  onPathsChanged: (handler: (payload: { paths: string[] }) => void): Promise<UnlistenFn> =>
+    listen<{ paths: string[] }>("paths-changed", (event) => handler(event.payload)),
   onFileJob: (handler: (event: FileJobEvent) => void): Promise<UnlistenFn> =>
     listen<FileJobEvent>("file-job", (event) => handler(event.payload)),
   readBinaryFile: (path: string, maxBytes?: number) =>

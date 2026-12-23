@@ -17,8 +17,16 @@ function clock(seconds: number): string {
   return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(total % 60)}`;
 }
 
-export default function AudioViewer({ paneId, filePath }: { paneId: string; filePath: string }) {
-  const { url, error, events } = useMediaStream(paneId, filePath, "Could not play this audio file.");
+export default function AudioViewer({
+  paneId,
+  filePath,
+  version = 0,
+}: {
+  paneId: string;
+  filePath: string;
+  version?: number;
+}) {
+  const { url, error, events } = useMediaStream(paneId, filePath, "Could not play this audio file.", version);
   const audioRef = useRef<HTMLAudioElement>(null);
   const playRef = useRef<HTMLButtonElement>(null);
   const [playing, setPlaying] = useState(false);

@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { setShowHidden, useExplorerSettings } from "../lib/explorerSettings";
 import { setFileClipboard, useFileClipboard } from "../lib/fileClipboard";
 import { onJobEnd, pasteClipboard, startJob } from "../lib/fileJobs";
+import { useWatchedPath } from "../lib/fileWatch";
 import { tell } from "../lib/news";
 import { basename, parentDir } from "../lib/paths";
 import { api, type DirEntryItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
 import { DetailsView } from "./explorer/DetailsView";
-import { hiddenByName, sortEntries, validateEntryName } from "./explorer/entries";
+import { hiddenByName, sameEntries, sortEntries, validateEntryName } from "./explorer/entries";
 import { ExplorerToolbar } from "./explorer/ExplorerToolbar";
 import { ListView } from "./explorer/ListView";
 import { menuItems, type ExplorerActions } from "./explorer/menuItems";
@@ -25,6 +26,15 @@ type InlineAction =
 
 /** A longer pause starts a new name to go to. */
 const TYPING_PAUSE_MS = 700;
+
+/** The nearest folder above a removed one, or null while `dir` is still where it was. */
+async function nearestFolder(dir: string): Promise<string | null> {
+  for (let up = parentDir(dir); up !== null; up = parentDir(up)) {
+    const list = await api.listDirEntries(up, true).catch(() => null);
+    if (list) return list.some((item) => item.path === dir) ? null : up;
+  }
+  return null;
+}
 
 export function FileExplorerView({
   paneId,
@@ -96,20 +106,38 @@ export function FileExplorerView({
   const loadSeqRef = useRef(0);
   /** The folder whose answer is on screen. */
   const [shownDir, setShownDir] = useState<string | null>(null);
+  /** The last folder that listed well: if it stops doing so, it may have been removed. */
+  const listedRef = useRef<string | null>(null);
+  /** The row with the keyboard over a listing that was not asked for. */
+  const heldRowRef = useRef<string | null>(null);
+  const onRemovedRef = useRef<(dir: string, now: string) => void>(() => {});
   const load = useCallback(
-    async (dir: string, includeHidden: boolean) => {
+    /** `quiet`: the folder changed on disk, so it is listed again without a word. */
+    async (dir: string, includeHidden: boolean, quiet = false) => {
       const seq = ++loadSeqRef.current;
       const isLatest = () => seq === loadSeqRef.current;
-      setLoading(true);
+      if (!quiet) setLoading(true);
       try {
         const list = await api.listDirEntries(dir, includeHidden);
         if (!isLatest()) return;
-        setEntries(list);
+        const row = document.activeElement?.closest<HTMLElement>(".explorer-row");
+        if (quiet && row && rootRef.current?.contains(row)) {
+          // A row that moves or goes drops the keyboard. The list holds it when the file is gone.
+          if (list.some((item) => item.path === row.title)) heldRowRef.current = row.title;
+          else rootRef.current.focus();
+        }
+        listedRef.current = dir;
+        setEntries((shown) => (sameEntries(shown, list) ? shown : list));
         setError(null);
         settle(true);
       } catch (e) {
-        if (!isLatest()) return;
-        if (!settle(false)) setError(String(e));
+        if (!isLatest() || settle(false)) return;
+        if (listedRef.current === dir) {
+          const near = await nearestFolder(dir);
+          if (!isLatest()) return;
+          if (near !== null) return onRemovedRef.current(dir, near);
+        }
+        setError(String(e));
       } finally {
         if (isLatest()) {
           setLoading(false);
@@ -135,6 +163,27 @@ export function FileExplorerView({
   useEffect(() => {
     void load(currentDir, hidden);
   }, [currentDir, hidden, load]);
+
+  // A name being typed over a row would lose the keyboard if the row moved, so this waits for it.
+  const staleRef = useRef(false);
+  const renaming = inlineAction?.kind === "rename";
+  useWatchedPath(currentDir, () => {
+    if (!renaming) return load(currentDir, hidden, true);
+    staleRef.current = true;
+  });
+  useEffect(() => {
+    if (renaming || !staleRef.current) return;
+    staleRef.current = false;
+    void load(currentDir, hidden, true);
+  }, [renaming]);
+
+  useLayoutEffect(() => {
+    const held = heldRowRef.current;
+    heldRowRef.current = null;
+    if (!held || (document.activeElement && document.activeElement !== document.body)) return;
+    const rows = rootRef.current?.querySelectorAll<HTMLElement>(".explorer-row") ?? [];
+    [...rows].find((row) => row.title === held)?.focus({ preventScroll: true });
+  }, [entries]);
 
   // The row or field with the keyboard goes away with a new folder, name or answer. The keyboard
   // then goes to the file it was about, or stays in this list.
@@ -176,6 +225,11 @@ export function FileExplorerView({
     clear();
     setInlineAction(null);
     setFilter("");
+  };
+  onRemovedRef.current = (dir, now) => {
+    leaveFolder();
+    folder.replace(now);
+    tell("note", `${basename(dir)} was removed. Showing ${basename(now) || now}`);
   };
   const navigate = (dir: string) => {
     leaveFolder();

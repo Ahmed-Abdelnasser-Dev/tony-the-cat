@@ -6,10 +6,15 @@ import { api } from "../../types";
  * Streams an audio or video file to a media element. It goes on where the file was, and tells the
  * memory manager while it plays, so the Pane is not put to sleep.
  */
-export function useMediaStream(paneId: string, filePath: string, playError: string) {
+export function useMediaStream(paneId: string, filePath: string, playError: string, version: number) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const playing = useRef(false);
+  // A new version is opened only while nothing plays: it would stop the sound.
+  const [shown, setShown] = useState(version);
+  useEffect(() => {
+    if (!playing.current) setShown(version);
+  }, [version]);
 
   const report = (now: boolean) => {
     if (playing.current === now) return;
@@ -43,7 +48,7 @@ export function useMediaStream(paneId: string, filePath: string, playError: stri
       report(false);
       if (activeUrl) void api.revokeMediaPath(activeUrl).catch(() => {});
     };
-  }, [paneId, filePath]);
+  }, [paneId, filePath, shown]);
 
   type Media = SyntheticEvent<HTMLMediaElement>;
   const events = {

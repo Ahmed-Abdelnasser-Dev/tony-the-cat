@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recallPosition, rememberPosition } from "./mediaPositions";
+import { recallPosition, recallView, rememberPosition, rememberView } from "./mediaPositions";
 
 describe("mediaPositions", () => {
   it("keeps the last 50 files and forgets a file that is back at the start", () => {
@@ -16,5 +16,15 @@ describe("mediaPositions", () => {
     rememberPosition("/n/new.mp3", 1);
     expect(recallPosition("/n/0.mp3")).toBe(9);
     expect(recallPosition("/n/1.mp3")).toBe(0);
+  });
+});
+
+describe("views", () => {
+  it("shares the store and its limit with the media positions", () => {
+    rememberView("pane", "/f/a.pdf", { page: 3 });
+    expect(recallView<{ page: number }>("pane", "/f/a.pdf")).toEqual({ page: 3 });
+    expect(recallView("other", "/f/a.pdf")).toBeUndefined();
+    for (let n = 0; n < 50; n += 1) rememberPosition(`/more/${n}.mp3`, 1);
+    expect(recallView("pane", "/f/a.pdf")).toBeUndefined();
   });
 });

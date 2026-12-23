@@ -4,6 +4,9 @@ import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button } from "../ui";
 
+/** The system's "not found", which the commands pass on. */
+const GONE = /\(os error [23]\)/;
+
 export function UnsupportedFileView({
   filePath,
   reason,
@@ -14,6 +17,7 @@ export function UnsupportedFileView({
   sizeBytes?: number | null;
 }) {
   const name = basename(filePath) || filePath;
+  const gone = GONE.test(reason ?? "");
   const sizeLabel =
     sizeBytes != null
       ? sizeBytes < 1024
@@ -29,19 +33,21 @@ export function UnsupportedFileView({
         <FileWarning size={28} aria-hidden="true" className="viewer-fallback-icon" />
         <div className="viewer-fallback-title">{name}</div>
         <p className="viewer-fallback-text">
-          {reason || "This file cannot be previewed inside Tony."}
+          {gone ? "File moved or removed" : reason || "This file cannot be previewed inside Tony."}
           {sizeLabel ? ` (${sizeLabel})` : ""}
         </p>
-        <Button
-          kind="main"
-          small
-          onClick={() =>
-            void api.openPathDefault(filePath).catch((e) => tell("bad", String(e)))
-          }
-        >
-          <ExternalLink size={14} aria-hidden="true" />
-          Open in default app
-        </Button>
+        {!gone && (
+          <Button
+            kind="main"
+            small
+            onClick={() =>
+              void api.openPathDefault(filePath).catch((e) => tell("bad", String(e)))
+            }
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+            Open in default app
+          </Button>
+        )}
       </div>
     </div>
   );

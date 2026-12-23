@@ -21,7 +21,7 @@ const ZOOM_STEP = 1.25;
 
 type Anchor = { x: number; y: number; fx: number; fy: number };
 
-export default function ImageViewer({ filePath }: { filePath: string }) {
+export default function ImageViewer({ filePath, version = 0 }: { filePath: string; version?: number }) {
   const [url, setUrl] = useState<string | null>(null);
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
@@ -37,29 +37,26 @@ export default function ImageViewer({ filePath }: { filePath: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    let objectUrl: string | null = null;
-    setUrl(null);
-    setDims(null);
-    setError(null);
-    setZoom("fit");
-
     api
       .readBinaryFile(filePath)
       .then((bytes) => {
         if (cancelled) return;
-        objectUrl = URL.createObjectURL(new Blob([bytes], { type: imageMime(filePath) }));
-        setUrl(objectUrl);
+        setUrl(URL.createObjectURL(new Blob([bytes], { type: imageMime(filePath) })));
         setSizeBytes(bytes.length);
+        setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
       });
-
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [filePath]);
+  }, [filePath, version]);
+
+  // The picture shown stays until the next one is read.
+  useEffect(() => {
+    if (url) return () => URL.revokeObjectURL(url);
+  }, [url]);
 
   /** Zooms from the size shown now, which "fit" only knows from the image itself. */
   const zoomBy = (factor: number, anchor?: Anchor) => {

@@ -306,3 +306,41 @@ describe("PDF viewer", () => {
     expect(screen.getByText(/File exceeds 25 MB limit/)).toBeInTheDocument();
   });
 });
+
+describe("PDF place", () => {
+  const openFor = async (paneId: string) => {
+    const view = render(<PdfViewer paneId={paneId} filePath="/f/a.pdf" />);
+    await waitFor(() => expect(pages().length).toBeGreaterThan(0));
+    return view;
+  };
+
+  it("comes back to the page and zoom of its Pane", async () => {
+    const first = await openFor("place");
+    await goTo(7);
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    const top = area().scrollTop;
+    first.unmount();
+
+    await openFor("place");
+    // jsdom does not say that setting `scrollTop` scrolled.
+    fireEvent.scroll(area());
+    await waitFor(() => expect(canvas(7)).not.toBeNull());
+    expect(field()).toHaveValue("7");
+    expect(screen.getByText("94%")).toBeInTheDocument();
+    expect(area().scrollTop).toBeCloseTo(top, 0);
+  });
+
+  it("keeps them when the file is read again, and lets go of the old document", async () => {
+    const view = await openFor("reload");
+    await goTo(7);
+    const top = area().scrollTop;
+
+    view.rerender(<PdfViewer paneId="reload" filePath="/f/a.pdf" version={1} />);
+
+    await waitFor(() => expect(pdf.destroyed).toBe(1));
+    expect(field()).toHaveValue("7");
+    expect(area().scrollTop).toBe(top);
+    view.unmount();
+    expect(pdf.destroyed).toBe(2);
+  });
+});

@@ -25,6 +25,10 @@ export function useFolderHistory(paneId: string | undefined, rootDir: string) {
       return { ...prev, stack, index: stack.length - 1, restored: false, unsaved: false };
     });
   }, []);
+  /** Puts `dir` where the current folder is, for one that was removed. */
+  const replace = useCallback((dir: string) => {
+    setHistory((prev) => ({ ...prev, stack: prev.stack.map((at, i) => (i === prev.index ? dir : at)), restored: false, unsaved: false }));
+  }, []);
   const go = useCallback((step: 1 | -1) => {
     setHistory((prev) => {
       const index = prev.index + step;
@@ -53,6 +57,7 @@ export function useFolderHistory(paneId: string | undefined, rootDir: string) {
     canGoBack: history.index > 0,
     canGoForward: history.index < history.stack.length - 1,
     navigate,
+    replace,
     go,
     settle,
   };

@@ -2,6 +2,7 @@ pub mod cockpit;
 pub mod external_url;
 pub mod file_jobs;
 pub mod file_ops;
+pub mod file_watch;
 pub mod media_stream;
 pub mod navigation;
 pub mod agent_status;
@@ -1487,7 +1488,20 @@ pub fn run() {
         .manage(media_stream::MediaRegistry::new())
         .manage(file_jobs::Jobs::default())
         .plugin(navigation::guard())
+        // A window that loads again has forgotten what it watched.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(watches) = webview.try_state::<file_watch::FileWatches>()
+            {
+                watches.clear();
+            }
+        })
         .setup(move |app| {
+            let handle = app.handle().clone();
+            app.manage(file_watch::FileWatches::new(move |paths| {
+                let _ = handle.emit_to("main", "paths-changed", serde_json::json!({ "paths": paths }));
+            }));
             // Seed the active Workspace so the first switch away records inactive_since.
             let active = app
                 .state::<AppState>()
@@ -1571,6 +1585,8 @@ pub fn run() {
             create_file,
             create_dir,
             rename_path,
+            file_watch::watch_path,
+            file_watch::unwatch_path,
             start_file_job,
             cancel_file_job,
             read_binary_file,

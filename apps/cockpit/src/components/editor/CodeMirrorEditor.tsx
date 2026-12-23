@@ -270,6 +270,40 @@ function savedDocument(state: EditorState, savedText: string): Text {
   return state.doc.toString() === savedText ? state.doc : state.toText(savedText);
 }
 
+/** What differs between two texts, as one change. */
+function changedSpan(from: string, to: string) {
+  const least = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < least && from.charCodeAt(start) === to.charCodeAt(start)) start += 1;
+  let end = 0;
+  while (end < least - start && from.charCodeAt(from.length - 1 - end) === to.charCodeAt(to.length - 1 - end)) end += 1;
+  return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+}
+
+/** How far a line that moved is looked for. */
+const LINE_SEARCH = 2000;
+
+/**
+ * Where `head` is in another text: in the same line, wherever that went, or else in the line with
+ * its number.
+ */
+function samePlace(before: Text, head: number, after: Text): number {
+  const line = before.lineAt(head);
+  const number = Math.min(line.number, after.lines);
+  let there = after.line(number);
+  for (let by = 0; line.text && by <= LINE_SEARCH; by += 1) {
+    const found = [number - by, number + by]
+      .filter((n) => n >= 1 && n <= after.lines)
+      .map((n) => after.line(n))
+      .find((other) => other.text === line.text);
+    if (found) {
+      there = found;
+      break;
+    }
+  }
+  return Math.min(there.from + head - line.from, there.to);
+}
+
 function readOnlyExtension(readOnly: boolean): Extension {
   return [
     EditorState.readOnly.of(readOnly),
@@ -308,6 +342,9 @@ export default function CodeMirrorEditor({
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const syncingRef = useRef(false);
+  /** What the editor was made of, to start it over with another text. */
+  const extensionsRef = useRef<Extension>([]);
+  const languageRef = useRef<Extension>([]);
 
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
@@ -320,54 +357,52 @@ export default function CodeMirrorEditor({
 
     sourceRef.current = source;
     savedTextRef.current = savedText;
-    const state = EditorState.create({
-      doc: resume ?? source.text,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLineGutter(),
-        highlightActiveLine(),
-        drawSelection(),
-        EditorState.allowMultipleSelections.of(true),
-        // Alt+click adds a cursor (Ctrl+click too); Shift+Alt+drag selects a rectangle.
-        EditorView.clickAddsSelectionRange.of((e) => (e.altKey && !e.shiftKey) || e.ctrlKey || e.metaKey),
-        rectangularSelection({ eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0 }),
-        historyCompRef.current.of(history()),
-        foldGutter(),
-        indentOnInput(),
-        bracketMatching(),
-        closeBrackets(),
-        search(),
-        highlightSelectionMatches(),
-        tonyEditorTheme,
-        syntaxHighlighting(tonyHighlightStyle),
-        keymap.of([
-          {
-            key: "Mod-s",
-            run: () => {
-              onSaveRef.current();
-              return true;
-            },
+    extensionsRef.current = [
+      lineNumbers(),
+      highlightActiveLineGutter(),
+      highlightActiveLine(),
+      drawSelection(),
+      EditorState.allowMultipleSelections.of(true),
+      // Alt+click adds a cursor (Ctrl+click too); Shift+Alt+drag selects a rectangle.
+      EditorView.clickAddsSelectionRange.of((e) => (e.altKey && !e.shiftKey) || e.ctrlKey || e.metaKey),
+      rectangularSelection({ eventFilter: (e) => e.altKey && e.shiftKey && e.button === 0 }),
+      historyCompRef.current.of(history()),
+      foldGutter(),
+      indentOnInput(),
+      bracketMatching(),
+      closeBrackets(),
+      search(),
+      highlightSelectionMatches(),
+      tonyEditorTheme,
+      syntaxHighlighting(tonyHighlightStyle),
+      keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            onSaveRef.current();
+            return true;
           },
-          { key: "Mod-h", run: openReplace, scope: "editor search-panel", preventDefault: true },
-          indentWithTab,
-          ...closeBracketsKeymap,
-          ...defaultKeymap,
-          ...historyKeymap,
-          ...searchKeymap,
-          ...foldKeymap,
-        ]),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) setLarge(update.state.doc.length > HIGHLIGHT_LIMIT);
-          if (update.docChanged && !syncingRef.current) {
-            const { doc } = update.state;
-            onEditRef.current(doc, !doc.eq(savedDocRef.current!));
-          }
-        }),
-        langCompRef.current.of([]),
-        wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
-        readOnlyCompRef.current.of(readOnlyExtension(readOnly)),
-      ],
-    });
+        },
+        { key: "Mod-h", run: openReplace, scope: "editor search-panel", preventDefault: true },
+        indentWithTab,
+        ...closeBracketsKeymap,
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...searchKeymap,
+        ...foldKeymap,
+      ]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) setLarge(update.state.doc.length > HIGHLIGHT_LIMIT);
+        if (update.docChanged && !syncingRef.current) {
+          const { doc } = update.state;
+          onEditRef.current(doc, !doc.eq(savedDocRef.current!));
+        }
+      }),
+      langCompRef.current.of([]),
+      wrapCompRef.current.of(wordWrap ? EditorView.lineWrapping : []),
+      readOnlyCompRef.current.of(readOnlyExtension(readOnly)),
+    ];
+    const state = EditorState.create({ doc: resume ?? source.text, extensions: extensionsRef.current });
 
     savedDocRef.current = savedDocument(state, savedText);
     const view = new EditorView({ state, parent: host });
@@ -387,16 +422,49 @@ export default function CodeMirrorEditor({
     sourceRef.current = source;
     const current = view.state.doc.toString();
     if (current === source.text) return;
+    // Another text from outside, such as the file just read. The cursor stays on its line, and
+    // Undo must not go back before it.
+    const before = view.state.doc;
+    const { head } = view.state.selection.main;
+    // Without a size, as in a hidden Pane, the editor draws every line of a text that replaces
+    // another. One that starts over draws only what is in view.
+    if (view.dom.clientHeight === 0) {
+      const doc = view.state.toText(source.text);
+      view.setState(
+        EditorState.create({
+          doc,
+          selection: { anchor: samePlace(before, head, doc) },
+          extensions: extensionsRef.current,
+        }),
+      );
+      view.dispatch({
+        effects: [
+          langCompRef.current.reconfigure(languageRef.current),
+          wrapCompRef.current.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+          readOnlyCompRef.current.reconfigure(readOnlyExtension(readOnly)),
+        ],
+      });
+      setLarge(doc.length > HIGHLIGHT_LIMIT);
+      return;
+    }
+    const change = changedSpan(current, source.text);
+    const inside = (at: number) => at > change.from && at < change.to;
+    const top = view.scrollDOM.scrollTop;
+    const topBlock = view.lineBlockAtHeight(top);
+    const moved = view.state.changes(change).mapPos(topBlock.from, 1);
     syncingRef.current = true;
     try {
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: source.text },
-        // Another text from outside, such as the file just read: Undo must not go back before it.
-        effects: historyCompRef.current.reconfigure([]),
-      });
+      view.dispatch({ changes: change, effects: historyCompRef.current.reconfigure([]) });
       view.dispatch({ effects: historyCompRef.current.reconfigure(history()) });
     } finally {
       syncingRef.current = false;
+    }
+    if (inside(head)) view.dispatch({ selection: { anchor: samePlace(before, head, view.state.doc) } });
+    // The same line stays at the top, also when lines came or went above it. A view at the very
+    // start stays there, so that what is new at the start shows.
+    if (top > 0) {
+      const at = inside(topBlock.from) ? samePlace(before, topBlock.from, view.state.doc) : moved;
+      view.scrollDOM.scrollTop = view.lineBlockAt(at).top + top - topBlock.top;
     }
   }, [source]);
 
@@ -432,9 +500,8 @@ export default function CodeMirrorEditor({
     void loadLanguageExtension(filePath)
       .then((ext) => {
         if (cancelled) return;
-        viewRef.current?.dispatch({
-          effects: langCompRef.current.reconfigure((!large && ext) || []),
-        });
+        languageRef.current = (!large && ext) || [];
+        viewRef.current?.dispatch({ effects: langCompRef.current.reconfigure(languageRef.current) });
         onPlainForSizeRef.current?.(large && ext !== null);
       })
       .catch(() => {});

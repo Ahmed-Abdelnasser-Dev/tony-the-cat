@@ -7,6 +7,7 @@ import {
   type LineEnding,
   type TextFile,
 } from "../types";
+import { useWatchedPath } from "../lib/fileWatch";
 import { useTelemetry } from "../lib/telemetryStore";
 import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
@@ -86,6 +87,13 @@ export function TextEditorView({
   // The file on disk is not the one this text came from, so saving needs a decision.
   const [conflict, setConflict] = useState(false);
   const savingRef = useRef(false);
+  /** The file was taken away: the text is only here, so it counts as unsaved. */
+  const goneRef = useRef(false);
+  /** A change on disk came during a save, to look at once that is done. */
+  const lookAgainRef = useRef(false);
+  /** The file would not open; a change on disk tries again. */
+  const failedRef = useRef(false);
+  const [attempt, setAttempt] = useState(0);
 
   const currentText = () => docRef.current?.toString() ?? sourceRef.current.text;
 
@@ -122,6 +130,7 @@ export function TextEditorView({
     setDirty(dirtyRef.current);
     setConflict(changed);
     setError(null);
+    goneRef.current = false;
     loadedRef.current = true;
     setLoaded(true);
   }, []);
@@ -130,6 +139,8 @@ export function TextEditorView({
     if (!filePath) return;
     let cancelled = false;
     loadedRef.current = false;
+    failedRef.current = false;
+    goneRef.current = false;
     setLoaded(false);
     setError(null);
     setConflict(false);
@@ -171,13 +182,15 @@ export function TextEditorView({
             { content: "", version: "", line_ending: "lf", mixed_endings: false },
             { ...draft, file_changed: true }
           );
+          goneRef.current = true;
         }
+        failedRef.current = !draft;
         setError(String(e));
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspaceId, applyFile]);
+  }, [filePath, workspaceId, applyFile, attempt]);
 
   // Flush on unmount (e.g. Workspace switch) so unsaved text survives.
   useEffect(() => {
@@ -238,6 +251,7 @@ export function TextEditorView({
         return;
       }
       baseVersionRef.current = outcome.version;
+      goneRef.current = false;
       setConflict(false);
       setMixedEndings(false);
       setSavedText(text);
@@ -253,8 +267,52 @@ export function TextEditorView({
     } finally {
       savingRef.current = false;
       setSaving(false);
+      if (lookAgainRef.current) void lookAtDisk();
     }
   };
+
+  // The file or its folder changed: by another program, or by the save just made.
+  const lookAtDisk = async () => {
+    lookAgainRef.current = savingRef.current;
+    if (!filePath || savingRef.current) return;
+    if (!loadedRef.current) {
+      if (failedRef.current) setAttempt((n) => n + 1);
+      return;
+    }
+    const base = baseVersionRef.current;
+    const file = await api.readTextFile(filePath).catch(() => null);
+    // The Pane moved on, or a save started or ended meanwhile: the answer is about an older file.
+    if (!openRef.current || !loadedRef.current) return;
+    if (savingRef.current || base !== baseVersionRef.current) {
+      lookAgainRef.current = true;
+      if (!savingRef.current) return lookAtDisk();
+      return;
+    }
+    if (!file) {
+      goneRef.current = true;
+      setConflict(true);
+      markDirty(true);
+      syncDraft();
+      return;
+    }
+    const back = goneRef.current;
+    goneRef.current = false;
+    // What the screen says about the missing file is over.
+    if (back) setError(null);
+    const unsaved = back ? currentText() !== savedText : dirtyRef.current;
+    if (file.version === base) {
+      setConflict(false);
+      markDirty(unsaved);
+    } else if (unsaved && file.content !== currentText()) {
+      setConflict(true);
+      markDirty(true);
+    } else {
+      applyFile(file, null);
+      setStatus(null);
+    }
+    syncDraft();
+  };
+  useWatchedPath(filePath, lookAtDisk);
 
   // Replaces the text with the file on disk. The text stays if the file cannot be read.
   const reload = async () => {
@@ -362,7 +420,7 @@ export function TextEditorView({
               wordWrap={wordWrap}
               onEdit={(doc, changed) => {
                 docRef.current = doc;
-                markDirty(changed);
+                markDirty(changed || goneRef.current);
                 syncDraft();
               }}
               onSave={() => void save()}

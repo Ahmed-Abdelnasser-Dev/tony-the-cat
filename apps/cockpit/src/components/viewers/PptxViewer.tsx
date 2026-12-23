@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { strFromU8, unzipSync } from "fflate";
 import { imageMime } from "../../lib/fileKind";
+import { recallView, rememberView } from "../../lib/mediaPositions";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
@@ -84,9 +85,18 @@ function slideNames(archive: Record<string, Uint8Array>): string[] {
     .sort((a, b) => number(a) - number(b));
 }
 
-export default function PptxViewer({ filePath }: { filePath: string }) {
+export default function PptxViewer({
+  paneId,
+  filePath,
+  version = 0,
+}: {
+  /** The Pane whose slide is remembered. */
+  paneId?: string;
+  filePath: string;
+  version?: number;
+}) {
   const [file, setFile] = useState<{ bytes: Uint8Array; slides: SlideData[] } | null>(null);
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(() => recallView<number>(paneId, filePath) ?? 0);
   const [error, setError] = useState<string | null>(null);
   const [pictures, setPictures] = useState<{
     slide: SlideData;
@@ -99,9 +109,6 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    setFile(null);
-    setActiveIdx(0);
-    setError(null);
 
     api
       .readBinaryFile(filePath)
@@ -126,6 +133,8 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
         });
         // The file stays packed; pictures come out of it a slide at a time.
         setFile({ bytes, slides: parsed });
+        setActiveIdx((i) => Math.max(0, Math.min(i, parsed.length - 1)));
+        setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -134,7 +143,9 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, version]);
+
+  useEffect(() => rememberView(paneId, filePath, activeIdx), [paneId, filePath, activeIdx]);
 
   useEffect(() => {
     if (!file || !slide?.media.length) return;

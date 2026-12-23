@@ -10,9 +10,11 @@ import { UnsupportedFileView } from "./UnsupportedFileView";
 
 export default function DocxViewer({
   filePath,
+  version = 0,
   onOpenFile,
 }: {
   filePath: string;
+  version?: number;
   onOpenFile?: (path: string) => void;
 }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -20,8 +22,6 @@ export default function DocxViewer({
 
   useEffect(() => {
     let cancelled = false;
-    setHtml(null);
-    setError(null);
 
     api
       .readBinaryFile(filePath)
@@ -30,6 +30,7 @@ export default function DocxViewer({
         const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
         if (cancelled) return;
         setHtml(result.value);
+        setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -38,7 +39,7 @@ export default function DocxViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, version]);
 
   if (error) {
     return <UnsupportedFileView filePath={filePath} reason={error} />;

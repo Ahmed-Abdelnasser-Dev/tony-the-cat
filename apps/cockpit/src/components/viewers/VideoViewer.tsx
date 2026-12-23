@@ -6,11 +6,20 @@ import { ScrollArea } from "./ScrollArea";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 import { useMediaStream } from "./useMediaStream";
 
-export default function VideoViewer({ paneId, filePath }: { paneId: string; filePath: string }) {
+export default function VideoViewer({
+  paneId,
+  filePath,
+  version = 0,
+}: {
+  paneId: string;
+  filePath: string;
+  version?: number;
+}) {
   const { url, error, events } = useMediaStream(
     paneId,
     filePath,
-    "Could not decode or stream this video in the built-in player."
+    "Could not decode or stream this video in the built-in player.",
+    version
   );
 
   if (error) {

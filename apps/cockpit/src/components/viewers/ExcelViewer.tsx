@@ -6,21 +6,21 @@ import { IconButton } from "../ui";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 import { ScrollArea } from "./ScrollArea";
 
-export default function ExcelViewer({ filePath }: { filePath: string }) {
+export default function ExcelViewer({ filePath, version = 0 }: { filePath: string; version?: number }) {
   const [data, setData] = useState<SpreadsheetData | null>(null);
   const [activeSheet, setActiveSheet] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setData(null);
-    setActiveSheet(0);
-    setError(null);
 
     api
       .readSpreadsheet(filePath)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        setData(res);
+        setActiveSheet((i) => Math.max(0, Math.min(i, res.sheets.length - 1)));
+        setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -29,7 +29,7 @@ export default function ExcelViewer({ filePath }: { filePath: string }) {
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, version]);
 
   if (error) {
     return <UnsupportedFileView filePath={filePath} reason={error} />;

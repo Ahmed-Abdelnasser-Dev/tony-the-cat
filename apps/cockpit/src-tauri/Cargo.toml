@@ -33,6 +33,7 @@ url.workspace = true
 tokio = { version = "1.54", features = ["full"] }
 sysinfo.workspace = true
 trash = "5"
+notify = "9"
 calamine = "0.40"
 
 # Same versions Tauri 2.12 links; used to overlay browser webviews and attach

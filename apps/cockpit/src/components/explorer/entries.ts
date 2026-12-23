@@ -49,3 +49,20 @@ export function validateEntryName(name: string, existing: DirEntryItem[], ignore
 export function hiddenByName(name: string): boolean {
   return name.startsWith(".") || name === "target" || name === "node_modules";
 }
+
+/** Whether two listings show the same, so a new one need not be drawn. */
+export function sameEntries(a: DirEntryItem[], b: DirEntryItem[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, i) => {
+      const other = b[i];
+      return (
+        item.path === other.path &&
+        item.is_dir === other.is_dir &&
+        item.is_hidden === other.is_hidden &&
+        item.size_bytes === other.size_bytes &&
+        item.modified_ms === other.modified_ms
+      );
+    })
+  );
+}

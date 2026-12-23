@@ -36,9 +36,12 @@ export function usePdfFind(
   const text = useRef<{ doc: PDFDocumentProxy; read: ReturnType<typeof readPages> } | null>(null);
   const latest = useRef({ currentPage, show });
   latest.current = { currentPage, show };
+  /** The search already gone to: the same one in a document read again does not move the view. */
+  const shownQuery = useRef("");
 
   useEffect(() => {
     setResult(null);
+    if (!query) shownQuery.current = "";
     if (!doc || !query) return;
     let cancelled = false;
     if (text.current?.doc !== doc) text.current = { doc, read: readPages(doc) };
@@ -51,7 +54,8 @@ export function usePdfFind(
       );
       // The first one from the page being read, or else the first of all.
       const at = Math.max(0, matches.findIndex((m) => m.page >= latest.current.currentPage));
-      if (matches[at]) latest.current.show(matches[at]);
+      if (matches[at] && shownQuery.current !== query) latest.current.show(matches[at]);
+      shownQuery.current = query;
       setResult({ matches, at });
     });
     return () => {
