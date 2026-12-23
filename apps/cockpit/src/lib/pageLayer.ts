@@ -12,6 +12,8 @@ export interface Box {
   y: number;
   width: number;
   height: number;
+  /** Round corners of something lying over a page. */
+  radius?: number;
 }
 
 export const pagesCanGoUnder = () => detectTerminalPlatform() === "linux";
@@ -26,20 +28,45 @@ let changes: Promise<unknown> = Promise.resolve();
 const right = (b: Box) => b.x + b.width;
 const bottom = (b: Box) => b.y + b.height;
 
-function common(a: Box, b: Box): Box | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const width = Math.min(right(a), right(b)) - x;
-  const height = Math.min(bottom(a), bottom(b)) - y;
-  return width > 0 && height > 0 ? { x, y, width, height } : null;
+/** The part of `over` that lies over `page`. A corner cut off by the page's edge is square. */
+function common(page: Box, over: Box): Box | null {
+  const x = Math.max(page.x, over.x);
+  const y = Math.max(page.y, over.y);
+  const width = Math.min(right(page), right(over)) - x;
+  const height = Math.min(bottom(page), bottom(over)) - y;
+  return width > 0 && height > 0 ? { x, y, width, height, radius: over.radius } : null;
+}
+
+/** The outline of `b` from `origin`, round only where `b` still has a corner of `whole`. */
+function outline(b: Box, whole: Box, origin: Box): string {
+  const radius = Math.min(b.radius ?? 0, b.width / 2, b.height / 2);
+  const left = b.x === whole.x;
+  const top = b.y === whole.y;
+  const rightKept = right(b) === right(whole);
+  const bottomKept = bottom(b) === bottom(whole);
+  const tl = left && top ? radius : 0;
+  const tr = rightKept && top ? radius : 0;
+  const br = rightKept && bottomKept ? radius : 0;
+  const bl = left && bottomKept ? radius : 0;
+  const x = b.x - origin.x;
+  const y = b.y - origin.y;
+  if (!(tl || tr || br || bl)) return `M${x} ${y}h${b.width}v${b.height}h${-b.width}z`;
+  const arc = (r: number, dx: number, dy: number) => (r ? `a${r} ${r} 0 0 1 ${dx * r} ${dy * r}` : "");
+  return (
+    `M${x + tl} ${y}h${b.width - tl - tr}${arc(tr, 1, 1)}v${b.height - tr - br}${arc(br, -1, 1)}` +
+    `h${br + bl - b.width}${arc(bl, -1, -1)}v${bl + tl - b.height}${arc(tl, 1, -1)}z`
+  );
 }
 
 /** Everything of `frame` but the pages; what lies over a page inside the frame stays. */
 export function holePath(frame: Box, holes: Box[], over: Box[]): string {
-  const boxes = [frame, ...holes, ...holes.flatMap((h) => over.map((o) => common(h, o)).filter((b) => b !== null))];
-  const lines = boxes.map(
-    (b) => `M${b.x - frame.x} ${b.y - frame.y}h${b.width}v${b.height}h${-b.width}z`
-  );
+  const lines = [frame, ...holes].map((b) => outline(b, b, frame));
+  for (const hole of holes) {
+    for (const o of over) {
+      const part = common(hole, o);
+      if (part) lines.push(outline(part, o, frame));
+    }
+  }
   return `path(evenodd, "${lines.join("")}")`;
 }
 
@@ -48,7 +75,10 @@ function apply() {
   if (!frame) return;
   // The hole is there whenever a page is, so swapping the layers never shows what is behind both.
   if (pages.size > 0) {
-    const over = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map((e) => e.getBoundingClientRect());
+    const over = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map((e) => {
+      const { x, y, width, height } = e.getBoundingClientRect();
+      return { x, y, width, height, radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0 };
+    });
     const path = holePath(frame.getBoundingClientRect(), [...pages.values()], over);
     if (path !== shownPath) frame.style.clipPath = shownPath = path;
     document.documentElement.dataset.pagesUnder = "true";

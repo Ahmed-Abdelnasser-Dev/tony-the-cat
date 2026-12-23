@@ -51,3 +51,27 @@ it("does not swap without a page, and swaps back when the last one goes", async 
   placePage("a", null);
   await vi.waitFor(() => expect(vi.mocked(api.browserCover).mock.calls).toEqual([[true], [false]]));
 });
+
+it("what lies over a page keeps its round corners", () => {
+  const path = holePath(box(0, 0, 1000, 600), [box(100, 100, 400, 300)], [{ ...box(150, 150, 200, 100), radius: 12 }]);
+  expect(path.match(/a12 12 /g)).toHaveLength(4);
+  expect(path).toContain("M162 150h176a12 12 0 0 1 12 12v76a12 12 0 0 1 -12 12h-176a12 12 0 0 1 -12 -12v-76a12 12 0 0 1 12 -12z");
+});
+
+it("keeps corners cut off by the page's edge square", () => {
+  // Sticks out to the right of the page, so only the left corners are its own.
+  const path = holePath(box(0, 0, 1000, 600), [box(100, 100, 400, 300)], [{ ...box(300, 150, 400, 100), radius: 12 }]);
+  expect(path).toContain("M312 150h188v100h-188a12 12 0 0 1 -12 -12v-76a12 12 0 0 1 12 -12z");
+});
+
+it("never makes a radius larger than half the box", () => {
+  const path = holePath(box(0, 0, 1000, 600), [box(100, 100, 400, 300)], [{ ...box(150, 150, 200, 20), radius: 999 }]);
+  expect(path.match(/a10 10 /g)).toHaveLength(4);
+});
+
+it("reads the corners of what lies over a page", () => {
+  frame.innerHTML = '<div role="menu" style="border-top-left-radius: 12px"></div>';
+  frame.firstElementChild!.getBoundingClientRect = () => new DOMRect(150, 200, 200, 100);
+  placePage("a", box(100, 146, 400, 300));
+  expect(frame.style.clipPath).toMatch(/a ?12 12 /); // jsdom respaces paths
+});
