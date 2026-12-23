@@ -40,6 +40,7 @@ import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialo
 import { Settings } from "./components/dialogs/Settings";
 import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
+import { FileJobs } from "./components/FileJobs";
 import { tell } from "./lib/news";
 import { keepSessionMarks, startAgentStatus } from "./lib/agentStatus";
 import { changeTextSize, keepTextSizes } from "./lib/textSize";
@@ -1597,6 +1598,7 @@ export function App() {
           onDirtyChange={handleDirtyChange}
         />
         </div>
+        <FileJobs />
       </div>
 
       <Search

@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use calamine::{Data, Reader as _, open_workbook_auto};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Hard cap for `read_binary_file` (25 MiB).
 pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
@@ -187,25 +187,126 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-/// Copies one file, link or folder to `dst`, which must not exist. Links stay links.
-fn copy_entry(src: &Path, dst: &Path) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("Could not copy {}: {e}", src.display());
-    let kind = fs::symlink_metadata(src).map_err(failed)?.file_type();
+/// Files are copied this much at a time, so a copy can be watched and stopped inside one file.
+const CHUNK_BYTES: u64 = 1 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobKind {
+    Copy,
+    Move,
+    Trash,
+}
+
+/// Why a transfer ended early.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    Cancelled,
+    Failed(String),
+}
+
+/// What [`run`] tells while it works.
+pub trait Watch {
+    fn cancelled(&self) -> bool {
+        false
+    }
+    /// Bytes that will have to be copied, counted before the copying starts.
+    fn found(&mut self, _bytes: u64) {}
+    /// The file or item being worked on.
+    fn copying(&mut self, _path: &Path) {}
+    fn copied(&mut self, _bytes: u64) {}
+    /// A new or moved path is complete.
+    fn landed(&mut self, _path: &Path) {}
+    /// One source is finished.
+    fn item_done(&mut self) {}
+}
+
+fn check(watch: &dyn Watch) -> Result<(), Stop> {
+    if watch.cancelled() { Err(Stop::Cancelled) } else { Ok(()) }
+}
+
+/// A new folder only its owner can look into.
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)
+}
+
+/// A new file only its owner can read.
+fn private_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Writes a folder's entries to the disk. Windows cannot open a folder as a file.
+fn sync_folder(dir: &Path) -> std::io::Result<()> {
+    if cfg!(unix) { fs::File::open(dir)?.sync_all() } else { Ok(()) }
+}
+
+/// Copies one file, link or folder to `dst`, which must not exist. Links stay links. What is
+/// being written is private until it gets the source's mode. With `sync`, it is on the disk
+/// when this returns.
+fn copy_entry(src: &Path, dst: &Path, sync: bool, watch: &mut dyn Watch) -> Result<(), Stop> {
+    let failed = |e: std::io::Error| Stop::Failed(format!("Could not copy {}: {e}", src.display()));
+    check(watch)?;
+    let meta = fs::symlink_metadata(src).map_err(failed)?;
+    let kind = meta.file_type();
     if kind.is_symlink() {
         copy_link(src, dst).map_err(failed)
     } else if kind.is_dir() {
-        fs::create_dir(dst).map_err(failed)?;
+        private_dir(dst).map_err(failed)?;
         for entry in fs::read_dir(src).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            copy_entry(&entry.path(), &dst.join(entry.file_name()))?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()), sync, watch)?;
+        }
+        if sync {
+            sync_folder(dst).map_err(failed)?;
+        }
+        // Last, since a new entry changes the time and a read-only folder takes none.
+        keep_folder_meta(dst, &meta).map_err(failed)
+    } else if kind.is_file() {
+        watch.copying(src);
+        let mut from = fs::File::open(src).map_err(failed)?;
+        let mut to = private_file(dst).map_err(failed)?;
+        loop {
+            check(watch)?;
+            // Between two files this stays in the kernel.
+            let n = std::io::copy(&mut (&mut from).take(CHUNK_BYTES), &mut to).map_err(failed)?;
+            if n == 0 {
+                break;
+            }
+            watch.copied(n);
+        }
+        let meta = from.metadata().map_err(failed)?;
+        to.set_modified(meta.modified().map_err(failed)?).map_err(failed)?;
+        to.set_permissions(meta.permissions()).map_err(failed)?;
+        if sync {
+            to.sync_all().map_err(failed)?;
         }
         Ok(())
-    } else if kind.is_file() {
-        fs::copy(src, dst).map(|_| ()).map_err(failed)
     } else {
         // Reading a pipe would wait forever.
-        Err(format!("Could not copy {}: not a file or folder", src.display()))
+        Err(Stop::Failed(format!("Could not copy {}: not a file or folder", src.display())))
     }
+}
+
+#[cfg(unix)]
+fn keep_folder_meta(dir: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    fs::File::open(dir)?.set_modified(meta.modified()?)?;
+    fs::set_permissions(dir, meta.permissions())
+}
+
+/// Windows cannot open a folder as a file, so its time is not kept.
+#[cfg(not(unix))]
+fn keep_folder_meta(dir: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    fs::set_permissions(dir, meta.permissions())
 }
 
 #[cfg(unix)]
@@ -227,10 +328,150 @@ fn remove_entry(path: &Path) -> std::io::Result<()> {
     if is_real_dir(path) { fs::remove_dir_all(path) } else { fs::remove_file(path) }
 }
 
-/// Copies to a new path, and takes back what was copied when it fails halfway.
-fn copy_or_undo(src: &Path, target: &Path) -> Result<(), String> {
-    copy_entry(src, target).inspect_err(|_| {
-        let _ = remove_entry(target);
+/// Lets the owner write everything under `path` again.
+fn unlock(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    if meta.is_symlink() {
+        return;
+    }
+    let mut permissions = meta.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        permissions.set_mode(permissions.mode() | 0o700);
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(false);
+    let _ = fs::set_permissions(path, permissions);
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            unlock(&entry.path());
+        }
+    }
+}
+
+/// Takes back an unfinished copy. It may hold read-only files or folders already.
+fn discard(path: &Path) {
+    if remove_entry(path).is_err() {
+        unlock(path);
+        let _ = remove_entry(path);
+    }
+}
+
+/// The hidden name an item is built under, so that quitting never leaves half of it as itself.
+fn temp_path(dest_dir: &Path, name: &OsStr, tag: &str) -> PathBuf {
+    // A name may be 255 bytes; what is cut off here only tells a leftover apart.
+    let mut short = name.to_string_lossy().into_owned();
+    while short.len() > 180 {
+        short.pop();
+    }
+    dest_dir.join(format!(".{short}.tony-{tag}.tmp"))
+}
+
+/// Renames `from` to `to`, which must not exist: `AlreadyExists` when it does.
+#[cfg(target_os = "linux")]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (old, new) = (c(from)?, c(to)?);
+    // SAFETY: both are NUL-terminated and live through the call.
+    let done = unsafe {
+        libc::renameat2(libc::AT_FDCWD, old.as_ptr(), libc::AT_FDCWD, new.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if done == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        // A filesystem that cannot promise it.
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => fs::rename(from, to),
+        _ => Err(error),
+    }
+}
+
+/// An absolute Windows path in the form that may be longer than 260 characters. It must be
+/// normalized already, since nothing in this form is.
+#[cfg(any(windows, test))]
+fn extended_length(path: &[u16]) -> Vec<u16> {
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let starts = |text: &str| path.starts_with(&wide(text));
+    let (prefix, rest) = if starts(r"\\?\") || starts(r"\\.\") {
+        ("", path)
+    } else if starts(r"\\") {
+        (r"\\?\UNC\", &path[2..])
+    } else if path.get(1) == Some(&u16::from(b':')) {
+        (r"\\?\", path)
+    } else {
+        ("", path)
+    };
+    let mut out = wide(prefix);
+    out.extend_from_slice(rest);
+    out
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::PCWSTR;
+    // std does this for its own calls; a direct one has to do it itself.
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let full: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+        Ok(extended_length(&full).into_iter().chain([0]).collect())
+    };
+    let (old, new) = (wide(from)?, wide(to)?);
+    // Without flags it neither replaces nor copies to another disk.
+    // SAFETY: both are NUL-terminated and live through the call.
+    unsafe { MoveFileExW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr()), MOVE_FILE_FLAGS(0)) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Renames `from` to the first of the names `free` offers that is still free.
+fn rename_to_free(from: &Path, mut free: impl FnMut() -> PathBuf) -> std::io::Result<PathBuf> {
+    loop {
+        let target = free();
+        match rename_new(from, &target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Renames `from` to a free name for `name` in `dest_dir`.
+fn place(from: &Path, dest_dir: &Path, name: &OsStr, is_dir: bool) -> std::io::Result<PathBuf> {
+    rename_to_free(from, || unique_dest_path(dest_dir, name, is_dir))
+}
+
+/// Takes back the temporary copy when dropped, so that a panic does not leave it either. A
+/// finished one is gone from this name by then.
+struct Unfinished<'a>(&'a Path);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        discard(self.0);
+    }
+}
+
+/// Copies `src` into `dest_dir`, or leaves nothing of it there.
+fn copy_into(
+    src: &Path,
+    dest_dir: &Path,
+    tag: &str,
+    sync: bool,
+    watch: &mut dyn Watch,
+) -> Result<PathBuf, Stop> {
+    let name = file_name(src)?;
+    let temp = temp_path(dest_dir, name, tag);
+    let _unfinished = Unfinished(&temp);
+    copy_entry(src, &temp, sync, watch).and_then(|()| {
+        place(&temp, dest_dir, name, is_real_dir(src))
+            .map_err(|e| Stop::Failed(format!("Could not copy {}: {e}", src.display())))
     })
 }
 
@@ -251,49 +492,116 @@ fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(),
     Ok(())
 }
 
-fn target_for(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
-    let name = src
-        .file_name()
-        .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
-    Ok(unique_dest_path(dest_dir, name, is_real_dir(src)))
+fn file_name(src: &Path) -> Result<&OsStr, Stop> {
+    src.file_name()
+        .ok_or_else(|| Stop::Failed(format!("Invalid source path: {}", src.display())))
 }
 
-/// Recursively copies files and folders into `dest_dir` with automatic collision renaming.
-pub fn copy_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
-    validate_transfer_sources(sources, dest_dir)?;
-    let mut created = Vec::with_capacity(sources.len());
-    for src in sources {
-        let target = target_for(src, dest_dir)?;
-        copy_or_undo(src, &target)?;
-        created.push(target.to_string_lossy().into_owned());
-    }
-    Ok(created)
-}
-
-/// Moves files and folders into `dest_dir` with automatic collision renaming and cross-device fallback.
-/// What is already in `dest_dir` stays as it is.
-pub fn move_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
-    validate_transfer_sources(sources, dest_dir)?;
-    let dest = fs::canonicalize(dest_dir).map_err(|e| e.to_string())?;
-    let mut moved = Vec::with_capacity(sources.len());
-    for src in sources {
-        if src.parent().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&dest) {
-            moved.push(src.to_string_lossy().into_owned());
-            continue;
+/// Reports the bytes of the files under `path`. What cannot be read is left to the copy to report.
+fn count(path: &Path, watch: &mut dyn Watch) -> Result<(), Stop> {
+    check(watch)?;
+    let Ok(meta) = fs::symlink_metadata(path) else { return Ok(()) };
+    if meta.is_file() {
+        watch.found(meta.len());
+    } else if meta.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            count(&entry.path(), watch)?;
         }
-        let target = target_for(src, dest_dir)?;
-        match fs::rename(src, &target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                copy_or_undo(src, &target)?;
-                remove_entry(src)
-                    .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
+    }
+    Ok(())
+}
+
+/// Whether moving `src` into `dest_dir` is more than a rename.
+#[cfg(unix)]
+fn other_disk(src: &Path, dest_dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let dev = |meta: std::io::Result<fs::Metadata>| meta.ok().map(|m| m.dev());
+    dev(fs::symlink_metadata(src)) != dev(fs::metadata(dest_dir))
+}
+
+#[cfg(windows)]
+fn other_disk(src: &Path, dest_dir: &Path) -> bool {
+    let disk = |path: Option<&Path>| {
+        let path = fs::canonicalize(path?).ok()?;
+        Some(path.components().next()?.as_os_str().to_owned())
+    };
+    disk(src.parent()) != disk(Some(dest_dir))
+}
+
+/// Copies, moves or trashes `sources`, one after the other. Copies and moves go into `dest_dir`
+/// with automatic collision renaming; what is already there stays as it is. Stops at the first
+/// failure or cancel: the item in progress is taken back, the finished ones stay.
+/// `tag` must be new for every call, it names the temporary copies.
+pub fn run(
+    kind: JobKind,
+    sources: &[PathBuf],
+    dest_dir: Option<&Path>,
+    tag: &str,
+    watch: &mut dyn Watch,
+) -> Result<(), Stop> {
+    if kind == JobKind::Trash {
+        for src in sources {
+            check(watch)?;
+            watch.copying(src);
+            trash_paths(std::slice::from_ref(src))
+                .map_err(|e| Stop::Failed(format!("{}: {e}", src.display())))?;
+            watch.item_done();
+        }
+        return Ok(());
+    }
+
+    let dest_dir = dest_dir.ok_or_else(|| Stop::Failed("No destination folder".into()))?;
+    validate_transfer_sources(sources, dest_dir).map_err(Stop::Failed)?;
+    let dest = fs::canonicalize(dest_dir).map_err(|e| Stop::Failed(e.to_string()))?;
+    let stays = |src: &Path| {
+        kind == JobKind::Move
+            && src.parent().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&dest)
+    };
+    let counted: Vec<bool> = sources
+        .iter()
+        .map(|src| kind == JobKind::Copy || (!stays(src) && other_disk(src, dest_dir)))
+        .collect();
+    for (src, _) in sources.iter().zip(&counted).filter(|(_, counted)| **counted) {
+        count(src, watch)?;
+    }
+
+    for (src, counted) in sources.iter().zip(counted) {
+        check(watch)?;
+        watch.copying(src);
+        if kind == JobKind::Copy {
+            let target = copy_into(src, dest_dir, tag, false, watch)?;
+            watch.landed(&target);
+        } else if stays(src) {
+            watch.landed(src);
+        } else {
+            match place(src, dest_dir, file_name(src)?, is_real_dir(src)) {
+                Ok(target) => watch.landed(&target),
+                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                    // Two mounts of one disk look alike until the rename fails.
+                    if !counted {
+                        count(src, watch)?;
+                    }
+                    // The original goes only when the copy would survive a power cut.
+                    let target = copy_into(src, dest_dir, tag, true, watch)?;
+                    watch.landed(&target);
+                    sync_folder(dest_dir)
+                        .and_then(|()| remove_entry(src))
+                        .map_err(|e| {
+                            Stop::Failed(format!(
+                                "Copied but could not remove all of {}: {e}. The full copy is at {}",
+                                src.display(),
+                                target.display()
+                            ))
+                        })?;
+                }
+                Err(e) => {
+                    return Err(Stop::Failed(format!("Could not move {}: {e}", src.display())));
+                }
             }
-            Err(e) => return Err(format!("Could not move {}: {e}", src.display())),
         }
-        moved.push(target.to_string_lossy().into_owned());
+        watch.item_done();
     }
-    Ok(moved)
+    Ok(())
 }
 
 /// Reads a binary file up to `min(max_bytes, 25 MB)`.
@@ -378,4 +686,72 @@ pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<Spreadsh
         });
     }
     Ok(SpreadsheetData { sheets })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_middle_of_a_copy_leaves_no_part_of_it() {
+        struct Panics;
+        impl Watch for Panics {
+            fn copied(&mut self, _bytes: u64) {
+                panic!("boom");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (file, dest) = (dir.path().join("file"), dir.path().join("dest"));
+        fs::write(&file, "something").unwrap();
+        fs::create_dir(&dest).unwrap();
+
+        let ended = std::panic::catch_unwind(|| {
+            run(JobKind::Copy, std::slice::from_ref(&file), Some(&dest), "t", &mut Panics)
+        });
+
+        assert!(ended.is_err());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn long_windows_paths_take_the_extended_form() {
+        for (plain, extended) in [
+            (r"C:\dir\file", r"\\?\C:\dir\file"),
+            (r"\\server\share\file", r"\\?\UNC\server\share\file"),
+            (r"\\?\C:\dir", r"\\?\C:\dir"),
+            (r"\\.\pipe\x", r"\\.\pipe\x"),
+            (r"dir\file", r"dir\file"),
+        ] {
+            let wide: Vec<u16> = plain.encode_utf16().collect();
+            assert_eq!(String::from_utf16(&extended_length(&wide)).unwrap(), extended, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_rename_never_replaces_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, taken, folder) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("empty"));
+        fs::write(&from, "new").unwrap();
+        fs::write(&taken, "old").unwrap();
+        fs::create_dir(&folder).unwrap();
+        for target in [&taken, &folder] {
+            let refused = rename_new(&from, target).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists, "{target:?}");
+        }
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "old");
+        assert!(from.exists() && folder.is_dir());
+    }
+
+    #[test]
+    fn a_name_taken_in_between_gives_the_next_free_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        fs::write(&from, "new").unwrap();
+        fs::write(dir.path().join("first"), "someone else").unwrap();
+        // The first name was free when it was chosen, and is not any more.
+        let mut names = ["first", "second"].into_iter().map(|n| dir.path().join(n));
+        let target = rename_to_free(&from, || names.next().unwrap()).unwrap();
+        assert_eq!(target, dir.path().join("second"));
+        assert_eq!(fs::read_to_string(dir.path().join("first")).unwrap(), "someone else");
+    }
 }

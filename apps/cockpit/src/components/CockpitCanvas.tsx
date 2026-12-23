@@ -1086,6 +1086,7 @@ function PaneContainer({
         )}
         {pane.kind.type === "files" && (
           <FileExplorerView
+            paneId={pane.id}
             rootDir={pane.cwd ?? rootDir}
             focused={focused}
             focusRequestSeq={focusRequestSeq}

@@ -85,3 +85,24 @@ export function classifyFile(filePath: string | null): FileViewerKind {
   if (BINARY_EXTS.has(ext)) return "binary";
   return "text";
 }
+
+const KIND_LABELS: Partial<Record<FileViewerKind, string>> = {
+  image: "Image",
+  svg: "Image",
+  video: "Video",
+  csv: "Table",
+  markdown: "Markdown",
+  pdf: "PDF",
+  docx: "Document",
+  excel: "Spreadsheet",
+  pptx: "Presentation",
+};
+
+/** What the Type column of the File Explorer says. */
+export function typeLabel(name: string, isDir: boolean): string {
+  if (isDir) return "Folder";
+  const label = KIND_LABELS[classifyFile(name)];
+  if (label) return label;
+  const ext = fileExtension(name);
+  return ext ? `${ext.toUpperCase()} file` : "File";
+}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../types";
-import { coverPages, forgetPage, holePath, keepPages, placePage } from "./pageLayer";
+import { coverPages, forgetPage, holePath, keepPages, layPages, placePage } from "./pageLayer";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 let frame: HTMLElement;
@@ -198,4 +198,74 @@ it("forgets a closed tab, and the tabs of a pane that is gone, but not those off
   keepPages(["kept"]);
   expect(shows("kept", "t2")).toBe(true);
   expect(shows("gone", "t1")).toBe(false);
+});
+
+/** A card that floats over the Panes and leaves the keyboard alone. */
+function card(at: DOMRect, extra = "data-page-card") {
+  const el = document.createElement("div");
+  el.setAttribute(extra, "true");
+  el.getBoundingClientRect = () => at;
+  frame.append(el);
+  return el;
+}
+
+it("lifts the interface for a card over a page, and lets the pointer through beside it", async () => {
+  placePage("a", box(100, 146, 400, 300));
+  const shown = card(new DOMRect(300, 400, 300, 100));
+  layPages();
+  await vi.waitFor(() =>
+    expect(api.browserCover).toHaveBeenLastCalledWith(true, {
+      pages: [box(100, 146, 400, 300)],
+      cards: [box(300, 400, 300, 100)],
+    }),
+  );
+  expect(frame.style.clipPath).toContain("M 300 354 h 200 v 46 h -200 Z");
+  shown.remove();
+  layPages();
+  await vi.waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(false));
+});
+
+it("stays under the pages for a card that lies over none", () => {
+  placePage("a", box(100, 146, 400, 300));
+  card(new DOMRect(700, 500, 200, 100));
+  layPages();
+  expect(api.browserCover).not.toHaveBeenCalled();
+});
+
+it("takes all input back while a dialog is open, and keeps the card's place covered once", async () => {
+  placePage("a", box(100, 146, 400, 300));
+  card(new DOMRect(300, 400, 300, 100));
+  const dialog = card(new DOMRect(0, 46, 1000, 600), "aria-modal");
+  coverPages(true);
+  await vi.waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
+  // Cut out twice, the card's place would be a hole in the dialog again.
+  expect(frame.style.clipPath.match(/M/g)).toHaveLength(3);
+  dialog.remove();
+  coverPages(false);
+  await vi.waitFor(() => expect(vi.mocked(api.browserCover).mock.calls.at(-1)).toHaveLength(2));
+});
+
+it("keeps the part of a card that a small overlay leaves free", async () => {
+  placePage("a", box(100, 146, 400, 300));
+  card(new DOMRect(300, 300, 200, 100));
+  // A menu over the card's right half.
+  card(new DOMRect(400, 250, 300, 200), "data-cockpit-overlay");
+  coverPages(true);
+  await vi.waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
+  expect(frame.style.clipPath).toContain("M 300 254 h 100 v 100 h -100 Z");
+});
+
+it("leaves a tab that has not drawn its cover while only a card raises the interface", async () => {
+  placePage("a", box(100, 146, 400, 300), "new-tab");
+  card(new DOMRect(300, 400, 100, 40));
+  layPages();
+  await vi.waitFor(() =>
+    expect(api.browserCover).toHaveBeenLastCalledWith(true, { pages: [], cards: [box(300, 400, 100, 40)] }),
+  );
+  expect(frame.style.clipPath).toBe("");
+  loaded("a", "new-tab");
+  await vi.waitFor(() =>
+    expect(vi.mocked(api.browserCover).mock.calls.at(-1)![1]).toMatchObject({ pages: [box(100, 146, 400, 300)] }),
+  );
+  expect(frame.style.clipPath).not.toBe("");
 });
