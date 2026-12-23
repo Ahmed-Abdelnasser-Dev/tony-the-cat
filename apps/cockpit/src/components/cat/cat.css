@@ -30,7 +30,8 @@ html.light .cat-fur { stroke: none; }
 .cat-corner[data-cockpit-overlay] { margin-bottom: 6px; padding: 6px; border-radius: 16px; background: var(--color-list); }
 .cat-bubble { width: 100%; padding: 12px 16px; border-radius: 12px; line-height: 1.35; text-align: left; }
 .cat-news + .cat-question { margin-top: 6px; }
-.cat-question { background: var(--color-accent); color: var(--color-on-accent); }
+.cat-question { background: var(--color-accent); color: var(--color-on-accent); transition: transform var(--t-menu) var(--ease); }
+.cat-question:active { transform: scale(0.97); }
 .cat-question b { display: block; font-weight: 600; }
 .cat-more { float: right; }
 .cat-news { display: flex; align-items: center; gap: 10px; border: 1px solid var(--color-pop-edge); background: var(--color-pop); box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
