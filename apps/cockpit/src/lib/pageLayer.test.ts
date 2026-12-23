@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../types";
-import { coverPages, holePath, placePage } from "./pageLayer";
+import { coverPages, forgetPage, holePath, keepPages, placePage } from "./pageLayer";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 let frame: HTMLElement;
@@ -114,4 +114,24 @@ it("hears a page load and be put to sleep while its Pane is away", () => {
   slept!({ pane_id: "b", tab_id: "t2" });
   placePage("b", box(100, 146, 400, 300), "t2");
   expect(frame.style.clipPath).toBe("");
+});
+
+// An id used again must not count as drawn before its new page has loaded.
+it("forgets a closed tab, and the tabs of a pane that is gone, but not those off screen", () => {
+  const shows = (pane: string, tab: string) => {
+    placePage(pane, box(100, 146, 400, 300), tab);
+    const hole = frame.style.clipPath !== "";
+    placePage(pane, null);
+    return hole;
+  };
+  shows("kept", "t1");
+  loaded("kept", "t1");
+  loaded("kept", "t2");
+  loaded("gone", "t1");
+  expect(shows("kept", "t1")).toBe(true);
+  forgetPage("kept", "t1");
+  expect(shows("kept", "t1")).toBe(false);
+  keepPages(["kept"]);
+  expect(shows("kept", "t2")).toBe(true);
+  expect(shows("gone", "t1")).toBe(false);
 });

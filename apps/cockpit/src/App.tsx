@@ -42,6 +42,7 @@ import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
 import { startAgentStatus } from "./lib/agentStatus";
 import { changeTextSize, keepTextSizes } from "./lib/textSize";
+import { keepPages } from "./lib/pageLayer";
 import { TooltipHost } from "./components/ui";
 import { ProjectRail } from "./components/frame/ProjectRail";
 import { SessionList } from "./components/frame/SessionList";
@@ -846,9 +847,12 @@ export function App() {
     );
   }, [snap, activeWs?.id]);
 
-  // A closed Pane takes its text size with it.
+  // A closed Pane takes its text size and its pages with it.
   useEffect(() => {
-    if (snap) keepTextSizes(snap.workspaces.flatMap((w) => w.panes.map((p) => p.id)));
+    if (!snap) return;
+    const open = snap.workspaces.flatMap((w) => w.panes.map((p) => p.id));
+    keepTextSizes(open);
+    keepPages(open);
   }, [snap]);
 
   const commitWorkspaceSwitcher = useCallback(

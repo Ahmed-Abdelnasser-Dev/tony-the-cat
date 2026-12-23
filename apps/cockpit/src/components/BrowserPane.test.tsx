@@ -16,6 +16,7 @@ import {
 
 // Where the layers cannot be swapped, as on Windows, a covered page is hidden.
 const layers = vi.hoisted(() => ({ swap: false }));
+import { placePage } from "../lib/pageLayer";
 vi.mock("../lib/pageLayer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/pageLayer")>()),
   pagesCanGoUnder: () => layers.swap,
@@ -1084,8 +1085,12 @@ describe("BrowserPane", () => {
       await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(false));
       expect(api.browserHide).not.toHaveBeenCalled();
       expect(frame.style.clipPath).not.toBe("");
+      // A closed tab has drawn nothing, should its id be used again.
+      fireEvent.click(screen.getByRole("button", { name: /^Close tab /i }));
       view.unmount();
+      placePage("pane-swap", { x: 0, y: 0, width: 9, height: 9 }, tabId);
       expect(frame.style.clipPath).toBe("");
+      placePage("pane-swap", null);
     } finally {
       layers.swap = false;
       frame.remove();

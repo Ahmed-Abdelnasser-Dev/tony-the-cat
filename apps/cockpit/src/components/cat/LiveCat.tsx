@@ -14,7 +14,7 @@ const BLINK_MS = 130;
 const HOP_MS = 420;
 const SLOW_BLINK_MS = 900;
 const KNEAD_MS = 3200;
-const KNEAD_EVERY_MS = 10_000;
+const KNEAD_EVERY_MS = 20_000;
 const EARS_MS = 160;
 const PETTED_MS = 900;
 const CROSS_MS = 1400;
@@ -238,7 +238,7 @@ export function LiveCat({
     const timer = setInterval(() => {
       if (playing.current) return;
       const chance = Math.random();
-      if (mood === "working" && chance < 0.35 && !gaze.current && knead()) return;
+      if (mood === "working" && chance < 0.17 && !gaze.current && knead()) return;
       if (chance < 0.62) play({ name: "blink", eyes: "slow" }, BLINK_MS);
       else if (chance < 0.75 && ears !== "flat") {
         const rest = poseOf(ears);

@@ -80,7 +80,7 @@ it("moves his ears down when something goes wrong", () => {
   expect(head()).toBe(HEAD.flat);
 });
 
-it("kneads for about 3 s when work begins, and not again within 10 s", () => {
+it("kneads for about 3 s when work begins, and not again within 20 s", () => {
   vi.mocked(Math.random).mockReturnValue(0.1);
   const { to } = cat("calm");
   to("working");
@@ -89,13 +89,19 @@ it("kneads for about 3 s when work begins, and not again within 10 s", () => {
   expect(doing()).toBe("knead");
   wait(200);
   expect(doing()).not.toBe("knead");
-  // Looking again at 6.4 s and 9.6 s.
-  wait(3300);
-  expect(doing()).not.toBe("knead");
-  wait(3200);
+  // He looks every 3.2 s; the last look before 20 s is at 19.2 s.
+  wait(16100);
   expect(doing()).not.toBe("knead");
   wait(3100);
   expect(doing()).toBe("knead");
+});
+
+it("kneads again only on about one look in six", () => {
+  vi.mocked(Math.random).mockReturnValue(0.2);
+  const { to } = cat("calm");
+  to("working");
+  wait(22400);
+  expect(doing()).not.toBe("knead");
 });
 
 it("stops kneading when the work ends", () => {

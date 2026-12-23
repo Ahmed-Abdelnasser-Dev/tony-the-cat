@@ -10,7 +10,7 @@ import {
 } from "../lib/browserUrl";
 import { writeClipboardText } from "../lib/clipboard";
 import { OVERLAY_SELECTOR } from "../lib/keyboardOwner";
-import { coverPages, pagesCanGoUnder, placePage } from "../lib/pageLayer";
+import { coverPages, forgetPage, pagesCanGoUnder, placePage } from "../lib/pageLayer";
 import {
   api,
   type BrowserFindResultPayload,
@@ -344,6 +344,7 @@ export function WebpageView({
               if (!nextIds.has(oldTab.id) && createdTabsRef.current.has(oldTab.id)) {
                 closedTabsRef.current.add(oldTab.id);
                 createdTabsRef.current.delete(oldTab.id);
+                forgetPage(paneId, oldTab.id);
                 void enqueueNative(() => api.browserHide?.(paneId, oldTab.id, false));
                 void enqueueNative(() => api.browserCloseTab?.(paneId, oldTab.id));
               }
@@ -1152,6 +1153,7 @@ export function WebpageView({
       }
 
       closedTabsRef.current.add(tabId);
+      forgetPage(paneId, tabId);
       erroredTabsRef.current.delete(tabId);
       lastRecordedUrlByTabRef.current.delete(tabId);
       setAsleepTabs((prev) => {

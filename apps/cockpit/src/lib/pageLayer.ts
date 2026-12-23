@@ -126,6 +126,19 @@ export function placePage(paneId: string, box: Box | null, tabId?: string) {
   apply();
 }
 
+/** A closed tab has drawn nothing, should its id be used again. */
+export function forgetPage(paneId: string, tabId: string) {
+  drawn.delete(tabKey(paneId, tabId));
+}
+
+/** Forgets the tabs of every pane that is not in the list. */
+export function keepPages(openPaneIds: readonly string[]) {
+  const open = new Set(openPaneIds);
+  for (const key of drawn) {
+    if (!open.has(key.slice(0, key.lastIndexOf(" ")))) drawn.delete(key);
+  }
+}
+
 /** Whether something lies over the pages, or is being dragged across them. */
 export function coverPages(next: boolean) {
   covered = next;
