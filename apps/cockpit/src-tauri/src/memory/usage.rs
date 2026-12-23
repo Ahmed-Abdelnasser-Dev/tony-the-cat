@@ -189,10 +189,10 @@ pub fn keep_awake_blocker(workspace_name: &str) -> IdleBlocker {
 
 /// What stops "Make idle" without force: busy agents, agents that cannot resume
 /// (pinned: Codex, Gemini, Claude without a session id), shells running a child program
-/// and tabs playing audio. `resources` are one Workspace's snapshots; `has_child` is only
+/// and tabs or editor Panes playing audio. `resources` are one Workspace's snapshots; `has_child` is only
 /// asked for awake shells. A Keep awake Workspace is handled before this (it pins every
 /// resource, which would otherwise read as "not resumable").
-/// Editors are not managed resources, so they never appear here.
+/// Editor Panes are tracked only while they play.
 pub fn idle_blockers(
     resources: &[ResourceSnapshot],
     title_of: impl Fn(&str) -> String,
@@ -210,7 +210,9 @@ pub fn idle_blockers(
                 ResourceKind::Shell if r.id.sub_id.is_none() && has_child(&r.id.pane_id) => {
                     "process_running"
                 }
-                ResourceKind::BrowserTab if r.signals.audio => "audio_playing",
+                ResourceKind::BrowserTab | ResourceKind::Editor if r.signals.audio => {
+                    "audio_playing"
+                }
                 _ => return None,
             };
             Some(IdleBlocker {
@@ -428,6 +430,14 @@ mod tests {
         assert_eq!((b[0].reason.as_str(), b[0].title.as_str()), ("audio_playing", "title-web"));
         t.state = LifecycleState::Asleep;
         assert!(idle_blockers(&[t], titles, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_playing_editor_pane_blocks_idle() {
+        let mut e = snap("w", "e", None, ResourceKind::Editor, LifecycleState::Awake, false);
+        e.signals.audio = true;
+        let b = idle_blockers(&[e], titles, |_| false);
+        assert_eq!((b.len(), b[0].reason.as_str()), (1, "audio_playing"));
     }
 
     #[test]

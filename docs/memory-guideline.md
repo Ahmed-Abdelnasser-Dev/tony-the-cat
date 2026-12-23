@@ -24,7 +24,7 @@ State all six in the PR description (and in code comments where it helps):
 | Free | Nothing lost, instant wake | File listing, System poller, clean editor | After 5 s hidden (`freeze_after`) |
 | Cheap | Re-loadable, small visible cost | Browser tab (Frozen, then Asleep) | When hidden long enough (scaled, see below), or when more than 3 tabs are hidden: the one hidden longest goes first. Never while it plays sound, is kept awake, or holds typed text; those do not count toward the 3 |
 | Resumable | Restorable in a few seconds | Idle agent (resume by session id), idle shell | When there is strong evidence it is not needed |
-| Never-auto | Work in progress | Busy agent, shell with a child process, dirty editor, tab playing audio or holding typed text, anything pinned | Never automatically |
+| Never-auto | Work in progress | Busy agent, shell with a child process, dirty editor, editor Pane or tab playing audio or video, tab holding typed text, anything pinned | Never automatically |
 
 ## Per-kind sleep and wake
 
@@ -32,6 +32,7 @@ State all six in the PR description (and in code comments where it helps):
 |---|---|---|---|
 | Browser tab | URL and title (`browser-state.json`) | Frozen: resume. Asleep: recreate the webview at the saved URL. A page is asked before it sleeps whether it holds typed text; only a clear no lets it sleep, and the text never leaves the page. A menu or dialog over a page does not make it hidden | Stage 1 |
 | Editor | Unsaved text as a draft in `drafts/`, written while the editor is dirty (debounced) and on unmount, not by the sleep policy (a dirty editor is Never-auto) | Draft restored, still marked unsaved; never written over the real file | Stage 1 |
+| Audio / video Pane | Position of up to 50 files, in the app's memory only | A Pane that is playing is Never-auto. Hiding the project stops it; showing it again opens the file paused at the same place | Stage 1 |
 | Terminal history | Capped history file per Pane in `terminal-history/` | Restored into the terminal on a fresh start | Stage 1 |
 | Agent | Tony-assigned session id, cwd, agent kind, history | Resume the same chat in the same cwd. Only Claude Panes with a session id sleep; Codex, Gemini, Ollama, OpenCode and Claude without an id are Never-auto (resume unverified) | Stage 2 |
 | Shell | cwd, history | Fresh shell in the same cwd with restored history. A shell with a running child program (checked right before sleeping) is never slept | Stage 2 |

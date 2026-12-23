@@ -3,6 +3,7 @@ export type FileViewerKind =
   | "image"
   | "svg"
   | "video"
+  | "audio"
   | "csv"
   | "markdown"
   | "pdf"
@@ -13,6 +14,7 @@ export type FileViewerKind =
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"]);
 const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "ogv", "mkv"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "oga", "opus", "flac", "m4a", "aac"]);
 const CSV_EXTS = new Set(["csv", "tsv"]);
 const MARKDOWN_EXTS = new Set(["md", "markdown"]);
 const EXCEL_EXTS = new Set(["xlsx", "xls", "xlsm", "ods"]);
@@ -44,12 +46,6 @@ const BINARY_EXTS = new Set([
   "otf",
   "woff",
   "woff2",
-  "mp3",
-  "wav",
-  "ogg",
-  "flac",
-  "m4a",
-  "aac",
   "doc",
   "ppt",
 ]);
@@ -63,6 +59,15 @@ export function fileExtension(filePath: string | null): string {
   return name.slice(dot + 1);
 }
 
+/** The type a browser needs to draw an image file. */
+export function imageMime(filePath: string): string {
+  const ext = fileExtension(filePath);
+  if (ext === "svg") return "image/svg+xml";
+  if (ext === "jpg") return "image/jpeg";
+  if (ext === "ico") return "image/x-icon";
+  return IMAGE_EXTS.has(ext) ? `image/${ext}` : "application/octet-stream";
+}
+
 export function classifyFile(filePath: string | null): FileViewerKind {
   if (!filePath) return "text";
   const ext = fileExtension(filePath);
@@ -70,6 +75,7 @@ export function classifyFile(filePath: string | null): FileViewerKind {
   if (ext === "svg") return "svg";
   if (IMAGE_EXTS.has(ext)) return "image";
   if (VIDEO_EXTS.has(ext)) return "video";
+  if (AUDIO_EXTS.has(ext)) return "audio";
   if (CSV_EXTS.has(ext)) return "csv";
   if (MARKDOWN_EXTS.has(ext)) return "markdown";
   if (ext === "pdf") return "pdf";

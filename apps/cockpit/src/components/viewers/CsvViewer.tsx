@@ -4,6 +4,7 @@ import { fileExtension } from "../../lib/fileKind";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
+import { ScrollArea } from "./ScrollArea";
 
 const MAX_PREVIEW_ROWS = 2000;
 
@@ -116,7 +117,7 @@ export default function CsvViewer({
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-table-wrap">
+      <ScrollArea className="viewer-table-wrap">
         {headers.length === 0 ? (
           <p className="pane-empty">This file is empty.</p>
         ) : (
@@ -153,7 +154,7 @@ export default function CsvViewer({
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

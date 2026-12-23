@@ -111,7 +111,8 @@ pub fn loss_class(kind: ResourceKind, s: &Signals) -> LossClass {
         }
         ResourceKind::Files | ResourceKind::System => LossClass::Free,
         ResourceKind::Editor => {
-            if s.dirty {
+            // `audio`: the Pane plays an audio or video file.
+            if s.dirty || s.audio {
                 LossClass::NeverAuto
             } else {
                 LossClass::Free
@@ -383,6 +384,16 @@ mod tests {
         for c in cases {
             assert_eq!(run(&[c.clone()], n), vec![], "{:?}", c.kind);
         }
+    }
+
+    #[test]
+    fn a_playing_editor_is_never_auto() {
+        let n = now();
+        let mut s = hidden(n, 3600);
+        assert_eq!(loss_class(ResourceKind::Editor, &s), LossClass::Free);
+        s.audio = true;
+        assert_eq!(loss_class(ResourceKind::Editor, &s), LossClass::NeverAuto);
+        assert!(run(&[snap(ResourceKind::Editor, LifecycleState::Awake, s)], n).is_empty());
     }
 
     #[test]

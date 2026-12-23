@@ -4,6 +4,7 @@ import { tell } from "../../lib/news";
 import { basename } from "../../lib/paths";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
+import { ScrollArea } from "./ScrollArea";
 
 export default function SvgViewer({
   content,
@@ -50,13 +51,13 @@ export default function SvgViewer({
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-stage" data-checker={checker || undefined}>
+      <ScrollArea className="viewer-stage" data-checker={checker || undefined}>
         {!url ? (
           <span className="pane-faint">Loading SVG...</span>
         ) : (
           <img src={url} alt={basename(filePath)} className="viewer-image" data-fit="true" />
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

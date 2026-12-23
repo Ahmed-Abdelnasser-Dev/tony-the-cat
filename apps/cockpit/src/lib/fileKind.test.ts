@@ -31,3 +31,11 @@ describe("classifyFile", () => {
     expect(classifyFile("/a/blob.bin")).toBe("binary");
   });
 });
+
+describe("audio files", () => {
+  it("plays every audio extension", () => {
+    for (const ext of ["mp3", "wav", "ogg", "oga", "opus", "flac", "m4a", "aac", "MP3"]) {
+      expect(classifyFile(`/m/song.${ext}`)).toBe("audio");
+    }
+  });
+});

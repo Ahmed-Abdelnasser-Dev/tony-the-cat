@@ -5,8 +5,6 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use calamine::{Data, Reader as _, open_workbook_auto};
 use serde::Serialize;
 
@@ -15,13 +13,6 @@ pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
 
 /// Default maximum rows per sheet for `read_spreadsheet`.
 pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BinaryFileResult {
-    pub data_b64: String,
-    pub size_bytes: u64,
-    pub mime_hint: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpreadsheetSheet {
@@ -65,9 +56,10 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         Some("avi") => "video/x-msvideo",
         Some("mp3") => "audio/mpeg",
         Some("wav") => "audio/wav",
-        Some("ogg" | "oga") => "audio/ogg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
         Some("flac") => "audio/flac",
         Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
         Some("pdf") => "application/pdf",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
@@ -304,8 +296,8 @@ pub fn move_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, S
     Ok(moved)
 }
 
-/// Reads a binary file up to `min(max_bytes, 25 MB)` and returns base64 data + MIME hint.
-pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<BinaryFileResult, String> {
+/// Reads a binary file up to `min(max_bytes, 25 MB)`.
+pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     let limit = max_bytes
         .unwrap_or(MAX_BINARY_FILE_BYTES)
         .min(MAX_BINARY_FILE_BYTES);
@@ -323,11 +315,7 @@ pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<BinaryFil
     if bytes.len() as u64 > limit {
         return Err(size_limit_error(limit));
     }
-    Ok(BinaryFileResult {
-        size_bytes: bytes.len() as u64,
-        data_b64: BASE64.encode(&bytes),
-        mime_hint: mime_for_path(path).to_string(),
-    })
+    Ok(bytes)
 }
 
 fn size_limit_error(limit: u64) -> String {

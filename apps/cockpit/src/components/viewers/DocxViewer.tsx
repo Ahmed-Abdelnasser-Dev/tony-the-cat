@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import mammoth from "mammoth";
-import { base64ToUint8Array } from "../../lib/base64";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { IconButton } from "../ui";
 import { SafeDocument } from "./SafeDocument";
+import { ScrollArea } from "./ScrollArea";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 
 export default function DocxViewer({
@@ -25,9 +25,8 @@ export default function DocxViewer({
 
     api
       .readBinaryFile(filePath)
-      .then(async (res) => {
+      .then(async (bytes) => {
         if (cancelled) return;
-        const bytes = base64ToUint8Array(res.data_b64);
         const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
         if (cancelled) return;
         setHtml(result.value);
@@ -59,13 +58,13 @@ export default function DocxViewer({
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-doc-wrap">
+      <ScrollArea className="viewer-doc-wrap">
         {html === null ? (
           <p className="pane-empty">Loading document...</p>
         ) : (
           <SafeDocument html={html} filePath={filePath} onOpenFile={onOpenFile} />
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }
