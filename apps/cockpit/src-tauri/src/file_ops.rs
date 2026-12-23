@@ -5,26 +5,27 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use calamine::{Data, Reader as _, open_workbook_auto};
+use calamine::{Data, Reader as _, SheetType, open_workbook_auto};
 use serde::Serialize;
 
 /// Hard cap for `read_binary_file` (25 MiB).
 pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
 
-/// Default maximum rows per sheet for `read_spreadsheet`.
+/// Default maximum rows of a sheet for `read_spreadsheet`.
 pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
+/// Columns of a sheet that `read_spreadsheet` sends; the table draws no more.
+pub const MAX_SPREADSHEET_COLUMNS: usize = 200;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SpreadsheetSheet {
-    pub name: String,
-    pub rows: Vec<Vec<String>>,
-    pub total_rows: usize,
-    pub truncated: bool,
-}
-
+/// The names of all sheets, and the rows of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpreadsheetData {
-    pub sheets: Vec<SpreadsheetSheet>,
+    pub sheets: Vec<String>,
+    pub sheet: String,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+    pub total_columns: usize,
+    /// Why this sheet has no rows.
+    pub error: Option<String>,
 }
 
 /// Validates a single file or folder name (no path traversal, separators, or empty names).
@@ -349,33 +350,51 @@ pub fn cell_text(cell: &Data) -> String {
     }
 }
 
-/// Reads a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`) using `calamine`.
-pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<SpreadsheetData, String> {
-    let cap = max_rows.unwrap_or(DEFAULT_SPREADSHEET_MAX_ROWS);
-    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
-    let sheet_names = workbook.sheet_names();
-    let mut sheets = Vec::with_capacity(sheet_names.len());
-    for name in sheet_names {
-        let range = workbook
-            .worksheet_range(&name)
-            .map_err(|e| e.to_string())?;
-        let total_rows = range.height();
-        let truncated = total_rows > cap;
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .take(cap)
-            .map(|row| {
-                row.iter()
-                    .map(cell_text)
-                    .collect()
-            })
-            .collect();
-        sheets.push(SpreadsheetSheet {
-            name,
-            rows,
-            total_rows,
-            truncated,
-        });
+/// Reads one sheet (the first without a name) of a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`)
+/// up to 25 MB.
+pub fn read_spreadsheet(
+    path: &Path,
+    sheet: Option<&str>,
+    max_rows: usize,
+) -> Result<SpreadsheetData, String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("Cannot read non-regular file".into());
     }
-    Ok(SpreadsheetData { sheets })
+    if meta.len() > MAX_BINARY_FILE_BYTES {
+        return Err(size_limit_error(MAX_BINARY_FILE_BYTES));
+    }
+    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
+    let sheets = workbook.sheet_names();
+    let mut data = SpreadsheetData {
+        sheet: sheet.map(str::to_owned).or_else(|| sheets.first().cloned()).unwrap_or_default(),
+        sheets,
+        rows: Vec::new(),
+        total_rows: 0,
+        total_columns: 0,
+        error: None,
+    };
+    if data.sheets.is_empty() {
+        return Ok(data);
+    }
+    let is_chart = workbook
+        .sheets_metadata()
+        .iter()
+        .any(|s| s.name == data.sheet && s.typ == SheetType::ChartSheet);
+    if is_chart {
+        data.error = Some("This sheet is a chart. Open the file in its app to see it.".into());
+        return Ok(data);
+    }
+    let Ok(range) = workbook.worksheet_range(&data.sheet) else {
+        data.error = Some("This sheet could not be read.".into());
+        return Ok(data);
+    };
+    data.total_rows = range.height();
+    data.total_columns = range.width();
+    data.rows = range
+        .rows()
+        .take(max_rows)
+        .map(|row| row.iter().take(MAX_SPREADSHEET_COLUMNS).map(cell_text).collect())
+        .collect();
+    Ok(data)
 }

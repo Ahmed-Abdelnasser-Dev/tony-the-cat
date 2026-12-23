@@ -653,9 +653,11 @@ fn report_media_playing(
 #[tauri::command(async)]
 fn read_spreadsheet(
     path: String,
+    sheet: Option<String>,
     max_rows: Option<usize>,
 ) -> Result<file_ops::SpreadsheetData, String> {
-    file_ops::read_spreadsheet(&PathBuf::from(path), max_rows)
+    let max_rows = max_rows.unwrap_or(file_ops::DEFAULT_SPREADSHEET_MAX_ROWS);
+    file_ops::read_spreadsheet(&PathBuf::from(path), sheet.as_deref(), max_rows)
 }
 
 #[tauri::command]

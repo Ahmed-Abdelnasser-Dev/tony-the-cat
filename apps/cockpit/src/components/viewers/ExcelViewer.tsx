@@ -1,67 +1,75 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { tell } from "../../lib/news";
 import { api, type SpreadsheetData } from "../../types";
 import { IconButton } from "../ui";
+import { DataTable, tableSize } from "./DataTable";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 import { ScrollArea } from "./ScrollArea";
 
+/** The header and 2,000 rows. */
+const MAX_SHEET_ROWS = 2001;
+
 export default function ExcelViewer({ filePath }: { filePath: string }) {
+  return <Workbook key={filePath} filePath={filePath} />;
+}
+
+function Workbook({ filePath }: { filePath: string }) {
+  // The sheet of the last answer stays while the chosen one loads, for its tabs.
   const [data, setData] = useState<SpreadsheetData | null>(null);
-  const [activeSheet, setActiveSheet] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setData(null);
-    setActiveSheet(0);
-    setError(null);
-
     api
-      .readSpreadsheet(filePath)
+      .readSpreadsheet(filePath, chosen, MAX_SHEET_ROWS)
       .then((res) => {
         if (!cancelled) setData(res);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
       });
-
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, chosen]);
+
+  const sheet = data && (chosen === null || data.sheet === chosen) ? data : null;
+  const body = useMemo(() => sheet?.rows.slice(1) ?? [], [sheet]);
 
   if (error) {
     return <UnsupportedFileView filePath={filePath} reason={error} />;
   }
 
-  const sheet = data?.sheets[activeSheet] ?? null;
+  const active = chosen ?? data?.sheet;
+  const message = !sheet
+    ? "Loading sheet..."
+    : sheet.error ?? (sheet.rows.length === 0 ? "This sheet is empty." : null);
 
   return (
     <div className="viewer-shell">
       <div className="viewer-bar">
         {data && data.sheets.length > 0 && (
           <div className="viewer-tabs" role="tablist" aria-label="Sheets">
-            {data.sheets.map((s, idx) => (
+            {data.sheets.map((name) => (
               <button
-                key={s.name}
+                key={name}
                 type="button"
                 role="tab"
-                aria-selected={idx === activeSheet}
-                data-active={idx === activeSheet || undefined}
+                aria-selected={name === active}
+                data-active={name === active || undefined}
                 className="viewer-tab"
-                onClick={() => setActiveSheet(idx)}
+                onClick={() => setChosen(name)}
               >
-                {s.name}
+                {name}
               </button>
             ))}
           </div>
         )}
         <span className="pane-faint viewer-meta">
-          {sheet
-            ? sheet.truncated
-              ? `Showing first ${sheet.rows.length.toLocaleString()} of ${sheet.total_rows.toLocaleString()} rows`
-              : `${sheet.total_rows.toLocaleString()} rows`
+          {sheet && !sheet.error
+            ? tableSize(body.length, Math.max(0, sheet.total_rows - 1), sheet.total_columns)
             : ""}
         </span>
         <IconButton
@@ -74,32 +82,13 @@ export default function ExcelViewer({ filePath }: { filePath: string }) {
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <ScrollArea className="viewer-table-wrap">
-        {!data ? (
-          <p className="pane-empty">Loading workbook...</p>
-        ) : !sheet || sheet.rows.length === 0 ? (
-          <p className="pane-empty">This sheet is empty.</p>
-        ) : (
-          <table className="viewer-table">
-            <thead>
-              <tr>
-                {sheet.rows[0].map((cell, ci) => (
-                  <th key={ci}>{cell}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sheet.rows.slice(1).map((row, ri) => (
-                <tr key={ri}>
-                  {sheet.rows[0].map((_, ci) => (
-                    <td key={ci}>{row[ci] ?? ""}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </ScrollArea>
+      {!sheet || message ? (
+        <ScrollArea className="viewer-table-wrap">
+          <p className="pane-empty">{message}</p>
+        </ScrollArea>
+      ) : (
+        <DataTable key={sheet.sheet} header={sheet.rows[0]} rows={body} columns={sheet.total_columns} />
+      )}
     </div>
   );
 }

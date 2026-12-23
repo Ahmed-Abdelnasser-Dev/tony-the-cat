@@ -96,15 +96,15 @@ export interface DirEntryItem {
   is_hidden: boolean;
 }
 
-export interface SpreadsheetSheet {
-  name: string;
+/** The names of all sheets, and the rows of one of them. */
+export interface SpreadsheetData {
+  sheets: string[];
+  sheet: string;
   rows: string[][];
   total_rows: number;
-  truncated: boolean;
-}
-
-export interface SpreadsheetData {
-  sheets: SpreadsheetSheet[];
+  total_columns: number;
+  /** Why this sheet has no rows. */
+  error: string | null;
 }
 
 export interface ContainerSummary {
@@ -569,8 +569,9 @@ export const api = {
     ),
   reportMediaPlaying: (paneId: string, playing: boolean) =>
     invoke<void>("report_media_playing", { paneId, playing }),
-  readSpreadsheet: (path: string, maxRows?: number) =>
-    invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
+  /** `sheet: null` reads the first one. */
+  readSpreadsheet: (path: string, sheet: string | null, maxRows: number) =>
+    invoke<SpreadsheetData>("read_spreadsheet", { path, sheet, maxRows }),
   openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
   authorizeMediaPath: (path: string) => invoke<string>("authorize_media_path", { path }),
   revokeMediaPath: (url: string) => invoke<void>("revoke_media_path", { url }),

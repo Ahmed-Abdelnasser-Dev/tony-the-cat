@@ -4802,6 +4802,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "zip",
 ]
 
 [[package]]

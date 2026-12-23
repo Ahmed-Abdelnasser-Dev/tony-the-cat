@@ -7,7 +7,7 @@ use tempfile::tempdir;
 use tony_the_cat_desktop::cockpit::list_directory;
 use tony_the_cat_desktop::file_ops::{
     MAX_BINARY_FILE_BYTES, cell_text, copy_paths, create_dir, create_file, mime_for_path, move_paths, read_binary_file,
-    rename_path,
+    read_spreadsheet, rename_path,
 };
 use tony_the_cat_desktop::media_stream::MediaRegistry;
 use tony_the_cat_desktop::navigation::is_app_page;
@@ -291,6 +291,104 @@ fn spreadsheet_dates_read_as_dates() {
     assert_eq!(cell(0.25, ExcelDateTimeType::DateTime), "06:00:00");
     assert_eq!(cell(1.5, ExcelDateTimeType::TimeDelta), "36:00:00");
     assert_eq!(cell_text(&Data::Float(12.5)), "12.5");
+}
+
+/// A workbook with the given sheets: name, kind ("worksheet" or "chartsheet") and XML.
+fn workbook(path: &std::path::Path, sheets: &[(&str, &str, String)]) {
+    use std::io::Write as _;
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let mut add = |name: String, xml: &str| {
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    };
+    let (mut list, mut rels) = (String::new(), String::new());
+    for (i, (name, kind, xml)) in sheets.iter().enumerate() {
+        let id = i + 1;
+        list += &format!(r#"<sheet name="{name}" sheetId="{id}" r:id="r{id}"/>"#);
+        rels += &format!(r#"<Relationship Id="r{id}" Type="{REL}/{kind}" Target="s{id}.xml"/>"#);
+        add(format!("xl/s{id}.xml"), xml);
+    }
+    add(
+        "_rels/.rels".into(),
+        &format!(r#"<Relationships><Relationship Id="r0" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#),
+    );
+    add(
+        "xl/workbook.xml".into(),
+        &format!(r#"<workbook xmlns:r="{REL}"><sheets>{list}</sheets></workbook>"#),
+    );
+    add("xl/_rels/workbook.xml.rels".into(), &format!("<Relationships>{rels}</Relationships>"));
+    zip.finish().unwrap();
+}
+
+/// A worksheet of numbers: `rows` rows of `columns` cells, counting up from `first`.
+fn numbers(first: usize, rows: usize, columns: usize) -> String {
+    let body: String = (0..rows)
+        .map(|r| {
+            let cells: String = (0..columns).map(|c| format!("<c><v>{}</v></c>", first + r + c)).collect();
+            format!("<row>{cells}</row>")
+        })
+        .collect();
+    format!("<worksheet><sheetData>{body}</sheetData></worksheet>")
+}
+
+#[test]
+fn a_spreadsheet_gives_every_sheet_name_and_the_rows_of_one_sheet() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("book.xlsx");
+    workbook(&path, &[("One", "worksheet", numbers(1, 3, 2)), ("Two", "worksheet", numbers(100, 2, 2))]);
+
+    let first = read_spreadsheet(&path, None, 2).unwrap();
+    assert_eq!(first.sheets, ["One", "Two"]);
+    assert_eq!(first.sheet, "One");
+    assert_eq!(first.rows, [["1", "2"], ["2", "3"]]);
+    assert_eq!((first.total_rows, first.total_columns, first.error), (3, 2, None));
+
+    let second = read_spreadsheet(&path, Some("Two"), 10).unwrap();
+    assert_eq!(second.sheet, "Two");
+    assert_eq!(second.rows, [["100", "101"], ["101", "102"]]);
+}
+
+#[test]
+fn a_wide_sheet_sends_only_200_columns_and_says_how_many_it_has() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("wide.xlsx");
+    workbook(&path, &[("Wide", "worksheet", numbers(0, 2, 240))]);
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!(data.rows[0].len(), 200);
+    assert_eq!(data.total_columns, 240);
+}
+
+#[test]
+fn a_chart_or_broken_sheet_has_a_message_and_the_others_still_open() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("mixed.xlsx");
+    workbook(
+        &path,
+        &[
+            ("Chart", "chartsheet", "<chartsheet/>".into()),
+            ("Broken", "worksheet", "<worksheet><sheetData><row></nope>".into()),
+            ("Good", "worksheet", numbers(7, 1, 1)),
+        ],
+    );
+    let chart = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!(chart.sheets, ["Chart", "Broken", "Good"]);
+    assert_eq!(chart.error.as_deref(), Some("This sheet is a chart. Open the file in its app to see it."));
+    let broken = read_spreadsheet(&path, Some("Broken"), 10).unwrap();
+    assert_eq!(broken.error.as_deref(), Some("This sheet could not be read."));
+    let good = read_spreadsheet(&path, Some("Good"), 10).unwrap();
+    assert_eq!((good.error, good.rows), (None, vec![vec!["7".to_string()]]));
+}
+
+#[test]
+fn a_spreadsheet_over_25_mb_is_refused_like_a_binary_file() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("huge.xlsx");
+    fs::File::create(&path).unwrap().set_len(MAX_BINARY_FILE_BYTES + 1).unwrap();
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "File exceeds 25 MB limit");
+    assert_eq!(read_binary_file(&path, None).unwrap_err(), "File exceeds 25 MB limit");
 }
 
 #[test]
