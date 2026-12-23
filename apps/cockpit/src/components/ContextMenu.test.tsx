@@ -108,7 +108,7 @@ it("copies the path of a file from the File Explorer", async () => {
   ] as Awaited<ReturnType<typeof api.listDirEntries>>);
   render(<FileExplorerView rootDir="/w" onOpenFile={vi.fn()} />);
   const pick = async (name: string) => {
-    fireEvent.contextMenu(await screen.findByRole("button", { name: /a\.ts/ }));
+    fireEvent.contextMenu(await screen.findByRole("option", { name: /a\.ts/ }));
     fireEvent.click(screen.getByRole("menuitem", { name }));
   };
   await pick("Copy path");

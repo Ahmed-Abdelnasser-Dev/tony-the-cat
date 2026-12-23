@@ -465,7 +465,7 @@ describe("PaneViews", () => {
       { name: "src", path: "/home/me/shop/src", is_dir: true, size_bytes: 0, modified_ms: null, is_hidden: false },
     ]);
     render(<FileExplorerView rootDir="/home/me/shop" onOpenFile={() => {}} />);
-    await userEvent.dblClick(await screen.findByRole("button", { name: "src" }));
+    await userEvent.dblClick(await screen.findByRole("option", { name: "src" }));
     const nav = screen.getByRole("navigation", { name: "Folder path" });
     expect(nav).toHaveTextContent("shop/src");
     await userEvent.click(screen.getByRole("button", { name: "Parent folder" }));
