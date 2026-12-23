@@ -101,18 +101,37 @@ select:focus-visible {
   }
 }
 
-.pane-enter {
-  animation: pane-in var(--t-move) var(--ease);
+.pane[data-enter="new"] {
+  animation: pane-new var(--t-move) var(--ease);
 }
 
-@keyframes pane-in {
+@keyframes pane-new {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: scale(0.96);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+}
+
+/* Another project: from the side of the rail it is on. */
+.pane[data-enter="arrive"] {
+  animation: pane-arrive var(--t-move) var(--ease);
+}
+
+@keyframes pane-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--way));
+  }
+}
+
+/* A web page cannot follow a pane that is scaled or shifted. */
+.pane[data-enter="fade"] {
+  animation: pane-fade var(--t-move) var(--ease);
+}
+
+@keyframes pane-fade {
+  from {
+    opacity: 0;
   }
 }
 
@@ -125,16 +144,6 @@ select:focus-visible {
     opacity: 0;
     transform: translateY(8px);
   }
-}
-
-.pane-rect-animated {
-  transition:
-    left var(--t-move) var(--ease),
-    top var(--t-move) var(--ease),
-    width var(--t-move) var(--ease),
-    height var(--t-move) var(--ease),
-    background-color 150ms ease,
-    border-color 150ms ease;
 }
 
 .browser-tab-enter {
