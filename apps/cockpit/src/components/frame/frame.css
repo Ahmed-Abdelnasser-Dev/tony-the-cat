@@ -51,8 +51,9 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
   border-radius: 13px;
   background: var(--color-list);
   color: var(--own);
-  transition: background-color 150ms ease, border-radius var(--t-move) var(--ease);
+  transition: background-color 150ms ease, border-radius var(--t-move) var(--ease), transform var(--t-menu) var(--ease);
 }
+.rail-project:active .rail-tile { transform: scale(0.97); }
 .rail-project:hover .rail-tile { background: var(--color-selected); }
 .rail-project[aria-current] { color: var(--color-ink); font-weight: 500; }
 .rail-project[aria-current] .rail-tile { border-radius: 21px; background: var(--own); color: var(--color-window); }
@@ -61,6 +62,8 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
 .rail-name { display: block; margin-top: 5px; font-size: 12px; line-height: 1.25; }
 .rail-name > span { display: block; white-space: nowrap; }
 .rail-mark { position: absolute; top: -6px; right: -7px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; background: var(--color-window); }
+.rail-mark[data-new] { animation: mark-pop var(--t-cat) var(--spring); }
+@keyframes mark-pop { from { transform: scale(0); } }
 .rail-loading { margin: 6px 0 20px; }
 
 .session-list { display: flex; width: 262px; flex: none; flex-direction: column; padding: 12px 10px; overflow-y: auto; }

@@ -101,14 +101,14 @@ function keepScroll(from: Element, to: Element) {
 
 /**
  * Leaves a picture of `el` that moves out, for an element React is about to remove.
- * Call it while `el` is still in the page.
+ * Call it while `el` is still in the page. Gives back the picture, if one was left.
  */
 export function leaveCopy(
   el: HTMLElement,
   name: "gone" | "slide" | "fade",
   into: HTMLElement = document.body,
   content: "all" | "header" = "all"
-) {
+): HTMLElement | undefined {
   if (!movesNow()) return;
   const at = el.getBoundingClientRect();
   const copy = el.cloneNode(content === "all") as HTMLElement;
@@ -144,4 +144,5 @@ export function leaveCopy(
   copy.style.top = `${at.y - zero.y}px`;
   if (content === "all") keepScroll(el, copy);
   setTimeout(() => copy.remove(), LEAVE_MS);
+  return copy;
 }

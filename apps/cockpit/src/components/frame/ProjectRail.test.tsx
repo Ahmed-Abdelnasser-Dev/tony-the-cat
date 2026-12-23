@@ -1,7 +1,8 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { noteEnded, noteStarted } from "../../lib/agentStatus";
+import { noteEnded, noteStarted, startAgentStatus } from "../../lib/agentStatus";
+import { api } from "../../types";
 import { ProjectRail, type ProjectRailProps } from "./ProjectRail";
 import { shortName } from "./shortName";
 import { pane, project } from "./testData";
@@ -120,6 +121,52 @@ describe("projects", () => {
     expect(scroller).toContainElement(tile("project-19"));
     expect(scroller).not.toContainElement(tile("Add or sort projects"));
     expect(scroller).not.toContainElement(screen.getByTestId("foot"));
+  });
+});
+
+describe("a new mark", () => {
+  const mark = () => document.querySelector('[data-workspace-id="ws-2"] .rail-mark');
+
+  // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+  const ended = (el: Element) => fireEvent(el, new Event("webkitAnimationEnd", { bubbles: true }));
+
+  it("pops once", () => {
+    const { rerender, props } = renderRail();
+    act(() => noteEnded("p3", 1));
+    expect(mark()).toHaveAttribute("data-new");
+    ended(mark()!);
+    expect(mark()).not.toHaveAttribute("data-new");
+
+    rerender(<ProjectRail {...props} activeWorkspaceId="ws-2" />);
+    expect(mark()).toBeNull();
+    rerender(<ProjectRail {...props} />);
+    expect(mark()).not.toHaveAttribute("data-new");
+  });
+
+  it("does not pop when its project is left, even if it came while you were there", () => {
+    const { rerender, props } = renderRail({ activeWorkspaceId: "ws-2" });
+    act(() => noteEnded("p3", 1));
+    rerender(<ProjectRail {...props} activeWorkspaceId="ws-1" />);
+    expect(mark()).not.toHaveAttribute("data-new");
+  });
+
+  it("pops again when it changes", async () => {
+    let say!: Parameters<typeof api.onAgentStatus>[0];
+    vi.spyOn(api, "onAgentStatus").mockImplementation(async (handler) => {
+      say = handler;
+      return () => {};
+    });
+    const stop = startAgentStatus();
+    await waitFor(() => expect(say).toBeDefined());
+    renderRail();
+    act(() => say({ pane_id: "p3", status: { state: "done" } }));
+    const first = mark()!;
+    ended(first);
+    act(() => say({ pane_id: "p4", status: { state: "blocked" } }));
+    expect(mark()).toHaveAttribute("data-new");
+    expect(mark()).not.toBe(first);
+    act(() => ["p3", "p4"].forEach((pane_id) => say({ pane_id, status: null })));
+    stop();
   });
 });
 
