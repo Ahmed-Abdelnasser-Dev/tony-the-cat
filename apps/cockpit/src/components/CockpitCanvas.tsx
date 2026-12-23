@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, GripVertical, Maximize2, Minimize2, Moon, Plus, Search, X } from "lucide-react";
-import type { DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
-import {
-  resolveWorkspaceActivityState,
-  WorkspaceIconBadge,
-  WorkspaceStatusDot,
-} from "../lib/workspaceAppearance";
+import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
+import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
   clampRatioBp,
@@ -21,11 +16,14 @@ import {
   type SplitAxis,
   type ViewportSize,
 } from "../layout";
-import { shortcutLabel, withShortcut } from "../lib/shortcuts";
+import { shortcutLabel } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
-import { AGENT_BRAND } from "./BrandIcons";
-import { PaneKindIcon } from "./Sidebar";
+import { useMark } from "../lib/agentStatus";
+import { IconButton, StatusMark } from "./ui";
+import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
+import { PaneKindIcon } from "./PaneKindIcon";
 import { ContextMenu } from "./ContextMenu";
+import { HeaderPlace } from "./InHeader";
 import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
@@ -37,9 +35,7 @@ import {
 export interface CockpitCanvasProps {
   workspace: DesktopWorkspace | null;
   workspaces?: DesktopWorkspace[];
-  asleepWorkspaceIds?: ReadonlySet<string>;
   onSelectWorkspace?: (workspaceId: string) => Promise<void> | void;
-  onOpenPalette?: () => void;
   visiblePanes: DesktopPane[];
   layoutTree?: LayoutNode | null;
   splitRatio?: number;
@@ -50,10 +46,15 @@ export interface CockpitCanvasProps {
   onLayoutInteractingChange?: (interacting: boolean) => void;
   theme: "dark" | "light";
   onOpenUsage: () => void;
-  errorBanner: string | null;
-  onDismissError: () => void;
+  /** The projects are not known yet. */
+  loading?: boolean;
+  /** The project that is being woken. */
+  waking?: string | null;
+  agents?: AgentKind[];
+  suggestions?: FolderSuggestion[];
+  onOpenFolder: (folder: FolderSuggestion) => void;
+  onOpenSession: (kind: PaneKind) => void;
   onNewWorkspace: () => void;
-  onOpenDefaultTerminal: () => void;
   onFocusPane: (paneId: string) => void;
   focusRequestSeq?: number;
   /** False while the Cockpit owns the keyboard: then no Pane is focused. */
@@ -125,9 +126,7 @@ function readDomPaneRects(root: HTMLElement): {
 export function CockpitCanvas({
   workspace,
   workspaces = [],
-  asleepWorkspaceIds,
   onSelectWorkspace,
-  onOpenPalette,
   visiblePanes,
   layoutTree,
   splitRatio,
@@ -138,10 +137,13 @@ export function CockpitCanvas({
   onLayoutInteractingChange,
   theme,
   onOpenUsage,
-  errorBanner,
-  onDismissError,
+  loading = false,
+  waking = null,
+  agents,
+  suggestions = [],
+  onOpenFolder,
+  onOpenSession,
   onNewWorkspace,
-  onOpenDefaultTerminal,
   onFocusPane,
   focusRequestSeq = 0,
   keyboardInPanes = true,
@@ -152,7 +154,6 @@ export function CockpitCanvas({
   onSwapPanes,
   onDirtyChange,
 }: CockpitCanvasProps) {
-  const shortcuts = useShortcutConfig();
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<ViewportSize>(DEFAULT_VIEWPORT);
@@ -177,10 +178,6 @@ export function CockpitCanvas({
   const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null);
   const [dragPointer, setDragPointer] = useState<{ x: number; y: number } | null>(null);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
-  const [webpageMetaByPaneId, setWebpageMetaByPaneId] = useState<
-    Record<string, { title: string; faviconUrl: string | null }>
-  >({});
-
   const hasPanes = Boolean(workspace && visiblePanes.length > 0);
 
   // Pane rect transitions must never run while the viewport or a divider is being
@@ -204,35 +201,6 @@ export function CockpitCanvas({
     },
     []
   );
-
-  const handleWebpageMetaChange = useCallback(
-    (paneId: string, meta: { title: string; faviconUrl: string | null }) => {
-      setWebpageMetaByPaneId((prev) => {
-        const cur = prev[paneId];
-        if (cur && cur.title === meta.title && cur.faviconUrl === meta.faviconUrl) {
-          return prev;
-        }
-        return { ...prev, [paneId]: meta };
-      });
-    },
-    []
-  );
-
-  useEffect(() => {
-    const activePaneIds = new Set((workspace?.panes ?? []).map((p) => p.id));
-    setWebpageMetaByPaneId((prev) => {
-      let changed = false;
-      const next: typeof prev = {};
-      for (const [id, meta] of Object.entries(prev)) {
-        if (activePaneIds.has(id)) {
-          next[id] = meta;
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [workspace?.panes]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -597,191 +565,22 @@ export function CockpitCanvas({
   return (
     <main
       ref={canvasRef}
-      aria-label="Cockpit canvas"
+      aria-label="Open sessions"
       data-layout-interacting={isInteracting ? "true" : undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2.5 ${
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2 ${
         isInteracting ? "select-none" : ""
       }`}
-      style={{ background: "var(--color-bg-canvas)" }}
     >
-      {errorBanner && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          data-cockpit-overlay="true"
-          className="menu-enter absolute right-4 top-3 z-30 flex max-w-[440px] items-center gap-2 rounded-[8px] px-3 py-2 text-[12px] shadow-lg"
-          style={{
-            background: "var(--color-bg-surface)",
-            border: "1px solid var(--color-status-danger)",
-            color: "var(--color-status-danger)",
-          }}
-        >
-          <AlertCircle size={14} aria-hidden="true" className="shrink-0" />
-          <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
-          <button
-            type="button"
-            onClick={onDismissError}
-            aria-label="Dismiss error"
-            title="Dismiss error"
-            className="flex min-h-[26px] min-w-[26px] shrink-0 items-center justify-center rounded-[5px] hover:bg-[var(--color-bg-hover)]"
-          >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
-      {!workspace ? (
+      {loading ? null : waking && !workspace ? (
+        <Waking name={waking} />
+      ) : !workspace ? (
         workspaces.length > 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-6">
-            <div className="flex w-full max-w-[540px] flex-col items-center text-center">
-              <div
-                className="mb-3 flex h-[44px] w-[44px] items-center justify-center rounded-[12px]"
-                style={{
-                  background: "var(--color-bg-surface)",
-                  border: "1px solid var(--color-border-strong)",
-                  color: "var(--color-ws-inactive)",
-                }}
-              >
-                <Moon size={20} aria-hidden="true" strokeWidth={1.75} />
-              </div>
-              <h2
-                className="text-[16px] font-semibold tracking-tight"
-                style={{ color: "var(--color-text-primary)" }}
-              >
-                No active workspace
-              </h2>
-              <p
-                className="mt-1 max-w-[380px] text-[12.5px] leading-relaxed"
-                style={{ color: "var(--color-text-muted)" }}
-              >
-                Pick a workspace to wake it and start working. Inactive workspaces use zero terminal or browser memory.
-              </p>
-
-              <div
-                className="mt-5 grid w-full grid-cols-1 gap-2 sm:grid-cols-2"
-                role="list"
-                aria-label="Inactive workspaces"
-              >
-                {workspaces.map((ws) => {
-                  const wsState = resolveWorkspaceActivityState(ws.id, null, asleepWorkspaceIds);
-                  return (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      role="listitem"
-                      onClick={() => void onSelectWorkspace?.(ws.id)}
-                      className="group flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left transition-all hover:bg-[var(--color-bg-hover)] active:scale-[0.99]"
-                      style={{
-                        background: "var(--color-bg-surface)",
-                        border: "1px solid var(--color-border-subtle)",
-                      }}
-                    >
-                      <WorkspaceIconBadge
-                        icon={ws.icon}
-                        color={ws.color}
-                        state={wsState}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <WorkspaceStatusDot state={wsState} />
-                          <span
-                            className="truncate text-[13px] font-medium"
-                            style={{ color: "var(--color-text-primary)" }}
-                          >
-                            {ws.name}
-                          </span>
-                        </div>
-                        <div
-                          className="mt-0.5 truncate text-[11px]"
-                          style={{ color: "var(--color-text-muted)" }}
-                        >
-                          {ws.root_dir}
-                        </div>
-                      </div>
-                      <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] tabular-nums"
-                        style={{
-                          background: "var(--color-bg-canvas)",
-                          color: "var(--color-text-muted)",
-                        }}
-                      >
-                        {ws.panes.length}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={onNewWorkspace}
-                  className="flex min-h-[32px] items-center gap-1.5 rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-                  style={{
-                    background: "var(--color-bg-primary)",
-                    color: "var(--color-text-on-primary)",
-                  }}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  <span>New Workspace</span>
-                </button>
-                {onOpenPalette && (
-                  <button
-                    type="button"
-                    onClick={onOpenPalette}
-                    className="flex min-h-[32px] items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[12.5px] transition-colors hover:bg-[var(--color-bg-hover)]"
-                    style={{
-                      background: "var(--color-bg-surface)",
-                      border: "1px solid var(--color-border-subtle)",
-                      color: "var(--color-text-secondary)",
-                    }}
-                  >
-                    <Search size={13} aria-hidden="true" />
-                    <span>Command Palette</span>
-                    <span className="ml-1 text-[10.5px]" style={{ color: "var(--color-text-muted)" }}>
-                      {shortcutLabel(shortcuts, "palette")}
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <Asleep workspaces={workspaces} onSelect={(id) => void onSelectWorkspace?.(id)} />
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-              No workspaces open.
-            </p>
-            <button
-              type="button"
-              onClick={onNewWorkspace}
-              className="min-h-[32px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-              style={{
-                background: "var(--color-bg-primary)",
-                color: "var(--color-text-on-primary)",
-              }}
-            >
-              Create Workspace
-            </button>
-          </div>
+          <FirstStart suggestions={suggestions} onNew={onNewWorkspace} onOpenFolder={onOpenFolder} />
         )
       ) : visiblePanes.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <p className="text-[13px]" style={{ color: "var(--color-text-muted)" }}>
-            No panes open in {workspace.name}.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenDefaultTerminal}
-            className="min-h-[32px] rounded-[7px] px-3.5 py-1.5 text-[12.5px] font-medium transition-opacity hover:opacity-90 active:scale-[0.98]"
-            style={{
-              background: "var(--color-bg-primary)",
-              color: "var(--color-text-on-primary)",
-            }}
-          >
-            Open Terminal
-          </button>
-        </div>
+        <EmptyProject name={workspace.name} agents={agents} onOpen={onOpenSession} />
       ) : (
         <div
           ref={viewportRef}
@@ -834,8 +633,7 @@ export function CockpitCanvas({
                   key={pane.id}
                   pane={pane}
                   workspaceId={workspace.id}
-                  webpageMeta={webpageMetaByPaneId[pane.id]}
-                  onWebpageMetaChange={(meta) => handleWebpageMetaChange(pane.id, meta)}
+                  sessions={workspace.panes}
                   focused={focused}
                   focusRequestSeq={focusRequestSeq}
                   theme={theme}
@@ -922,8 +720,8 @@ export function CockpitCanvas({
                   >
                     <div
                       className={`${
-                        isCol ? "h-10 w-[2px]" : "h-[2px] w-10"
-                      } rounded-full bg-[var(--color-border-strong)] transition-colors group-hover:bg-[var(--color-accent)] group-focus-visible:bg-[var(--color-accent)]`}
+                        isCol ? "h-full w-[4px]" : "h-[4px] w-full"
+                      } rounded-full transition-colors group-hover:bg-[var(--color-accent)] group-focus-visible:bg-[var(--color-accent)]`}
                       style={isActive ? { background: "var(--color-accent)" } : undefined}
                     />
                   </div>
@@ -933,26 +731,15 @@ export function CockpitCanvas({
             {isReordering && dropPreview && (
               <div
                 data-testid="drop-zone-ghost"
-                className="drop-zone-ghost pointer-events-none absolute z-20 flex items-center justify-center rounded-[10px]"
+                className="drop-zone-ghost drop-place"
                 style={{
                   left: dropPreview.rect.x,
                   top: dropPreview.rect.y,
                   width: dropPreview.rect.width,
                   height: dropPreview.rect.height,
-                  border: "2px dashed var(--color-accent)",
-                  background: "rgba(59, 130, 246, 0.14)",
                 }}
               >
-                <span
-                  className="rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium shadow-sm"
-                  style={{
-                    background: "var(--color-bg-surface)",
-                    border: "1px solid var(--color-accent)",
-                    color: "var(--color-text-primary)",
-                  }}
-                >
-                  {dropPreview.label}
-                </span>
+                {dropPreview.label}
               </div>
             )}
           </div>
@@ -964,60 +751,27 @@ export function CockpitCanvas({
           role="status"
           aria-live="polite"
           data-testid="pane-drag-ghost"
-          className="drag-ghost-enter pointer-events-none fixed z-50 flex max-w-[260px] flex-col gap-0.5 rounded-[8px] px-3 py-2 shadow-xl"
+          className="drag-ghost-enter drag-ghost"
           style={{
             left: Math.max(8, Math.min(dragPointer.x + 14, Math.max(8, window.innerWidth - 260))),
-            top: Math.max(8, Math.min(dragPointer.y + 14, Math.max(8, window.innerHeight - 64))),
-            background: "var(--color-bg-surface)",
-            border: "1px solid var(--color-accent)",
-            color: "var(--color-text-primary)",
+            top: Math.max(8, Math.min(dragPointer.y + 14, Math.max(8, window.innerHeight - 90))),
           }}
         >
-          <div className="flex items-center gap-1.5">
+          <span className="flex min-w-0 items-center gap-2 font-medium">
             <PaneKindIcon kind={draggingPane.kind} />
-            <span className="truncate text-[12.5px] font-medium">{draggingPane.title}</span>
-          </div>
-          <span className="text-[11px]" style={{ color: "var(--color-text-muted)" }}>
-            Drop on edge to split, center to swap
+            <span className="truncate">{draggingPane.title}</span>
           </span>
+          <small>Drop on an edge to split, in the middle to swap</small>
         </div>
       )}
     </main>
   );
 }
 
-function PaneHeaderIcon({
-  kind,
-  faviconUrl,
-}: {
-  kind: PaneKind;
-  faviconUrl: string | null;
-}) {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [faviconUrl]);
-
-  if (kind.type === "webpage" && faviconUrl && !imgFailed) {
-    return (
-      <img
-        src={faviconUrl}
-        alt=""
-        className="h-3.5 w-3.5 shrink-0 rounded-[2px] object-contain transition-opacity duration-150"
-        onError={() => setImgFailed(true)}
-      />
-    );
-  }
-
-  return <PaneKindIcon kind={kind} />;
-}
-
 function PaneContainer({
   pane,
   workspaceId,
-  webpageMeta,
-  onWebpageMetaChange,
+  sessions,
   focused,
   focusRequestSeq,
   theme,
@@ -1041,8 +795,7 @@ function PaneContainer({
 }: {
   pane: DesktopPane;
   workspaceId: string;
-  webpageMeta?: { title: string; faviconUrl: string | null };
-  onWebpageMetaChange?: (meta: { title: string; faviconUrl: string | null }) => void;
+  sessions: DesktopPane[];
   focused: boolean;
   focusRequestSeq: number;
   theme: "dark" | "light";
@@ -1065,36 +818,30 @@ function PaneContainer({
   style?: React.CSSProperties;
 }) {
   const shortcuts = useShortcutConfig();
-  const agentBrand = pane.kind.type === "agent" ? AGENT_BRAND[pane.kind.agent] : null;
+  const mark = useMark(pane);
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
-  const focusLabel = isFocusMode ? "Restore split" : "Focus pane";
+  const focusLabel = isFocusMode ? "Show all sessions" : "Show only this session";
   const isWebpage = pane.kind.type === "webpage";
-  const headerTitle = isWebpage && webpageMeta?.title ? webpageMeta.title : pane.title;
-  const headerFaviconUrl = isWebpage ? webpageMeta?.faviconUrl ?? null : null;
+  const isEditor = pane.kind.type === "editor";
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  // The tabs of a browser have icons of their own.
+  const icon = isWebpage ? <GripVertical size={14} aria-hidden="true" /> : <PaneKindIcon kind={pane.kind} />;
 
   return (
     <section
       aria-label={pane.title}
       data-pane-id={pane.id}
+      data-active={focused}
+      data-dragging={isDragging || undefined}
+      data-drop={isDropTarget || undefined}
       onMouseDown={onFocus}
-      style={{
-        ...style,
-        background: focused ? "var(--color-bg-surface)" : "var(--color-bg-surface-inactive)",
-        border: `1px solid ${
-          isDropTarget
-            ? "var(--color-accent)"
-            : focused
-              ? "var(--color-border-focus)"
-              : "var(--color-border-subtle)"
-        }`,
-        outline: isDropTarget ? "2px solid var(--color-accent)" : undefined,
-        outlineOffset: isDropTarget ? "-1px" : undefined,
-        opacity: isDragging ? 0.72 : 1,
-      }}
-      className={`pane-enter flex min-w-0 flex-col overflow-hidden rounded-[10px] ${className}`}
+      style={style}
+      className={`pane pane-enter ${className}`}
     >
       <div
         data-pane-header="true"
+        data-movable={canReorder || undefined}
+        className="pane-header"
         onContextMenu={(e) => {
           e.preventDefault();
           setHeaderMenu({ x: e.clientX, y: e.clientY });
@@ -1105,83 +852,57 @@ function PaneContainer({
           if (target?.closest("button, input, a")) return;
           onStartDrag(e.clientX, e.clientY);
         }}
-        className={`flex h-[34px] shrink-0 items-center justify-between gap-2 px-3 ${
-          canReorder ? "cursor-grab active:cursor-grabbing" : ""
-        }`}
-        style={{ borderBottom: "1px solid var(--color-border-subtle)" }}
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          {canReorder && (
-            <button
-              type="button"
-              aria-label={`Reorder ${pane.title}`}
-              title="Drag to rearrange pane, or press Arrow keys / Home"
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.stopPropagation();
-                onStartDrag(e.clientX, e.clientY);
-              }}
-              onKeyDown={(e) => {
-                if (onReorderKeyDown(e.key)) {
-                  e.preventDefault();
-                }
-              }}
-              className="flex min-h-[24px] min-w-[24px] shrink-0 cursor-grab items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--color-bg-hover)] active:cursor-grabbing"
-              style={{ color: "var(--color-text-muted)" }}
-            >
-              <GripVertical size={13} aria-hidden="true" />
-            </button>
-          )}
-          <PaneHeaderIcon kind={pane.kind} faviconUrl={headerFaviconUrl} />
-          <span
-            className="truncate text-[12.5px] font-medium"
-            title={headerTitle}
-            style={{
-              color: focused ? "var(--color-text-primary)" : "var(--color-text-secondary)",
-            }}
-          >
-            {headerTitle}
-          </span>
-          {agentBrand && (
-            <span
-              className="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium"
-              style={{ background: agentBrand.softBg, color: agentBrand.color }}
-            >
-              CLI
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1" style={{ color: "var(--color-text-muted)" }}>
+        {canReorder ? (
           <button
             type="button"
+            aria-label={`Reorder ${pane.title}`}
+            data-tip="Drag to move, or press the arrow keys"
+            className="pane-grip"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              onStartDrag(e.clientX, e.clientY);
+            }}
+            onKeyDown={(e) => {
+              if (onReorderKeyDown(e.key)) e.preventDefault();
+            }}
+          >
+            {icon}
+          </button>
+        ) : (
+          !isWebpage && <span className="pane-grip">{icon}</span>
+        )}
+        {!isWebpage && (
+          <span className="min-w-0 truncate" title={(pane.kind.type === "editor" && pane.kind.file_path) || pane.title}>
+            {pane.title}
+          </span>
+        )}
+        {mark !== "running" && <StatusMark status={mark} />}
+        <span ref={setPlace} className="pane-place" data-end={isEditor || undefined} />
+        <span className="pane-actions">
+          <IconButton
+            small
+            label={focusLabel}
+            shortcut={shortcutLabel(shortcuts, "focus-layout")}
             onClick={(e) => {
               e.stopPropagation();
               onToggleFocus();
             }}
-            aria-label={focusLabel}
-            title={withShortcut(focusLabel, shortcuts, "focus-layout")}
-            className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
-            {isFocusMode ? (
-              <Minimize2 size={13} aria-hidden="true" />
-            ) : (
-              <Maximize2 size={13} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
+            {isFocusMode ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+          </IconButton>
+          <IconButton
+            small
+            label={`Close ${pane.title}`}
             onClick={(e) => {
               e.stopPropagation();
               onClose();
             }}
-            aria-label={`Close ${pane.title}`}
-            title={`Close ${pane.title}`}
-            className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--color-bg-hover)] active:scale-[0.95]"
           >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
+            <X size={15} aria-hidden="true" />
+          </IconButton>
+        </span>
       </div>
 
       {headerMenu && (
@@ -1201,6 +922,7 @@ function PaneContainer({
           disableBodyPointerEvents ? "pointer-events-none" : ""
         }`}
       >
+        <HeaderPlace.Provider value={place}>
         {(pane.kind.type === "terminal" || pane.kind.type === "agent") && (
           <TerminalPane
             paneId={pane.id}
@@ -1230,6 +952,7 @@ function PaneContainer({
         {pane.kind.type === "system" && (
           <SystemView
             workspaceId={workspaceId}
+            panes={sessions}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onOpenUsage={onOpenUsage}
@@ -1243,9 +966,9 @@ function PaneContainer({
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onNavigate={onUpdateUrl}
-            onTabMetaChange={onWebpageMetaChange}
           />
         )}
+        </HeaderPlace.Provider>
       </div>
     </section>
   );

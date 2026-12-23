@@ -1,0 +1,97 @@
+/* The window around the panes: top bar, projects, sessions. Sizes come from the approved mockup. */
+
+.top-bar { position: relative; z-index: 20; display: flex; height: 46px; flex: none; align-items: center; gap: 4px; padding-right: 10px; }
+.top-bar-window { display: flex; width: 92px; flex: none; justify-content: center; }
+.top-bar-side { display: flex; min-width: 0; flex: 1; align-items: center; gap: 4px; }
+.top-bar-search {
+  display: flex;
+  width: min(400px, 34vw);
+  height: 32px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 9px 0 11px;
+  border-radius: 9px;
+  background: var(--color-list);
+  color: var(--color-faint);
+  transition: background-color 150ms ease;
+}
+.top-bar-search:hover { background: var(--color-selected); color: var(--color-soft); }
+
+.frame { display: grid; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / 92px minmax(0, 1fr); }
+.frame-body { display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
+
+.rail { display: flex; min-height: 0; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }
+.rail-projects { display: flex; width: 100%; min-height: 0; flex-direction: column; align-items: center; gap: 2px; overflow: hidden auto; padding-top: 2px; scrollbar-width: none; }
+.rail-projects::-webkit-scrollbar { display: none; }
+.rail-projects > li { position: relative; flex: none; }
+.rail-projects > li[data-drop]::before { position: absolute; right: 6px; left: 6px; height: 2px; border-radius: 1px; background: var(--color-accent); content: ""; }
+.rail-projects > li[data-drop="before"]::before { top: -2px; }
+.rail-projects > li[data-drop="after"]::before { bottom: -2px; }
+.rail-foot { width: 80px; margin-top: auto; flex: none; }
+
+.rail-project { --own: var(--own-dark, var(--color-ink)); width: 80px; padding: 6px 2px; border-radius: 12px; color: var(--color-soft); text-align: center; }
+html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
+.rail-project[data-dragging] { opacity: 0.45; }
+.rail-tile {
+  position: relative;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  margin: auto;
+  place-items: center;
+  border-radius: 13px;
+  background: var(--color-list);
+  color: var(--own);
+  transition: background-color 150ms ease, border-radius 200ms ease;
+}
+.rail-project:hover .rail-tile { background: var(--color-selected); }
+.rail-project[aria-current] { color: var(--color-ink); font-weight: 500; }
+.rail-project[aria-current] .rail-tile { border-radius: 21px; background: var(--own); color: var(--color-window); }
+.rail-project[data-asleep] { color: var(--color-faint); }
+.rail-project[data-asleep] .rail-tile { background: none; box-shadow: inset 0 0 0 1.5px var(--color-line-strong); color: var(--color-faint); }
+.rail-name { display: block; margin-top: 5px; font-size: 12px; line-height: 1.25; }
+.rail-name > span { display: block; white-space: nowrap; }
+.rail-mark { position: absolute; top: -6px; right: -7px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; background: var(--color-window); }
+.rail-loading { margin: 6px 0 20px; }
+
+.session-list { display: flex; width: 262px; flex: none; flex-direction: column; padding: 12px 10px; overflow-y: auto; }
+/* Room to scroll the last sessions out from under the cat. */
+.frame:has(.cat-corner[data-up]) .session-list { padding-bottom: 210px; }
+.session-list-head { display: flex; align-items: flex-start; gap: 2px; padding: 2px 0 10px 10px; }
+.session-list-head h1 { font-size: 18px; font-weight: 600; line-height: 1.25; }
+.session-list-head h1 button { max-width: 100%; border-radius: 4px; overflow-wrap: anywhere; text-align: left; }
+.session-list-branch { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--color-faint); font-size: 13px; }
+.session { position: relative; margin-bottom: 2px; border-radius: 10px; transition: background-color 150ms ease; }
+.session:hover { background: var(--color-pane); }
+.session[data-current] { background: var(--color-selected); }
+.session-open { display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 9px 34px 9px 10px; border-radius: 10px; color: var(--color-soft); text-align: left; }
+.session-open > svg { margin-top: 2px; }
+.session-title { display: block; overflow: hidden; color: var(--color-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.session-line { display: block; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.session-end { position: absolute; top: 6px; right: 5px; display: grid; width: 28px; height: 28px; place-items: center; pointer-events: none; }
+.session-end > * { grid-area: 1 / 1; }
+/* Closing takes the place of the mark only while it is pointed at or has the keyboard. */
+.session-end > .ui-icon-button { opacity: 0; pointer-events: auto; }
+.session:hover .ui-icon-button,
+.session-end > .ui-icon-button:focus-visible { opacity: 1; }
+.session:hover .ui-status,
+.session-end:focus-within > .ui-status { visibility: hidden; }
+.session[data-current] .ui-icon-button:hover { background: var(--color-pop-hover); }
+
+.project-card {
+  position: fixed;
+  z-index: 50;
+  width: 240px;
+  padding: 11px 13px;
+  border: 1px solid var(--color-pop-edge);
+  border-radius: 12px;
+  background: var(--color-pop);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+}
+.project-card strong { display: block; margin-bottom: 4px; font-weight: 600; overflow-wrap: anywhere; }
+.project-card p { display: flex; align-items: center; gap: 10px; padding: 4px 0; color: var(--color-soft); }
+
+.layout-drawing { display: grid; width: 42px; height: 28px; margin: 0 auto; grid-auto-rows: 1fr; gap: 2px; }
+.layout-drawing > span { border-radius: 2.5px; background: var(--color-faint); }
+.ui-menu-tile[aria-current] .layout-drawing > span { background: var(--color-ink); }

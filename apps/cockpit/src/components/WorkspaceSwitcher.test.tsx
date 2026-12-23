@@ -18,7 +18,6 @@ function mkWorkspace(id: string, name: string, paneCount = 1): DesktopWorkspace 
       kind: { type: "terminal", shell_id: null },
       cwd: null,
       running: false,
-      needs_attention: false,
     })),
   };
 }
@@ -41,7 +40,7 @@ describe("WorkspaceSwitcher", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("marks overlay with data-cockpit-overlay, shows asleep badge, and commits on click", () => {
+  it("marks overlay with data-cockpit-overlay, tells which is open and which asleep, and commits on click", () => {
     const onCommit = vi.fn();
     const onCancel = vi.fn();
     render(
@@ -58,10 +57,11 @@ describe("WorkspaceSwitcher", () => {
       />
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Switch workspace" });
+    const dialog = screen.getByRole("dialog", { name: "Switch project" });
     expect(dialog.getAttribute("data-cockpit-overlay")).toBe("true");
-    expect(screen.getByText("Current")).toBeTruthy();
-    expect(screen.getByText("Asleep")).toBeTruthy();
+    expect(dialog).toHaveTextContent("Keep holding Ctrl. Let go to switch.");
+    expect(screen.getByRole("option", { name: "Alpha, open now" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Beta, asleep" })).toBeInTheDocument();
 
     const options = screen.getAllByRole("option");
     expect(options[1].getAttribute("aria-selected")).toBe("true");

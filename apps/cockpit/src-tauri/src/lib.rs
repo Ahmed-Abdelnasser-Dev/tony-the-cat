@@ -1,5 +1,6 @@
 pub mod cockpit;
 pub mod external_url;
+pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
 pub mod browser_store;
@@ -62,6 +63,13 @@ pub struct AppState {
     pty_spawn_lock: Mutex<()>,
     pty: PtyRegistry,
     adapters: Arc<dyn HostAdapters>,
+    agent_status: Mutex<agent_status::StatusBook>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AgentStatusPayload {
+    pane_id: String,
+    status: Option<agent_status::AgentStatus>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +119,7 @@ pub struct EnsurePtyResult {
 
 #[tauri::command]
 fn ensure_pty_started(
+    app: AppHandle,
     pane_id: String,
     cols: u16,
     rows: u16,
@@ -183,6 +192,7 @@ fn ensure_pty_started(
             std::time::Instant::now(),
         );
     }
+    let _ = app.emit_to("main", "pane-started", serde_json::json!({ "pane_id": pane_id }));
     Ok(EnsurePtyResult {
         started: true,
         backlog_b64: String::new(),
@@ -194,6 +204,7 @@ fn ensure_pty_started(
 
 #[tauri::command]
 async fn pty_write(
+    app: AppHandle,
     pane_id: String,
     data_b64: String,
     state: State<'_, AppState>,
@@ -201,9 +212,22 @@ async fn pty_write(
 ) -> Result<(), String> {
     mem.note_interaction(&pane_id, std::time::Instant::now());
     let bytes = BASE64.decode(data_b64).map_err(|e| e.to_string())?;
+    // Any program can print a status. Enter in a plain shell shows that it was seen; agents take
+    // back their own.
+    let typed_in_shell = bytes.contains(&b'\r')
+        && state
+            .manager
+            .lock()
+            .is_ok_and(|m| matches!(m.pty_lifecycle_info(&pane_id), Some((false, _))));
     // Waits while the program is not reading its input, so it must not run on the main thread.
     let pty = state.pty.clone();
-    tauri::async_runtime::spawn_blocking(move || pty.write(&pane_id, &bytes))
+    tauri::async_runtime::spawn_blocking(move || {
+        // Before the write, which may start a program.
+        if typed_in_shell {
+            clear_typed_status(&app, &pane_id);
+        }
+        pty.write(&pane_id, &bytes)
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -222,7 +246,7 @@ fn pty_has_active_child(pane_id: String, state: State<'_, AppState>) -> Result<b
 #[tauri::command]
 async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String> {
     let (tx, rx) = oneshot::channel();
-    let mut dialog = app.dialog().file().set_title("Choose Workspace Folder");
+    let mut dialog = app.dialog().file().set_title("Choose a project folder");
     if let Some(home) = dirs::home_dir() {
         let prog = home.join("Programming");
         dialog = dialog.set_directory(if prog.is_dir() { prog } else { home });
@@ -328,6 +352,7 @@ fn remove_workspace(
     let _ = drafts.clear_workspace(&workspace_id);
     for pid in &pane_ids {
         state.pty.close(pid);
+        forget_agent_status(&app, pid);
         state.pty.forget_history(pid);
     }
     browser::close_for_panes(&app, pane_ids.clone());
@@ -430,6 +455,7 @@ fn close_pane(
         mgr.snapshot(&resolver)
     };
     state.pty.close(&pane_id);
+    forget_agent_status(&app, &pane_id);
     state.pty.forget_history(&pane_id);
     browser::close_for_panes(&app, vec![pane_id.clone()]);
     mem.forget_panes(std::slice::from_ref(&pane_id));
@@ -701,7 +727,7 @@ async fn park_workspace_idle(
     let (snapshot, panes_to_hide) = {
         let mut m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         let panes_to_hide: Vec<String> = ws.panes.iter().map(|p| p.id.clone()).collect();
         if m.active_workspace_id() == Some(workspace_id.as_str()) {
@@ -749,7 +775,7 @@ async fn deactivate_workspace(
     let (titles, ws_name, panes_to_hide) = {
         let m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         (
             ws.panes
@@ -878,10 +904,10 @@ async fn make_workspace_idle(
     let (titles, ws_name) = {
         let m = state.manager.lock().map_err(|e| e.to_string())?;
         let Some(ws) = m.workspaces().iter().find(|w| w.id == workspace_id) else {
-            return Err(format!("workspace not found: {workspace_id}"));
+            return Err(format!("project not found: {workspace_id}"));
         };
         if m.active_workspace_id() == Some(ws.id.as_str()) {
-            return Err("workspace is active".into());
+            return Err("this project is open".into());
         }
         (
             ws.panes
@@ -902,7 +928,7 @@ async fn make_workspace_idle(
         m.active_workspace_id().map(str::to_owned)
     };
     if active.as_deref() == Some(workspace_id.as_str()) {
-        return Err("workspace is active".into());
+        return Err("this project is open".into());
     }
     if !force && mem.keep_awake_workspaces().contains(&workspace_id) {
         return Ok(memory::usage::MakeIdleResult {
@@ -1125,6 +1151,79 @@ async fn memory_tick(app: &AppHandle, tick: u64, last_asleep: &mut Option<Vec<St
     }
 }
 
+/// Reads what an agent says about itself, answers its question, and tells the window.
+fn read_agent_status(app: &AppHandle, pane_id: &str, session: u64, data: &[u8]) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let seen = state
+        .agent_status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .read(pane_id, session, data);
+    if seen.answer {
+        // Writing can wait for the program, and this loop serves every Pane.
+        let (pty, pane_id) = (state.pty.clone(), pane_id.to_string());
+        tauri::async_runtime::spawn_blocking(move || pty.write(&pane_id, agent_status::ANSWER));
+    }
+    if seen.changed {
+        // The last words of a session that was just closed.
+        if state.pty.is_running(pane_id) {
+            tell_agent_status(app, pane_id);
+        } else {
+            forget_agent_status(app, pane_id);
+        }
+    }
+}
+
+/// Enter was pressed in the shell of `pane_id`. Looking for its programs is slow, so this is only
+/// done for a shell with a status.
+fn clear_typed_status(app: &AppHandle, pane_id: &str) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let book = || state.agent_status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if book().status(pane_id).is_none() {
+        return;
+    }
+    let idle = !state.pty.has_active_child(pane_id);
+    if book().clear_typed(pane_id, idle) {
+        tell_agent_status(app, pane_id);
+    }
+}
+
+fn tell_agent_status(app: &AppHandle, pane_id: &str) {
+    use agent_status::AgentStatus::{Blocked, Working};
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let status = state
+        .agent_status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .status(pane_id);
+    if let Some(mem) = app.try_state::<memory::MemoryManager>() {
+        mem.note_agent_active(pane_id, matches!(status, Some(Working | Blocked { .. })));
+    }
+    let _ = app.emit_to("main", "agent-status", AgentStatusPayload { pane_id: pane_id.to_string(), status });
+}
+
+/// The session in `pane_id` ended, was closed or went to sleep.
+pub(crate) fn forget_agent_status<R: tauri::Runtime>(app: &AppHandle<R>, pane_id: &str) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let had = state
+        .agent_status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .forget(pane_id);
+    if had {
+        let _ = app.emit_to("main", "agent-status", AgentStatusPayload { pane_id: pane_id.to_string(), status: None });
+    }
+}
+
+#[tauri::command]
+fn get_agent_statuses(state: State<'_, AppState>) -> std::collections::HashMap<String, agent_status::AgentStatus> {
+    state
+        .agent_status
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .all()
+}
+
 /// Sends a batch to the window. Idle Workspaces render nothing: their output is dropped here,
 /// because the PTY registry keeps a bounded backlog that the Pane replays when it remounts.
 fn emit_output(app: &AppHandle, batch: pty_batch::Batch) {
@@ -1165,6 +1264,7 @@ fn spawn_background_loops(app: AppHandle, mut pty_rx: mpsc::UnboundedReceiver<Pt
                     if let Some(mem) = pty_app.try_state::<memory::MemoryManager>() {
                         mem.note_output(&pane_id, now);
                     }
+                    read_agent_status(&pty_app, &pane_id, session, &data);
                     for batch in batcher.push(&pane_id, &data, session, end, now) {
                         emit_output(&pty_app, batch);
                     }
@@ -1182,6 +1282,7 @@ fn spawn_background_loops(app: AppHandle, mut pty_rx: mpsc::UnboundedReceiver<Pt
                             mgr.set_pane_running(&pane_id, false);
                         }
                     }
+                    forget_agent_status(&pty_app, &pane_id);
                     let _ = pty_app.emit_to("main", "pty-exit", PtyExitPayload { pane_id, code });
                 }
                 None => {}
@@ -1268,6 +1369,7 @@ pub fn run() {
             pty_spawn_lock: Mutex::new(()),
             pty,
             adapters,
+            agent_status: Mutex::default(),
         })
         .manage(Mutex::new(browser_store))
         .manage(memory::MemoryManager::new())
@@ -1303,6 +1405,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
             startup::take_startup_notice,
+            get_agent_statuses,
             ensure_pty_started,
             pty_write,
             pty_resize,

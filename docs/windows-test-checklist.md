@@ -62,12 +62,12 @@ Run this on the dual-boot Windows 11 against a CI-built artifact. Tick each item
   Notes:
 - [ ] Play a video with sound in one page, open five others and wait 40 seconds: the sound goes on.
   Notes:
-- [ ] Open the palette over a page and leave it open for a minute, then close it: the page is back at once and did not reload.
+- [ ] Open Search over a page and leave it open for a minute, then close it: the page is back at once and did not reload.
   Notes:
 
 ## Integrations
 
-- [ ] If Neovim or micro is installed, launching it from the integrations menu opens it in a visible console window.
+- [ ] If Neovim or micro is installed, launching it from "Open in another app" opens it in a visible console window.
   Notes:
 
 ## Large pastes and safe saving
@@ -89,9 +89,9 @@ Have three **Workspaces**, one with a Webpage **Pane**. Click inside the page be
   Notes:
 - [ ] Ctrl+Tab also works while a page is still loading, on a page that failed to load, and on a page that was put to sleep and opened again.
   Notes:
-- [ ] Click the title bar, top bar, sidebar and status bar in turn. Each time the **Pane** border loses its highlight, Ctrl+K opens the palette, and Esc then returns to the page.
+- [ ] Click the top bar, the projects and the list in turn. Each time Ctrl+K opens Search, and Esc then returns to the page.
   Notes:
-- [ ] In an agent **Pane**, Ctrl+K and Ctrl+B reach the agent. Ctrl+Shift+P opens the palette.
+- [ ] In an agent **Pane**, Ctrl+K and Ctrl+B reach the agent. Ctrl+Shift+P opens Search.
   Notes:
 - [ ] In Settings, change a shortcut, use it from inside a page, turn all shortcuts off, then reset them.
   Notes:
@@ -109,6 +109,21 @@ Have three **Workspaces**, one with a Webpage **Pane**. Click inside the page be
 - [ ] Select text in PowerShell and press Ctrl+C: it is copied and the selection clears. Pressing Ctrl+C again interrupts.
   Notes:
 - [ ] Right-click in a terminal, an agent, the editor, the address field, a file, a **Workspace** and a web page: each shows its own menu, and Copy and Paste work.
+  Notes:
+
+## Look and cat
+
+- [ ] In both themes, text is sharp and easy to read in the rail, the list, a terminal, Settings and Usage, also with display scaling at 150%.
+  Notes:
+- [ ] Make the window as small as it goes: every button in the top bar, **+** and the cat can still be reached.
+  Notes:
+- [ ] The taskbar, the Start menu and Alt+Tab show the brown cat.
+  Notes:
+- [ ] Start Claude Code in one project, switch to another, and let it ask for permission: the cat says who asks, and clicking takes you there. The mark goes away once you answer.
+  Notes:
+- [ ] A web page fills its session exactly, and moves out of the way of every menu, window and message.
+  Notes:
+- [ ] Choose each cat in Settings, close Tony and start it again: your choice is still there.
   Notes:
 
 ## Portable

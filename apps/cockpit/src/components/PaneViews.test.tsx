@@ -69,7 +69,7 @@ describe("PaneViews", () => {
 
     expect(screen.getByRole("button", { name: "Parent folder" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refresh folder" })).toBeInTheDocument();
-    expect(await screen.findByText("Empty folder")).toBeInTheDocument();
+    expect(await screen.findByText("This folder is empty.")).toBeInTheDocument();
   });
 
   it("FileExplorerView ignores a slow listing of a folder the user already left", async () => {
@@ -121,8 +121,10 @@ describe("PaneViews", () => {
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: false });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       expect(await screen.findByDisplayValue("b")).toBeInTheDocument();
-      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      // One text beside the Save button: there is room for no more in a narrow session.
       expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
+      expect(screen.queryByText("Unsaved")).toBeNull();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
       expect(api.draftLoad).toHaveBeenCalledWith("ws1", "/tmp/n.md");
     });
 
@@ -249,17 +251,17 @@ describe("PaneViews", () => {
       expect(api.draftClear).not.toHaveBeenCalled();
 
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v3" });
-      await user.click(screen.getByRole("button", { name: "Overwrite" }));
+      await user.click(screen.getByRole("button", { name: "Keep mine" }));
       expect(api.writeTextFile).toHaveBeenLastCalledWith("/tmp/n.md", "mine", "lf", null);
       await screen.findByText("Changes saved");
-      expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
     });
 
     it("can reload the changed file instead", async () => {
       const user = userEvent.setup();
       const editor = await openWithConflict();
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("agent edit", { version: "v9" }));
-      await user.click(screen.getByRole("button", { name: "Reload" }));
+      await user.click(screen.getByRole("button", { name: "Load the new file" }));
       await waitFor(() => expect(editor).toHaveValue("agent edit"));
       expect(screen.queryByText("Unsaved")).toBeNull();
       expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md");
@@ -269,10 +271,10 @@ describe("PaneViews", () => {
       const user = userEvent.setup();
       const editor = await openWithConflict();
       vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
-      await user.click(screen.getByRole("button", { name: "Reload" }));
+      await user.click(screen.getByRole("button", { name: "Load the new file" }));
       await screen.findByText("No such file");
       expect(editor).toHaveValue("mine");
-      expect(screen.getByRole("button", { name: "Overwrite" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
     });
 
     it("asks before the first save of a restored draft whose file changed", async () => {
@@ -280,7 +282,7 @@ describe("PaneViews", () => {
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
       const editor = openEditor();
       await waitFor(() => expect(editor).toHaveValue("mine"));
-      expect(screen.getByRole("button", { name: "Overwrite" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
       ctrlS(editor);
       expect(api.writeTextFile).not.toHaveBeenCalled();
       // The draft must keep saying that it started from an older version.
@@ -296,10 +298,10 @@ describe("PaneViews", () => {
       const editor = openEditor();
       await waitFor(() => expect(editor).toHaveValue("mine"));
       expect(screen.getByText("No such file")).toBeInTheDocument();
-      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
 
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
-      await user.click(screen.getByRole("button", { name: "Overwrite" }));
+      await user.click(screen.getByRole("button", { name: "Keep mine" }));
       expect(api.writeTextFile).toHaveBeenCalledWith("/tmp/n.md", "mine", "lf", null);
       await waitFor(() => expect(screen.queryByText("No such file")).toBeNull());
     });
@@ -309,7 +311,7 @@ describe("PaneViews", () => {
       const editor = openEditor();
       await screen.findByText("No such file");
       expect(editor).toHaveAttribute("readonly");
-      expect(screen.queryByRole("button", { name: "Overwrite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
     });
 
     it("warns that saving unifies mixed line endings", async () => {
@@ -374,6 +376,7 @@ describe("PaneViews", () => {
           tabs_live: 0,
           tabs_asleep: 0,
         },
+        { id: `${id}-f`, title: `${name.toLowerCase()}-files`, kind: "files", state: "live", bytes: 0, processes: [], tabs_live: 0, tabs_asleep: 0 },
       ],
     });
     vi.mocked(api.getTonyUsage).mockResolvedValue({
@@ -397,10 +400,42 @@ describe("PaneViews", () => {
     vi.spyOn(api, "getTelemetry").mockResolvedValue(telemetry);
     render(<SystemView workspaceId="ws-2" onOpenUsage={onOpenUsage} />);
     expect(await screen.findByLabelText("Whole PC usage")).toBeInTheDocument();
-    expect(await screen.findByText("Bravo")).toBeInTheDocument();
-    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(await screen.findByText("bravo-shell")).toBeInTheDocument();
+    expect(screen.queryByText("alpha-shell")).not.toBeInTheDocument();
+    // Files live in the app itself and have no memory of their own.
+    expect(screen.getByText("bravo-files").parentElement).toHaveTextContent(/^bravo-files$/);
+    // Only what is measured: no graphics card here, so no number for it.
+    expect(screen.getAllByRole("meter").map((m) => m.getAttribute("aria-label"))).toEqual(["Processor", "Memory"]);
     await userEvent.click(screen.getByRole("button", { name: "Open Tony usage" }));
     expect(onOpenUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("the system pane starts and stops containers", async () => {
+    const container = { id: "c1", name: "shop-db", image: "postgres", status: "Up", state: "running", ports: "" };
+    const at = (state: string) =>
+      ({
+        cpu_percent: 1, ram_used_bytes: 1, ram_total_bytes: 2, gpu: { status: "unavailable" },
+        net_rx_bytes_per_sec: 0, net_tx_bytes_per_sec: 0, top_processes: [],
+        docker: { status: "available", running_count: 1, containers: [{ ...container, state }] },
+      }) as unknown as TelemetrySnapshot;
+    vi.spyOn(api, "getTelemetry").mockResolvedValue(at("running"));
+    const stop = vi.spyOn(api, "stopContainer").mockResolvedValue(at("exited"));
+    render(<SystemView workspaceId="ws-2" onOpenUsage={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Stop shop-db" }));
+    expect(stop).toHaveBeenCalledWith("c1");
+    expect(await screen.findByRole("button", { name: "Start shop-db" })).toBeInTheDocument();
+  });
+
+  it("the path starts at the project, and is whole outside of it", async () => {
+    vi.mocked(api.listDirEntries).mockResolvedValue([
+      { name: "src", path: "/home/me/shop/src", is_dir: true, size_bytes: 0 },
+    ]);
+    render(<FileExplorerView rootDir="/home/me/shop" onOpenFile={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "src" }));
+    expect(screen.getByLabelText("Folder")).toHaveTextContent("shop / src");
+    await userEvent.click(screen.getByRole("button", { name: "Parent folder" }));
+    await userEvent.click(screen.getByRole("button", { name: "Parent folder" }));
+    expect(screen.getByLabelText("Folder")).toHaveTextContent("/home/me");
   });
 
   describe("WebpageView (native browser webview)", () => {
@@ -534,7 +569,7 @@ describe("PaneViews", () => {
       const user = userEvent.setup();
       render(<WebpageView paneId="pane-7" initialUrl="http://localhost:5173" />);
 
-      const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+      const urlInput = screen.getByRole("textbox", { name: "Address" });
       await user.clear(urlInput);
       await user.type(urlInput, "javascript:alert(1){Enter}");
 
@@ -556,7 +591,7 @@ describe("PaneViews", () => {
       await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
       const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
-      const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+      const urlInput = screen.getByRole("textbox", { name: "Address" });
       await user.clear(urlInput);
       await user.type(urlInput, "github.com{Enter}");
       expect(api.browserNavigate).toHaveBeenCalledWith("pane-7", tabId, "https://github.com");
@@ -581,7 +616,8 @@ describe("PaneViews", () => {
       await user.click(screen.getByRole("button", { name: "Reload page" }));
       expect(api.browserReload).toHaveBeenCalledWith("pane-7", tabId);
 
-      await user.click(screen.getByRole("button", { name: "Open in external browser" }));
+      await user.click(screen.getByRole("button", { name: "Page tools" }));
+      await user.click(screen.getByRole("menuitem", { name: "Open in your browser" }));
       expect(api.openExternalUrl).toHaveBeenCalledWith("https://github.com");
     });
 
@@ -607,7 +643,7 @@ describe("PaneViews", () => {
           progress: 1,
         })
       );
-      expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("http://localhost:5173");
+      expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://localhost:5173");
 
       act(() =>
         emit!({
@@ -620,7 +656,7 @@ describe("PaneViews", () => {
           progress: 1,
         })
       );
-      expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue(
+      expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue(
         "http://localhost:5173/about"
       );
     });

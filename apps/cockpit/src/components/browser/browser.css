@@ -1,0 +1,50 @@
+.browser { display: flex; height: 100%; flex-direction: column; overflow: hidden; }
+
+.browser-tabs { display: flex; min-width: 0; align-items: center; gap: 2px; }
+.browser-tabs [role="tablist"] { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.browser-tab { display: flex; min-width: 92px; max-width: 190px; height: 30px; flex: 0 1 auto; align-items: center; padding-right: 4px; border-radius: 8px; color: var(--color-soft); font-weight: 400; }
+.browser-tab:hover,
+.browser-tab[data-active] { background: var(--color-selected); }
+.browser-tab[data-active] { color: var(--color-ink); font-weight: 500; }
+.browser-tab[data-asleep] { opacity: 0.6; }
+.browser-tab [role="tab"] { display: flex; min-width: 0; height: 100%; flex: 1; align-items: center; gap: 8px; padding: 0 4px 0 10px; border-radius: 8px; }
+.browser-tab-failed { color: var(--color-bad); }
+.browser-tab-close { display: grid; width: 22px; height: 22px; flex: none; place-items: center; border-radius: 6px; }
+.browser-tab-close:hover { background: var(--color-pop-hover); }
+
+.browser-bar { display: flex; flex: none; align-items: center; gap: 2px; padding: 4px 8px 2px; }
+.browser-address { position: relative; display: flex; height: 32px; min-width: 0; flex: 1; align-items: center; gap: 2px; margin: 0 5px; padding: 0 2px 0 11px; border: 1px solid transparent; border-radius: 9px; background: var(--color-input); color: var(--color-soft); }
+.pane:not([data-active="true"]) .browser-address { background: var(--color-list); }
+.browser-address:focus-within { border-color: var(--color-accent); }
+.browser-address[data-invalid] { border-color: var(--color-bad); }
+.browser-address input { min-width: 0; flex: 1; background: transparent; color: var(--color-ink); outline: none; user-select: text; }
+.browser-address input::placeholder { color: var(--color-faint); opacity: 1; }
+.browser-zoom { height: 28px; padding: 0 8px; border-radius: 8px; background: var(--color-selected); font-size: 13px; font-variant-numeric: tabular-nums; }
+.browser-zoom-row { display: flex; align-items: center; min-height: 34px; padding: 0 2px 0 9px; }
+.browser-zoom-row > [aria-live] { width: 44px; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+
+.browser-history { position: absolute; z-index: 40; top: calc(100% + 5px); right: 0; left: 0; max-width: none; max-height: 340px; }
+.browser-history-row { display: flex; align-items: center; padding-right: 4px; border-radius: 7px; }
+.browser-history-row:hover,
+.browser-history-row[data-highlighted] { background: var(--color-pop-hover); }
+.browser-history-row [role="menuitem"] { display: flex; min-width: 0; flex: 1; align-items: center; gap: 10px; padding: 5px 9px; text-align: left; }
+
+.browser-find input { min-width: 0; flex: 1; background: transparent; color: var(--color-ink); outline: none; user-select: text; }
+
+.browser-progress { height: 2px; flex: none; margin: 2px 8px; overflow: hidden; border-radius: 1px; }
+.browser-progress > div { height: 100%; border-radius: 1px; background: var(--color-accent); transition: width 150ms ease-out; }
+
+.browser-page { position: relative; min-height: 0; flex: 1; overflow: hidden; }
+/* Pages are drawn square by the system; the space keeps them clear of the round corners. */
+.browser-page[data-inset] { margin: 0 8px 8px; }
+.browser-wait { display: grid; height: 100%; place-content: center; justify-items: center; gap: 6px; padding: 24px; color: var(--color-soft); }
+.browser-wait small { color: var(--color-faint); font-size: 13px; }
+
+.browser-start { width: 100%; max-width: 520px; max-height: 100%; margin: 0 auto; padding: clamp(12px, 12%, 72px) 16px 16px; overflow-y: auto; }
+.browser-start > div { margin-top: 14px; }
+.browser-start-field { height: 44px; font-size: 16px; }
+
+.browser-error { display: grid; height: 100%; place-items: safe center; overflow-y: auto; padding: 16px; }
+.browser-error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.browser-error-switch { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--color-soft); }
+.browser-error small { margin-top: 10px; max-width: 400px; overflow-wrap: anywhere; }

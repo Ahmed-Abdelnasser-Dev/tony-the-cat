@@ -23,13 +23,22 @@ export type PaneKind =
   | { type: "system" }
   | { type: "webpage"; url: string };
 
+/** What an agent says about itself. */
+export type AgentStatus =
+  | { state: "working" | "done" | "idle" }
+  | { state: "blocked"; message?: string | null };
+
+export interface AgentStatusPayload {
+  pane_id: string;
+  status: AgentStatus | null;
+}
+
 export interface DesktopPane {
   id: string;
   title: string;
   kind: PaneKind;
   cwd: string | null;
   running: boolean;
-  needs_attention: boolean;
   agent_session_id?: string | null;
 }
 
@@ -72,6 +81,8 @@ export interface BootstrapSnapshot {
   workspaces: DesktopWorkspace[];
   active_workspace_id: string | null;
   available_shells: ShellOption[];
+  /** Agents found on this computer. */
+  available_agents?: AgentKind[];
   suggested_folders: FolderSuggestion[];
   integrations: IntegrationItem[];
 }
@@ -493,6 +504,16 @@ export const api = {
     listen<BrowserFindResultPayload>("browser-find-result", (event) => handler(event.payload)),
   onBrowserTabSlept: (handler: (payload: BrowserTabRef) => void): Promise<UnlistenFn> =>
     listen<BrowserTabRef>("browser-tab-slept", (event) => handler(event.payload)),
+  getAgentStatuses: () => invoke<Record<string, AgentStatus>>("get_agent_statuses"),
+  onAgentStatus: (handler: (payload: AgentStatusPayload) => void): Promise<UnlistenFn> =>
+    listen<AgentStatusPayload>("agent-status", (event) => handler(event.payload)),
+  onPtyExit: (
+    handler: (payload: { pane_id: string; code: number | null }) => void
+  ): Promise<UnlistenFn> =>
+    listen<{ pane_id: string; code: number | null }>("pty-exit", (event) => handler(event.payload)),
+  /** The Pane's program started, for the first time or again. */
+  onPaneStarted: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
+    listen<PaneSleptPayload>("pane-started", (event) => handler(event.payload)),
   onPaneSlept: (handler: (payload: PaneSleptPayload) => void): Promise<UnlistenFn> =>
     listen<PaneSleptPayload>("pane-slept", (event) => handler(event.payload)),
   onMemoryState: (handler: (payload: MemoryStatePayload) => void): Promise<UnlistenFn> =>

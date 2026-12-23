@@ -30,6 +30,8 @@ struct Tracked {
     audio: bool,
     /// A page that holds typed text, or did not say that it holds none.
     unsaved: bool,
+    /// The agent says that it works or waits for an answer.
+    agent_active: bool,
     pinned: bool,
     last_output: Option<Instant>,
     last_interaction: Option<Instant>,
@@ -99,6 +101,7 @@ impl MemoryManager {
             woken_at: None,
             audio: false,
             unsaved: false,
+            agent_active: false,
             pinned: false,
             last_output: None,
             last_interaction: None,
@@ -222,6 +225,7 @@ impl MemoryManager {
             woken_at: None,
             audio: false,
             unsaved: false,
+            agent_active: false,
             pinned,
             last_output: None,
             last_interaction: None,
@@ -233,6 +237,7 @@ impl MemoryManager {
         t.kind = kind;
         t.state = LifecycleState::Awake;
         t.pinned = pinned;
+        t.agent_active = false;
         // A fresh start counts as activity so a just-opened Pane is not instantly idle.
         t.last_interaction = Some(now);
     }
@@ -269,6 +274,15 @@ impl MemoryManager {
         for (id, t) in self.lock().iter_mut() {
             if id.sub_id.is_none() && id.pane_id == pane_id {
                 t.last_output = Some(now);
+            }
+        }
+    }
+
+    /// What the agent in `pane_id` says about itself: working or asking counts as busy.
+    pub fn note_agent_active(&self, pane_id: &str, active: bool) {
+        for (id, t) in self.lock().iter_mut() {
+            if id.sub_id.is_none() && id.pane_id == pane_id {
+                t.agent_active = active;
             }
         }
     }
@@ -400,9 +414,10 @@ impl MemoryManager {
                     signals.hidden_since = inactive_since.get(&id.workspace_id).copied();
                     signals.last_output = t.last_output;
                     signals.last_interaction = t.last_interaction;
-                    signals.busy = t
-                        .last_output
-                        .is_some_and(|o| now.saturating_duration_since(o) < BUSY_WINDOW);
+                    signals.busy = t.agent_active
+                        || t
+                            .last_output
+                            .is_some_and(|o| now.saturating_duration_since(o) < BUSY_WINDOW);
                     signals.pinned = t.pinned;
                     signals.measured_bytes = t.measured_bytes;
                 }
@@ -515,6 +530,7 @@ fn sleep_pty<R: Runtime>(
     mem.note_state(&snapshot.id, LifecycleState::Asleep);
     // A process that had already exited is marked Asleep silently: nothing was slept.
     if closed {
+        crate::forget_agent_status(app, pane_id);
         let _ = app.emit(
             "pane-slept",
             PaneSleptPayload {
@@ -744,6 +760,36 @@ mod tests {
         let s = m.snapshot(Some("a"), t0 + Duration::from_secs(10));
         assert!(s[0].signals.visible);
         assert_eq!(s[0].signals.hidden_since, None);
+    }
+
+    #[test]
+    fn a_working_or_asking_agent_is_busy() {
+        use super::super::policy::{decide, Policy};
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        m.note_workspace_switch("a", t0);
+        start(&m, &pid("a", "p"), ResourceKind::Agent, false, t0);
+        m.note_workspace_switch("b", t0);
+        let now = t0 + Duration::from_secs(10 * 3600);
+        assert!(!decide(&Policy::default(), &m.snapshot(Some("b"), now), now).is_empty());
+        m.note_agent_active("p", true);
+        assert!(m.snapshot(Some("b"), now)[0].signals.busy);
+        assert!(decide(&Policy::default(), &m.snapshot(Some("b"), now), now).is_empty());
+        m.note_agent_active("p", false);
+        assert!(!m.snapshot(Some("b"), now)[0].signals.busy);
+    }
+
+    #[test]
+    fn an_agent_that_starts_again_is_not_active_until_it_says_so() {
+        let m = MemoryManager::new();
+        let t0 = Instant::now();
+        let id = pid("a", "p");
+        start(&m, &id, ResourceKind::Agent, false, t0);
+        m.note_agent_active("p", true);
+        m.note_state(&id, LifecycleState::Asleep);
+        let now = t0 + min(90);
+        start(&m, &id, ResourceKind::Agent, false, now);
+        assert!(!m.snapshot(Some("a"), now)[0].signals.busy);
     }
 
     #[test]

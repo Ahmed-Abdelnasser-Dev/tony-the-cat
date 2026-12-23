@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebpageView } from "./BrowserPane";
+import { DEFAULT_BROWSER_HOME_URL } from "../lib/browserUrl";
 import {
   api,
   type BrowserFindResultPayload,
@@ -124,7 +125,7 @@ describe("BrowserPane", () => {
     cleanup();
   });
 
-  it("supports collapsible tabs, creating a new tab, switching tabs, and last-tab reset to the default home page", async () => {
+  it("opens, switches and closes tabs; a new tab and the last closed one show the start page", async () => {
     const user = userEvent.setup();
     vi.mocked(api.browserGetState).mockResolvedValueOnce({
       panes: {},
@@ -154,7 +155,7 @@ describe("BrowserPane", () => {
       },
     });
 
-    const { container } = render(
+    render(
       <WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />
     );
 
@@ -168,33 +169,17 @@ describe("BrowserPane", () => {
     );
     const firstTabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
-    const strip = container.querySelector(".browser-tab-strip");
-    expect(strip).toHaveAttribute("data-open", "true");
     expect(screen.getAllByRole("tab")).toHaveLength(1);
 
     // Open second tab via "+"
     await user.click(screen.getByRole("button", { name: "New tab" }));
     expect(screen.getAllByRole("tab")).toHaveLength(2);
-    // New tabs open the default home page, never a localhost dev server.
-    await waitFor(() =>
-      expect(api.browserShow).toHaveBeenLastCalledWith(
-        "pane-1",
-        expect.not.stringMatching(new RegExp(`^${firstTabId}$`)),
-        "https://duckduckgo.com",
-        expect.any(Object)
-      )
-    );
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /Vite/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /react hooks/ })).toBeInTheDocument();
+    expect(api.browserShow).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId, false));
-
-    // Collapse tab strip
-    await user.click(screen.getByRole("button", { name: "Collapse tabs" }));
-    expect(strip).toHaveAttribute("data-open", "false");
-    const showTabsBtn = screen.getByRole("button", { name: "Show tabs" });
-    expect(showTabsBtn).toHaveTextContent("2 tabs");
-
-    // Re-expand tab strip
-    await user.click(showTabsBtn);
-    expect(strip).toHaveAttribute("data-open", "true");
 
     // Switch back to first tab
     const tabs = screen.getAllByRole("tab");
@@ -215,13 +200,13 @@ describe("BrowserPane", () => {
     expect(api.browserCloseTab).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("tab")).toHaveLength(1);
 
-    // Close the last remaining tab -> resets to Quick-Jump New Tab and hides native webview
+    // Close the last remaining tab -> resets to the start page and hides the page
     vi.mocked(api.browserHide).mockClear();
     await user.click(screen.getByRole("button", { name: /^Close tab /i }));
     expect(api.browserCloseTab).toHaveBeenCalledWith("pane-1", firstTabId);
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", firstTabId, false));
     expect(screen.getAllByRole("tab")).toHaveLength(1);
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://duckduckgo.com");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("");
   });
 
   it("opens and activates a new tab when browser-new-tab-requested fires for this pane", async () => {
@@ -257,7 +242,7 @@ describe("BrowserPane", () => {
         expect.any(Object)
       )
     );
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://tauri.app/docs");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("https://tauri.app/docs");
   });
 
   it("morphs Reload/Stop and drives Back/Forward disabled states from navigation events", async () => {
@@ -320,32 +305,74 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
     const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
-    await user.click(screen.getByRole("button", { name: "Copy URL" }));
+    await user.click(screen.getByRole("button", { name: "Copy address" }));
     expect(writeText).toHaveBeenCalledWith("https://example.com");
     expect(await screen.findByText("Copied")).toBeInTheDocument();
     writeText.mockRejectedValueOnce(new Error("busy"));
-    await user.click(screen.getByRole("button", { name: "Copied URL" }));
+    await user.click(screen.getByRole("button", { name: "Copied" }));
     expect(await screen.findByText("Copy failed")).toBeInTheDocument();
     expect(screen.queryByText("Copied")).not.toBeInTheDocument();
 
-    const zoomIn = screen.getByRole("button", { name: "Zoom in" });
-    const zoomOut = screen.getByRole("button", { name: "Zoom out" });
-    const zoomReset = screen.getByRole("button", { name: "Reset zoom" });
-
-    await user.click(zoomIn);
+    const tools = screen.getByRole("button", { name: "Page tools" });
+    expect(screen.queryByRole("button", { name: /^Zoom/ })).not.toBeInTheDocument();
+    await user.click(tools);
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(api.browserSetZoom).toHaveBeenLastCalledWith("pane-1", tabId, 1.1);
-    expect(zoomReset).toHaveTextContent("110%");
+    expect(screen.getByRole("menu", { name: "Page tools" })).toHaveTextContent("110%");
+    await user.keyboard("{Escape}");
 
-    await user.click(zoomReset);
+    // While the page is not at its own size, the bar says so.
+    await user.click(screen.getByRole("button", { name: "Zoom 110%, back to 100%" }));
     expect(api.browserSetZoom).toHaveBeenLastCalledWith("pane-1", tabId, 1);
-    expect(zoomReset).toHaveTextContent("100%");
+    expect(screen.queryByRole("button", { name: /^Zoom/ })).not.toBeInTheDocument();
 
-    // Step down to min clamp (0.5)
-    for (let i = 0; i < 7; i += 1) {
-      await user.click(zoomOut);
-    }
+    await user.click(tools);
+    for (let i = 0; i < 5; i += 1) await user.click(screen.getByRole("button", { name: "Zoom out" }));
     expect(api.browserSetZoom).toHaveBeenLastCalledWith("pane-1", tabId, 0.5);
-    expect(zoomReset).toHaveTextContent("50%");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeDisabled();
+  });
+
+  it("the start page lists what is running on this computer", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.browserProbeLocal).mockImplementation(async (url) => url.includes(":3000") || url.includes(":4321"));
+    vi.mocked(api.browserGetState).mockResolvedValue({
+      panes: {},
+      history_by_workspace: {
+        "ws-1": [
+          { id: "h", kind: "url", query_or_url: "http://localhost:4321/cart", resolved_url: "http://localhost:4321/cart",
+            title: "Corner Shop", favicon_url: null, last_visited_ms: 1, visit_count: 1 },
+        ],
+      },
+    });
+    render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl={DEFAULT_BROWSER_HOME_URL} />);
+    const running = await screen.findByRole("group", { name: "Running on this computer" });
+    await waitFor(() => expect(within(running).getAllByRole("button")).toHaveLength(2));
+    expect(running).not.toHaveTextContent("5173");
+    expect(within(running).getByRole("button", { name: /Corner Shop.*localhost:4321/ })).toBeInTheDocument();
+    await user.click(within(running).getByRole("button", { name: /localhost:3000/ }));
+    await waitFor(() =>
+      expect(api.browserShow).toHaveBeenCalledWith("pane-1", "tab-1", "http://localhost:3000", expect.any(Object))
+    );
+    vi.mocked(api.browserProbeLocal).mockResolvedValue(false);
+  });
+
+  it("Ctrl+T while typing an address leaves nothing of it behind", async () => {
+    const user = userEvent.setup();
+    render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
+    await user.click(screen.getByRole("textbox", { name: "Address" }));
+    await user.keyboard("{Control>}t{/Control}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole("tab")[0]);
+    expect(screen.queryByRole("button", { name: "Clear address" })).not.toBeInTheDocument();
+  });
+
+  it("typing on the start page and Enter goes there", async () => {
+    const user = userEvent.setup();
+    render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="" />);
+    await user.type(screen.getByRole("textbox", { name: "Address" }), "localhost:5173{Enter}");
+    await waitFor(() =>
+      expect(api.browserShow).toHaveBeenCalledWith("pane-1", "tab-1", "http://localhost:5173", expect.any(Object))
+    );
   });
 
   it("opens Find-in-Page strip, displays match count, and closes on Escape", async () => {
@@ -355,7 +382,8 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
     const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
-    await user.click(screen.getByRole("button", { name: "Toggle find in page" }));
+    await user.click(screen.getByRole("button", { name: "Page tools" }));
+    await user.click(screen.getByRole("menuitem", { name: /Find in page/ }));
     const findInput = screen.getByRole("textbox", { name: "Find in page" });
     await user.type(findInput, "hello");
     expect(api.browserFind).toHaveBeenLastCalledWith("pane-1", tabId, "hello", true, false);
@@ -368,7 +396,7 @@ describe("BrowserPane", () => {
         total_matches: 5,
       });
     });
-    expect(screen.getByText("2 / 5")).toBeInTheDocument();
+    expect(screen.getByText("2 of 5")).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     expect(api.browserClearFind).toHaveBeenCalledWith("pane-1", tabId);
@@ -394,11 +422,14 @@ describe("BrowserPane", () => {
     });
 
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
-    expect(screen.getByText(/Dev server isn't responding at localhost:5173/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is running at localhost:5173/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Tony, something went wrong" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open in your browser" }));
+    expect(api.openExternalUrl).toHaveBeenCalledWith("http://localhost:5173");
 
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const autoRetryBtn = screen.getByRole("switch", { name: /Auto-retry/i });
+    const autoRetryBtn = screen.getByRole("switch", { name: /Keep trying/i });
     fireEvent.click(autoRetryBtn);
     expect(autoRetryBtn).toHaveAttribute("aria-checked", "true");
 
@@ -413,10 +444,33 @@ describe("BrowserPane", () => {
       await vi.advanceTimersByTimeAsync(2100);
     });
     await waitFor(() =>
-      expect(screen.queryByText(/Dev server isn't responding/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Nothing is running at/i)).not.toBeInTheDocument()
     );
     expect(api.browserNavigate).toHaveBeenCalledWith("pane-1", tabId, "http://localhost:5173");
     expect(api.browserReload).not.toHaveBeenCalled();
+  });
+
+  it("tries a failed page again when its project comes back, instead of showing it blank", async () => {
+    const view = <WebpageView workspaceId="ws-1" paneId="pane-back" initialUrl="http://localhost:5173" />;
+    const first = render(view);
+    await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+    act(() =>
+      errHandler!({ pane_id: "pane-back", tab_id: "tab-1", url: "http://localhost:5173", category: "connection_refused", code: "", message: "" })
+    );
+    expect(api.browserNavigate).not.toHaveBeenCalled();
+    first.unmount();
+
+    const second = render(view);
+    await waitFor(() => expect(api.browserNavigate).toHaveBeenCalledWith("pane-back", "tab-1", "http://localhost:5173"));
+    second.unmount();
+    vi.mocked(api.browserNavigate).mockClear();
+    vi.mocked(api.browserShow).mockClear();
+
+    // It loaded this time, so the next return leaves it as it is.
+    render(view);
+    await waitFor(() => expect(api.browserShow).toHaveBeenCalled());
+    await act(async () => {});
+    expect(api.browserNavigate).not.toHaveBeenCalled();
   });
 
   it("ignores empty payload.url in browser-navigated and preserves existing tab URL and input value", async () => {
@@ -437,7 +491,7 @@ describe("BrowserPane", () => {
       });
     });
 
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue(
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue(
       "https://example.com/start"
     );
     expect(screen.getByRole("tab")).toHaveTextContent("example.com");
@@ -462,7 +516,7 @@ describe("BrowserPane", () => {
       });
     });
 
-    const retryBtn = await screen.findByRole("button", { name: "Retry" });
+    const retryBtn = await screen.findByRole("button", { name: "Try again" });
     await user.click(retryBtn);
 
     expect(api.browserNavigate).toHaveBeenCalledWith(
@@ -471,8 +525,8 @@ describe("BrowserPane", () => {
       "http://localhost:5173/app"
     );
     expect(api.browserReload).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue(
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue(
       "http://localhost:5173/app"
     );
     await waitFor(() =>
@@ -562,7 +616,7 @@ describe("BrowserPane", () => {
     );
     expect(api.browserHide).not.toHaveBeenCalledWith("pane-1", "tab-1", expect.anything());
     expect(screen.getByRole("tab")).toHaveTextContent("Tauri");
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("https://tauri.app");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("https://tauri.app");
   });
 
   it("tab slept event forgets the created tab so the next show recreates it", async () => {
@@ -577,7 +631,7 @@ describe("BrowserPane", () => {
     });
 
     // The native webview is gone: navigating must not target the missing webview.
-    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    const urlInput = screen.getByRole("textbox", { name: "Address" });
     await user.clear(urlInput);
     await user.type(urlInput, "https://example.com{Enter}");
     expect(api.browserNavigate).not.toHaveBeenCalled();
@@ -600,20 +654,18 @@ describe("BrowserPane", () => {
     });
     const asleepTab = await screen.findByRole("tab", { name: /\(asleep\)/ });
     expect(asleepTab).toHaveAttribute("title", expect.stringContaining("(asleep)"));
-    expect(asleepTab.parentElement).toHaveStyle({ opacity: "0.55" });
+    expect(asleepTab.parentElement).toHaveAttribute("data-asleep", "true");
 
     await user.click(asleepTab);
     await waitFor(() => expect(screen.queryByRole("tab", { name: /\(asleep\)/ })).toBeNull());
   });
 
   it("guards active tab state against stale events for background tabs", async () => {
-    const onTabMetaChange = vi.fn();
     render(
       <WebpageView
         workspaceId="ws-1"
         paneId="pane-1"
         initialUrl="http://localhost:5173"
-        onTabMetaChange={onTabMetaChange}
       />
     );
     await waitFor(() => expect(newTabHandler).toBeDefined());
@@ -634,7 +686,7 @@ describe("BrowserPane", () => {
 
     // Switch back to tab 1 so tab 2 is now in background
     fireEvent.click(tabs[0]);
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("http://localhost:5173");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://localhost:5173");
 
     // Stale events arrive for background tab 2
     act(() => {
@@ -671,11 +723,9 @@ describe("BrowserPane", () => {
 
     // Background tab pill updated, but active tab URL, meta, and error surface are untouched
     expect(screen.getAllByRole("tab")[1]).toHaveTextContent("Background Title");
-    expect(screen.getByRole("textbox", { name: "Page URL" })).toHaveValue("http://localhost:5173");
-    expect(screen.queryByText(/No internet connection/i)).not.toBeInTheDocument();
-    expect(onTabMetaChange).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Background Title" })
-    );
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://localhost:5173");
+    expect(screen.queryByText("You are offline")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab")[0]).not.toHaveTextContent("Background Title");
   });
 
   it("opens workspace-scoped history menu on address bar focus/typing with favicons and fallback icons", async () => {
@@ -723,7 +773,7 @@ describe("BrowserPane", () => {
     render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
 
-    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    const urlInput = screen.getByRole("textbox", { name: "Address" });
     await user.click(urlInput);
 
     const menu = await screen.findByRole("menu", { name: /history/i });
@@ -787,7 +837,7 @@ describe("BrowserPane", () => {
     const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
 
     vi.mocked(api.browserHide).mockClear();
-    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    const urlInput = screen.getByRole("textbox", { name: "Address" });
     await user.click(urlInput);
 
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
@@ -808,7 +858,7 @@ describe("BrowserPane", () => {
     expect(api.browserNavigate).toHaveBeenCalledWith("pane-1", tabId, "https://tauri.app");
 
     // Re-open via history chevron button and clear workspace history
-    await user.click(screen.getByRole("button", { name: /Workspace history/i }));
+    await user.click(screen.getByRole("button", { name: /History of this project/i }));
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear history" }));
     expect(api.browserClearWorkspaceHistory).toHaveBeenCalledWith("ws-1");
@@ -848,8 +898,8 @@ describe("BrowserPane", () => {
     });
 
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
-    expect(screen.getByText(/Dev server isn't responding at localhost:5173/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is running at localhost:5173/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(api.browserShow).not.toHaveBeenCalled();
     expect(api.browserRecordHistory).not.toHaveBeenCalled();
   });
@@ -940,7 +990,7 @@ describe("BrowserPane", () => {
 
     // Open history menu: "Vite Docs" and its favicon are visible; clicking it does not clobber "Vite Docs"
     vi.mocked(api.browserRecordHistory).mockClear();
-    await user.click(screen.getByRole("button", { name: /Workspace history/i }));
+    await user.click(screen.getByRole("button", { name: /History of this project/i }));
     const menu = await screen.findByRole("menu", { name: /history/i });
     expect(menu).toHaveTextContent("Vite Docs");
     expect(menu.querySelector('img[src="https://vitejs.dev/logo.svg"]')).not.toBeNull();
@@ -962,23 +1012,23 @@ describe("BrowserPane", () => {
     render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
 
-    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    const urlInput = screen.getByRole("textbox", { name: "Address" });
     await user.click(urlInput);
     expect(await screen.findByRole("menu", { name: /history/i })).toBeInTheDocument();
 
-    // First Tab moves to "Workspace history" button inside addressBoxRef -> stays open
+    // First Tab moves to "Copy address", inside addressBoxRef -> stays open
     await user.tab();
-    expect(screen.getByRole("button", { name: /Workspace history/i })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Copy address" })).toHaveFocus();
     expect(screen.getByRole("menu", { name: /history/i })).toBeInTheDocument();
 
-    // Second Tab moves to "Copy URL" button inside addressBoxRef -> stays open
+    // Second Tab moves to "History of this project", inside addressBoxRef -> stays open
     await user.tab();
-    expect(screen.getByRole("button", { name: "Copy URL" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /History of this project/i })).toHaveFocus();
     expect(screen.getByRole("menu", { name: /history/i })).toBeInTheDocument();
 
-    // Third Tab leaves addressBoxRef (moves to Zoom out) -> menu closes
+    // Third Tab leaves addressBoxRef (moves to the page tools) -> menu closes
     await user.tab();
-    expect(screen.getByRole("button", { name: "Zoom out" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Page tools" })).toHaveFocus();
     expect(screen.queryByRole("menu", { name: /history/i })).not.toBeInTheDocument();
   });
 
@@ -1000,9 +1050,9 @@ describe("BrowserPane", () => {
     render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
     await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
 
-    const urlInput = screen.getByRole("textbox", { name: "Page URL" });
+    const urlInput = screen.getByRole("textbox", { name: "Address" });
     await user.click(urlInput);
-    const clearBtn = await screen.findByRole("button", { name: "Clear URL" });
+    const clearBtn = await screen.findByRole("button", { name: "Clear address" });
     await user.click(clearBtn);
     expect(urlInput).toHaveValue("");
   });
@@ -1018,7 +1068,7 @@ describe("BrowserPane", () => {
       />
     );
     const tabId = () => vi.mocked(api.browserShow).mock.lastCall![1];
-    const address = () => screen.getByRole("textbox", { name: "Page URL" });
+    const address = () => screen.getByRole("textbox", { name: "Address" });
 
     it("goes to the page once it is showing, on each request", async () => {
       const { rerender } = render(view("https://example.com", true, 1));

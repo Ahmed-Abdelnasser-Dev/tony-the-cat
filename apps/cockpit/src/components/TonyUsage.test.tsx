@@ -134,16 +134,16 @@ describe("TonyUsageModal", () => {
 
   it("renders total saved and workspace rows", async () => {
     renderModal();
-    expect(await screen.findByText(/Tony 3\.0 GB/)).toBeInTheDocument();
-    expect(screen.getByText(/saved by sleeping 2\.0 GB/)).toBeInTheDocument();
+    expect((await screen.findByText("Total")).parentElement).toHaveTextContent("3.0 GB");
+    expect(screen.getByText("Sleeping projects save 2.0 GB")).toBeInTheDocument();
     expect(screen.getByText("Mea Cuisine")).toBeInTheDocument();
     expect(screen.getByText("Bloom")).toBeInTheDocument();
     expect(screen.getByText("Napper")).toBeInTheDocument();
-    expect(screen.getByText("App core")).toBeInTheDocument();
+    expect(screen.getByText("Tony itself")).toBeInTheDocument();
     expect(api.getTonyUsage).toHaveBeenCalledWith(true);
   });
 
-  it("make idle with blockers asks for confirmation then forces", async () => {
+  it("sleep with blockers asks for confirmation then forces", async () => {
     const user = userEvent.setup();
     vi.mocked(api.makeWorkspaceIdle)
       .mockResolvedValueOnce({
@@ -157,14 +157,14 @@ describe("TonyUsageModal", () => {
     renderModal();
     await screen.findByText("Bloom");
 
-    await user.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    await user.click(screen.getByRole("button", { name: "Put Bloom to sleep" }));
     expect(api.makeWorkspaceIdle).toHaveBeenCalledWith("ws-2", false);
-    expect(await screen.findByText("Claude is still working")).toBeInTheDocument();
-    expect(screen.getByText("A program is running in Terminal")).toBeInTheDocument();
+    expect(await screen.findByText("Still working")).toBeInTheDocument();
+    expect(screen.getByText("A program is running")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Stop anyway" }));
+    await user.click(screen.getByRole("button", { name: "Stop them and sleep" }));
     expect(api.makeWorkspaceIdle).toHaveBeenLastCalledWith("ws-2", true);
-    await waitFor(() => expect(screen.queryByText("Claude is still working")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Still working")).not.toBeInTheDocument());
   });
 
   it("cancel dismisses the blocker confirmation without forcing", async () => {
@@ -174,18 +174,18 @@ describe("TonyUsageModal", () => {
       blockers: [{ pane_id: "p9", title: "Claude", reason: "agent_not_resumable" }],
     });
     renderModal();
-    await user.click(await screen.findByRole("button", { name: "Make idle Bloom" }));
-    expect(await screen.findByText("Claude can't resume its chat after stopping")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Put Bloom to sleep" }));
+    expect(await screen.findByText("Cannot continue its chat later")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText(/can't resume/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cannot continue/)).not.toBeInTheDocument();
     expect(api.makeWorkspaceIdle).toHaveBeenCalledTimes(1);
   });
 
-  it("only offers make idle for inactive awake workspaces", async () => {
+  it("only offers sleep for inactive awake workspaces", async () => {
     renderModal();
     await screen.findByText("Bloom");
-    expect(screen.queryByRole("button", { name: "Make idle Mea Cuisine" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Make idle Napper" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Put Mea Cuisine to sleep" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Put Napper to sleep" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Wake Bloom" })).not.toBeInTheDocument();
   });
 
@@ -202,7 +202,7 @@ describe("TonyUsageModal", () => {
     vi.mocked(api.setWorkspaceKeepAwake).mockResolvedValue({} as never);
     const onSnapshot = vi.fn();
     renderModal({ onSnapshot });
-    await user.click(await screen.findByRole("checkbox", { name: "Keep awake Bloom" }));
+    await user.click(await screen.findByRole("switch", { name: "Keep awake Bloom" }));
     expect(api.setWorkspaceKeepAwake).toHaveBeenCalledWith("ws-2", true);
     await waitFor(() => expect(onSnapshot).toHaveBeenCalled());
   });
@@ -213,7 +213,7 @@ describe("TonyUsageModal", () => {
     await screen.findByText("Mea Cuisine");
     await user.click(screen.getByRole("button", { name: /Mea Cuisine/ }));
     expect(screen.getByText("Claude")).toBeInTheDocument();
-    expect(screen.getByText("working")).toBeInTheDocument();
+    expect(screen.getByText("Working")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Claude/ }));
     expect(screen.getByText("node.exe")).toBeInTheDocument();
   });
@@ -221,9 +221,9 @@ describe("TonyUsageModal", () => {
   it("dialog is aria-modal and Escape closes", async () => {
     const user = userEvent.setup();
     const { onClose } = renderModal();
-    const dialog = await screen.findByRole("dialog", { name: "Tony usage" });
+    const dialog = await screen.findByRole("dialog", { name: "Usage" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(within(dialog).getByRole("button", { name: "Close dialog" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalled();
   });
@@ -296,7 +296,7 @@ describe("TonyUsageModal polling and in-flight state", () => {
       <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
-    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put Bloom to sleep" }));
     await flush(0);
     expect(screen.getByRole("alert")).toHaveTextContent("workspace is active");
   });
@@ -308,12 +308,12 @@ describe("TonyUsageModal polling and in-flight state", () => {
       <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
-    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put Bloom to sleep" }));
     await flush(0);
-    expect(screen.getByRole("button", { name: "Make idle Bloom" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Keep awake Bloom" }));
+    expect(screen.getByRole("button", { name: "Put Bloom to sleep" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("switch", { name: "Keep awake Bloom" }));
     await flush(0);
-    expect(screen.getByRole("checkbox", { name: "Keep awake Bloom" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Keep awake Bloom" })).toBeDisabled();
   });
 
   it("clears the confirm panel when the workspace is no longer eligible", async () => {
@@ -325,14 +325,14 @@ describe("TonyUsageModal polling and in-flight state", () => {
       <TonyUsageModal open onClose={vi.fn()} activeWorkspaceId="ws-1" onSwitchWorkspace={vi.fn()} />
     );
     await flush(0);
-    fireEvent.click(screen.getByRole("button", { name: "Make idle Bloom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put Bloom to sleep" }));
     await flush(0);
-    expect(screen.getByText("Claude is still working")).toBeInTheDocument();
+    expect(screen.getByText("Still working")).toBeInTheDocument();
     const u = usage();
     u.workspaces[1].asleep = true;
     vi.mocked(api.getTonyUsage).mockResolvedValue(u);
     await flush(3000);
-    expect(screen.queryByText("Claude is still working")).not.toBeInTheDocument();
+    expect(screen.queryByText("Still working")).not.toBeInTheDocument();
   });
 });
 

@@ -1,14 +1,17 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, afterEach } from "vitest";
+import { noteEnded, noteStarted } from "../lib/agentStatus";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import {
   api,
-  type BrowserTabMetaPayload,
   type DesktopPane,
   type DesktopWorkspace,
   type LayoutNode,
 } from "../types";
+
+// The real one needs a canvas; it has its own tests.
+vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
@@ -48,7 +51,6 @@ function makePane(id: string, title: string, kind: DesktopPane["kind"]): Desktop
     kind,
     cwd: "/tmp/ws",
     running: false,
-    needs_attention: false,
   };
 }
 
@@ -76,10 +78,9 @@ function renderCanvas(overrides: Partial<CockpitCanvasProps> = {}) {
     onSplitRatioChange: vi.fn(),
     theme: "dark",
     onOpenUsage: vi.fn(),
-    errorBanner: null,
-    onDismissError: vi.fn(),
+    onOpenSession: vi.fn(),
+    onOpenFolder: vi.fn(),
     onNewWorkspace: vi.fn(),
-    onOpenDefaultTerminal: vi.fn(),
     onFocusPane: vi.fn(),
     onToggleFocus: vi.fn(),
     onClosePane: vi.fn(),
@@ -91,43 +92,92 @@ function renderCanvas(overrides: Partial<CockpitCanvasProps> = {}) {
 }
 
 describe("CockpitCanvas", () => {
-  it("renders actionable empty states when workspace is null or has zero panes", async () => {
+  afterEach(() => void vi.useRealTimers());
+
+  it("first start: says what to do, and offers the folders it found", async () => {
     const user = userEvent.setup();
-    const onNewWorkspace = vi.fn();
-    const onOpenDefaultTerminal = vi.fn();
-
-    const { rerender, props } = renderCanvas({
-      workspace: null,
-      visiblePanes: [],
-      onNewWorkspace,
-      onOpenDefaultTerminal,
-    });
-    expect(screen.getByText("No workspaces open.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Create Workspace" }));
-    expect(onNewWorkspace).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <CockpitCanvas
-        {...props}
-        workspace={makeWorkspace([])}
-        visiblePanes={[]}
-        onOpenDefaultTerminal={onOpenDefaultTerminal}
-      />
-    );
-    expect(screen.getByText("No panes open in tony-the-cat.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Terminal" }));
-    expect(onOpenDefaultTerminal).toHaveBeenCalledTimes(1);
+    const folder = { name: "corner-shop", path: "/home/dev/corner-shop", source_root: "/home/dev" };
+    const { props } = renderCanvas({ workspace: null, visiblePanes: [], suggestions: [folder] });
+    expect(screen.getByRole("heading", { name: "Open a project to start" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open a folder" }));
+    expect(props.onNewWorkspace).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: /corner-shop/ }));
+    expect(props.onOpenFolder).toHaveBeenCalledWith(folder);
   });
 
-  it("renders accessible error alert with dismiss control", async () => {
-    const user = userEvent.setup();
-    const onDismissError = vi.fn();
-    renderCanvas({ errorBanner: "Failed to save", onDismissError });
+  it("says nothing before it knows whether there are projects", () => {
+    renderCanvas({ workspace: null, visiblePanes: [], loading: true });
+    expect(screen.queryByRole("heading")).toBeNull();
+  });
 
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Failed to save");
-    await user.click(screen.getByRole("button", { name: "Dismiss error" }));
-    expect(onDismissError).toHaveBeenCalledTimes(1);
+  it("empty project: offers what can run here", async () => {
+    const user = userEvent.setup();
+    const { props } = renderCanvas({ workspace: makeWorkspace([]), visiblePanes: [], agents: ["codex"] });
+    expect(screen.getByRole("heading", { name: "What should run in tony-the-cat?" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Claude Code" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Codex" }));
+    expect(props.onOpenSession).toHaveBeenLastCalledWith({ type: "agent", agent: "codex" });
+    await user.click(screen.getByRole("button", { name: "Terminal" }));
+    expect(props.onOpenSession).toHaveBeenLastCalledWith({ type: "terminal", shell_id: null });
+  });
+
+  it("asleep: one project offers to wake it, several can be picked", async () => {
+    const user = userEvent.setup();
+    const onSelectWorkspace = vi.fn();
+    const one = makeWorkspace([]);
+    const { rerender, props } = renderCanvas({ workspace: null, workspaces: [one], visiblePanes: [], onSelectWorkspace });
+    expect(screen.getByRole("heading", { name: "tony-the-cat is asleep" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Wake it" }));
+    expect(onSelectWorkspace).toHaveBeenCalledWith(one.id);
+    rerender(<CockpitCanvas {...props} workspaces={[one, { ...one, id: "ws-9", name: "field-notes" }]} />);
+    await user.click(within(screen.getByRole("list", { name: "Projects" })).getByRole("button", { name: /field-notes/ }));
+    expect(onSelectWorkspace).toHaveBeenLastCalledWith("ws-9");
+  });
+
+  it("waking: only when it takes long enough to notice", () => {
+    vi.useFakeTimers();
+    renderCanvas({ workspace: null, workspaces: [makeWorkspace([])], visiblePanes: [], waking: "tony-the-cat" });
+    expect(screen.queryByRole("heading", { name: "Waking tony-the-cat" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByRole("heading", { name: "Waking tony-the-cat" })).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-cat]")).toHaveLength(1);
+  });
+
+  it("waking another project leaves the open sessions alone", () => {
+    vi.useFakeTimers();
+    const panes = [makePane("p1", "Files", { type: "files" })];
+    const { rerender, props } = renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+    const session = screen.getByRole("region", { name: "Files" });
+    rerender(<CockpitCanvas {...props} waking="field-notes" />);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("region", { name: "Files" })).toBe(session);
+  });
+
+  it("the active session is lighter; nothing gets an outline", () => {
+    const panes = [makePane("p1", "Files", { type: "files" }), makePane("p2", "Shell", { type: "terminal", shell_id: null })];
+    const { rerender, props } = renderCanvas({ workspace: { ...makeWorkspace(panes), focused_pane_id: "p1" }, visiblePanes: panes });
+    const session = (name: string) => screen.getByRole("region", { name });
+    expect(session("Files")).toHaveAttribute("data-active", "true");
+    expect(session("Shell")).toHaveAttribute("data-active", "false");
+    expect(session("Files").style.border).toBe("");
+    rerender(<CockpitCanvas {...props} keyboardInPanes={false} />);
+    expect(session("Files")).toHaveAttribute("data-active", "false");
+  });
+
+  it("its header has the icon to move it by, the title, the status and the actions", async () => {
+    const user = userEvent.setup();
+    const panes = [makePane("p1", "Files", { type: "files" }), makePane("p2", "Shell", { type: "terminal", shell_id: null })];
+    const { props } = renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+    act(() => noteEnded("p2", 1));
+    const shell = within(screen.getByRole("region", { name: "Shell" }));
+    expect(shell.getByRole("img", { name: "Ended with an error" })).toBeInTheDocument();
+    act(() => noteStarted("p2"));
+    // In the tab order although they only show when needed.
+    const close = shell.getByRole("button", { name: "Close Shell" });
+    expect(close).not.toHaveAttribute("tabindex", "-1");
+    expect(shell.getByRole("button", { name: "Reorder Shell" }).querySelector("svg")).not.toBeNull();
+    await user.click(shell.getByRole("button", { name: "Show only this session" }));
+    expect(props.onToggleFocus).toHaveBeenCalledTimes(1);
   });
 
   it("renders pane region labels, accessible close buttons, and keyboard-resizable split divider", async () => {
@@ -297,14 +347,14 @@ describe("CockpitCanvas", () => {
     expect(onResetSplitRatio).toHaveBeenLastCalledWith("root.second");
 
     onUpdateSplitRatio.mockClear();
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
     const p1Region = screen.getByRole("region", { name: "Pane 1" });
     await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
 
     const colBar = colDivider.firstElementChild as HTMLElement;
     expect(colDivider.className).not.toContain("focus-visible:outline-none");
     expect(colDivider.className).toContain("focus-visible:outline-2");
-    expect(colBar.className).toContain("bg-[var(--color-border-strong)]");
+    expect(colBar.className).not.toContain("bg-[var(--color-line-strong)]");
     expect(colBar.className).toContain("group-hover:bg-[var(--color-accent)]");
     expect(colBar.className).toContain("group-focus-visible:bg-[var(--color-accent)]");
     expect(colBar.style.background).toBe("");
@@ -349,7 +399,7 @@ describe("CockpitCanvas", () => {
     });
 
     const p1Handle = screen.getByRole("button", { name: "Reorder File Explorer" });
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
 
     fireEvent.pointerDown(p1Handle, { button: 0, clientX: 40, clientY: 16 });
     fireEvent.pointerMove(window, { clientX: 640, clientY: 400 });
@@ -606,7 +656,7 @@ describe("CockpitCanvas", () => {
       onResetSplitRatio: vi.fn(),
     });
 
-    const canvasRoot = screen.getByLabelText("Cockpit canvas");
+    const canvasRoot = screen.getByLabelText("Open sessions");
     const p1Handle = screen.getByRole("button", { name: "Reorder File Explorer" });
 
     // Start a Pane drag, then switch workspace.id mid-drag
@@ -669,58 +719,30 @@ describe("CockpitCanvas", () => {
 
     const dragGhost = screen.getByTestId("pane-drag-ghost");
     expect(parseFloat(dragGhost.style.left)).toBe(Math.max(8, window.innerWidth - 260));
-    expect(parseFloat(dragGhost.style.top)).toBe(Math.max(8, window.innerHeight - 64));
+    expect(parseFloat(dragGhost.style.top)).toBe(Math.max(8, window.innerHeight - 90));
 
     fireEvent.pointerUp(window, { clientX: 100, clientY: 100 });
   });
 
-  it("updates webpage pane header title and favicon on browser-tab-meta while keeping non-webpage headers unchanged", async () => {
-    let metaHandler: ((payload: BrowserTabMetaPayload) => void) | undefined;
-    vi.mocked(api.onBrowserTabMeta).mockImplementation(async (fn) => {
-      metaHandler = fn;
-      return () => {};
-    });
-
+  it("a browser has its tabs in the header, an editor its Save button", async () => {
+    vi.spyOn(api, "readTextFile").mockResolvedValue({ content: "a", version: "v", line_ending: "lf", mixed_endings: false });
+    vi.spyOn(api, "draftLoad").mockResolvedValue(null);
+    vi.spyOn(api, "draftSave").mockResolvedValue(undefined);
     const panes = [
       makePane("p-web", "Browser", { type: "webpage", url: "http://localhost:5173" }),
-      makePane("p-files", "File Explorer", { type: "files" }),
+      makePane("p-edit", "total.ts", { type: "editor", file_path: "/shop/total.ts" }),
     ];
     renderCanvas({ workspace: makeWorkspace(panes), visiblePanes: panes });
+    const header = (name: string) =>
+      within(screen.getByRole("region", { name }).querySelector<HTMLElement>("[data-pane-header]")!);
+    expect(header("Browser").getByRole("tab", { name: /localhost/ })).toBeInTheDocument();
+    expect(header("Browser").getByRole("button", { name: "New tab" })).toBeInTheDocument();
 
-    await waitFor(() => expect(metaHandler).toBeDefined());
-
-    const webRegion = screen.getByRole("region", { name: "Browser" });
-    const webHeader = screen.getByRole("button", { name: "Close Browser" }).parentElement!
-      .parentElement!;
-    const filesRegion = screen.getByRole("region", { name: "File Explorer" });
-    const filesHeader = screen.getByRole("button", { name: "Close File Explorer" }).parentElement!
-      .parentElement!;
-
-    // Non-webpage header keeps its title and has no favicon img
-    expect(filesHeader).toHaveTextContent("File Explorer");
-    expect(filesHeader.querySelector("img")).toBeNull();
-
-    act(() => {
-      metaHandler!({
-        pane_id: "p-web",
-        tab_id: "tab-1",
-        title: "Vite Dev App",
-        favicon_url: "http://localhost:5173/vite.svg",
-      });
-    });
-
-    await waitFor(() => expect(webHeader).toHaveTextContent("Vite Dev App"));
-    const headerImg = webHeader.querySelector('img[src="http://localhost:5173/vite.svg"]');
-    expect(headerImg).not.toBeNull();
-    expect(webRegion).toContainElement(webHeader);
-
-    // Non-webpage header remains untouched
-    expect(filesHeader).toHaveTextContent("File Explorer");
-    expect(filesHeader.querySelector("img")).toBeNull();
-    expect(filesRegion).toContainElement(filesHeader);
-
-    // Favicon falls back cleanly when image errors
-    fireEvent.error(headerImg!);
-    expect(webHeader.querySelector('img[src="http://localhost:5173/vite.svg"]')).toBeNull();
+    expect(header("total.ts").queryByRole("button", { name: "Save" })).toBeNull();
+    const text = await screen.findByRole("textbox", { name: "File editor" });
+    await waitFor(() => expect(text).toHaveValue("a"));
+    fireEvent.change(text, { target: { value: "ab" } });
+    expect(header("total.ts").getByText("Unsaved")).toBeInTheDocument();
+    expect(header("total.ts").getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });

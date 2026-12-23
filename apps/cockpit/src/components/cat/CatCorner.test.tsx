@@ -1,0 +1,187 @@
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { noteEnded, noteStarted, startAgentStatus, useSessionMarks } from "../../lib/agentStatus";
+import { closeNews, tell } from "../../lib/news";
+import { api, type AgentStatusPayload } from "../../types";
+import { pane, project } from "../frame/testData";
+import { CatCorner, isInFront, type CatCornerProps } from "./CatCorner";
+import { CatScene } from "./CatScene";
+
+const claude = { type: "agent", agent: "claude" } as const;
+let say: (paneId: string, status: AgentStatusPayload["status"]) => void;
+let stop: () => void;
+
+beforeEach(async () => {
+  vi.spyOn(api, "onAgentStatus").mockImplementation(async (fn) => {
+    say = (pane_id, status) => act(() => fn({ pane_id, status }));
+    return () => {};
+  });
+  vi.spyOn(api, "onPtyExit").mockResolvedValue(() => {});
+  vi.spyOn(api, "getAgentStatuses").mockResolvedValue({});
+  stop = startAgentStatus();
+  await act(async () => {});
+});
+afterEach(() => {
+  for (const id of ["a", "b", "c"]) {
+    say(id, null);
+    act(() => noteStarted(id));
+  }
+  act(closeNews);
+  stop();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const asks = (message: string) => ({ state: "blocked", message }) as const;
+
+function renderCorner(over: Partial<CatCornerProps> = {}) {
+  const props: CatCornerProps = {
+    workspaces: [
+      project("ws-1", "corner-shop", { panes: [pane("a", { kind: claude })] }),
+      project("ws-2", "tony-the-cat", { panes: [pane("b", { kind: claude }), pane("c", { title: "pnpm dev" })] }),
+    ],
+    activeWorkspaceId: "ws-1",
+    visiblePaneIds: ["a"],
+    windowFocused: true,
+    room: true,
+    onGo: vi.fn(),
+    ...over,
+  };
+  return { ...render(<CatCorner {...props} />), props };
+}
+const mood = () => screen.getByRole("img").getAttribute("data-mood");
+const bubble = () => screen.queryByRole("button", { name: /has a question/ });
+
+it("is calm and says nothing when nothing happens", () => {
+  renderCorner();
+  expect(mood()).toBe("calm");
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("says who asks and where, and goes there", async () => {
+  const { props } = renderCorner();
+  say("b", asks("Run the tests?"));
+  expect(mood()).toBe("needs-you");
+  expect(bubble()).toHaveTextContent("Claude has a question");
+  expect(bubble()).toHaveTextContent("in tony-the-cat");
+  await userEvent.click(bubble()!);
+  expect(props.onGo).toHaveBeenCalledWith("ws-2", "b");
+  say("b", { state: "working" });
+  expect(bubble()).toBeNull();
+  expect(mood()).toBe("calm");
+});
+
+it("shows the oldest of several, and how many more", () => {
+  renderCorner();
+  say("c", asks("Which port?"));
+  say("b", asks("Run the tests?"));
+  expect(bubble()).toHaveTextContent("pnpm dev has a question");
+  expect(bubble()).toHaveTextContent("1 more");
+});
+
+it("has no bubble for the session in front, or without room; his eyes stay green", () => {
+  const { rerender, props } = renderCorner();
+  say("a", asks("Run the tests?"));
+  expect(bubble()).toBeNull();
+  expect(mood()).toBe("needs-you");
+  // Looking at another window.
+  rerender(<CatCorner {...props} windowFocused={false} />);
+  expect(bubble()).not.toBeNull();
+  rerender(<CatCorner {...props} windowFocused={false} room={false} />);
+  expect(bubble()).toBeNull();
+  expect(mood()).toBe("needs-you");
+});
+
+it("knows what is in front", () => {
+  expect(isInFront("a", { windowFocused: true, visiblePaneIds: ["a"] })).toBe(true);
+  expect(isInFront("a", { windowFocused: false, visiblePaneIds: ["a"] })).toBe(false);
+  expect(isInFront("a", { windowFocused: true, visiblePaneIds: ["b"] })).toBe(false);
+});
+
+it("a finished session counts as seen once it is in front", () => {
+  const { result } = renderHook(() => useSessionMarks());
+  const { rerender, props } = renderCorner({ windowFocused: false });
+  say("a", { state: "done" });
+  say("b", { state: "done" });
+  expect(result.current).toMatchObject({ a: "done", b: "done" });
+  rerender(<CatCorner {...props} windowFocused />);
+  expect(result.current).toMatchObject({ a: null, b: "done" });
+});
+
+it("announces a question once, politely", () => {
+  renderCorner();
+  const live = document.querySelector('[aria-live="polite"]')!;
+  say("b", asks("Run the tests?"));
+  expect(live).toHaveTextContent("Claude has a question in tony-the-cat");
+  say("a", { state: "working" });
+  expect(document.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+});
+
+it("good news goes by itself; bad news waits to be closed", async () => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => tell("good", "Copied"));
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  expect(mood()).toBe("done");
+  act(() => void vi.advanceTimersByTime(4000));
+  expect(screen.queryByText("Copied")).toBeNull();
+  act(() => tell("bad", "VS Code could not open"));
+  act(() => void vi.advanceTimersByTime(60_000));
+  expect(screen.getByRole("alert")).toHaveTextContent("VS Code could not open");
+  expect(mood()).toBe("wrong");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mood()).toBe("calm");
+});
+
+it("bad news is shown even without room, above any page", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
+});
+
+it("news is shown beside a question, never held back", () => {
+  renderCorner();
+  say("b", asks("Run the tests?"));
+  act(() => tell("bad", "Disk full"));
+  expect(bubble()).not.toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("Disk full");
+  expect(mood()).toBe("needs-you");
+  act(closeNews);
+  act(() => tell("good", "Copied"));
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+});
+
+it("without room, news is shown while a question waits", () => {
+  renderCorner({ room: false });
+  say("b", asks("Run the tests?"));
+  act(() => tell("good", "Copied"));
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  act(() => tell("bad", "Disk full"));
+  expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
+  expect(bubble()).toBeNull();
+});
+
+it("an error in the open project worries him, elsewhere it does not", () => {
+  renderCorner();
+  act(() => noteEnded("b", 1));
+  expect(mood()).toBe("calm");
+  act(() => noteEnded("a", 1));
+  expect(mood()).toBe("wrong");
+});
+
+it("leaves his corner while a scene shows him, but still speaks", () => {
+  const { props, rerender } = renderCorner();
+  rerender(
+    <>
+      <CatScene mood="calm" title="What should run?" />
+      <CatCorner {...props} />
+    </>
+  );
+  expect(document.querySelectorAll("[data-cat]")).toHaveLength(1);
+  expect(document.querySelector("[data-cat-scene] [data-cat]")).not.toBeNull();
+  say("b", asks("Run the tests?"));
+  expect(document.querySelectorAll("[data-cat]")).toHaveLength(1);
+  expect(bubble()).not.toBeNull();
+});

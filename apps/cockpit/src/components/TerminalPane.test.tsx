@@ -1,13 +1,16 @@
 import { StrictMode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalPane } from "./TerminalPane";
 import { resetAllShortcuts, setShortcutsEnabled } from "../lib/shortcutStore";
 import { setCopyOnSelect } from "../lib/clipboardSettings";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
+import { getNews } from "../lib/news";
+import { endedCode, noteEnded } from "../lib/agentStatus";
 
 interface MockTerminalRecord {
+  options: Record<string, unknown>;
   writes: string[];
   bytes: number[];
   pasted: string[];
@@ -40,13 +43,15 @@ vi.mock("@xterm/xterm", () => {
       ) => { dispose: () => void };
     };
 
-    constructor() {
+    constructor(options: Record<string, unknown>) {
+      Object.assign(this.options, options);
       const textarea = document.createElement("textarea");
       const modes = { bracketedPasteMode: true, mouseTrackingMode: "none" };
       const oscHandlers = new Map<number, (data: string) => boolean>();
       this.modes = modes;
       this.textarea = textarea;
       this.instance = {
+        options: this.options,
         writes: [],
         bytes: [],
         pasted: [],
@@ -190,6 +195,26 @@ describe("TerminalPane startup and remount behavior", () => {
     } as unknown as typeof ResizeObserver;
   });
 
+  it("measures again once the terminal font has loaded, and tells the program its new size", async () => {
+    let loaded: () => void = () => {};
+    const load = vi.fn(() => new Promise<void>((resolve) => (loaded = resolve)));
+    Object.defineProperty(document, "fonts", { configurable: true, value: { load } });
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({ started: true } as never);
+    try {
+      render(<TerminalPane paneId="p" focused theme="dark" />);
+      await waitFor(() => expect(api.ensurePtyStarted).toHaveBeenCalled());
+      await act(async () => {});
+      const before = fitSpy.mock.calls.length;
+      vi.mocked(api.ptyResize).mockClear();
+      await act(async () => loaded());
+      expect(load).toHaveBeenCalledWith('13px "JetBrains Mono Variable"');
+      expect(fitSpy.mock.calls.length).toBe(before + 1);
+      await waitFor(() => expect(api.ptyResize).toHaveBeenCalledWith("p", 80, 24));
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  });
+
   it("delivers initial PTY output to the active terminal even under StrictMode double-mount", async () => {
     let spawned = false;
     vi.mocked(api.ensurePtyStarted).mockImplementation(async (paneId) => {
@@ -250,6 +275,42 @@ describe("TerminalPane startup and remount behavior", () => {
     expect(iNew).toBeGreaterThan(iDivider);
   });
 
+  it("a session that fails at once stays marked as ended", async () => {
+    // Its end can arrive before the answer that it started.
+    vi.mocked(api.ensurePtyStarted).mockImplementationOnce(async (paneId) => {
+      noteEnded(paneId, 127);
+      emitEvent("pty-exit", { pane_id: paneId, code: 127 });
+      return { started: true, backlog_b64: "", restored_b64: "" };
+    });
+    render(<TerminalPane paneId="fails" focused theme="dark" />);
+    expect(await screen.findByText("This session ended with code 127.")).toBeInTheDocument();
+    await act(async () => {});
+    expect(endedCode("fails")).toBe(127);
+  });
+
+  it("a restarted session is no longer ended, unless it ends at once again", async () => {
+    render(<TerminalPane paneId="again" focused theme="dark" />);
+    await waitFor(() => expect(listeners.get("pty-exit")?.size ?? 0).toBe(1));
+    const end = (code: number) =>
+      act(() => {
+        noteEnded("again", code);
+        emitEvent("pty-exit", { pane_id: "again", code });
+      });
+    end(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await act(async () => {});
+    expect(endedCode("again")).toBeNull();
+
+    end(1);
+    vi.mocked(api.ensurePtyStarted).mockImplementationOnce(async () => {
+      noteEnded("again", 127);
+      return { started: true, backlog_b64: "", restored_b64: "" };
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await act(async () => {});
+    expect(endedCode("again")).toBe(127);
+  });
+
   it("keeps writing live output after ensurePtyStarted rejects", async () => {
     vi.mocked(api.ensurePtyStarted).mockRejectedValueOnce(new Error("spawn failed"));
 
@@ -291,7 +352,6 @@ describe("TerminalPane startup and remount behavior", () => {
       kind: { type: "terminal", shell_id: null },
       cwd: "/tmp/ws",
       running: false,
-      needs_attention: false,
     };
     const p2: DesktopPane = {
       id: "pane-2",
@@ -299,7 +359,6 @@ describe("TerminalPane startup and remount behavior", () => {
       kind: { type: "agent", agent: "claude" },
       cwd: "/tmp/ws",
       running: false,
-      needs_attention: false,
     };
 
     const makeProps = (panes: DesktopPane[]): CockpitCanvasProps => {
@@ -319,10 +378,9 @@ describe("TerminalPane startup and remount behavior", () => {
         onSplitRatioChange: vi.fn(),
         theme: "dark",
         onOpenUsage: vi.fn(),
-        errorBanner: null,
-        onDismissError: vi.fn(),
+        onOpenSession: vi.fn(),
+        onOpenFolder: vi.fn(),
         onNewWorkspace: vi.fn(),
-        onOpenDefaultTerminal: vi.fn(),
         onFocusPane: vi.fn(),
         onToggleFocus: vi.fn(),
         onClosePane: vi.fn(),
@@ -607,12 +665,23 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     expect(api.clipboardReadPaste).not.toHaveBeenCalled();
   });
 
+  it("takes the quiet background when it is not active, without starting again", () => {
+    const { rerender } = render(<TerminalPane paneId="quiet" focused theme="dark" />);
+    const inst = terminalInstances[0];
+    const background = () => (inst.options.theme as { background: string }).background;
+    expect(background()).toBe("#1c1c1c");
+    rerender(<TerminalPane paneId="quiet" focused={false} theme="dark" />);
+    expect(background()).toBe("#0d0d0d");
+    expect(terminalInstances).toHaveLength(1);
+    expect(inst.disposed).toBe(false);
+  });
+
   it("says so when there is nothing to paste, and never pastes escape characters", async () => {
     vi.mocked(api.clipboardReadPaste).mockResolvedValueOnce({ kind: "empty" });
     render(<TerminalPane paneId="esc" focused={true} theme="dark" />);
     const inst = terminalInstances[0];
     press(inst, "V", { shiftKey: true });
-    expect(await screen.findByText("Nothing to paste")).toBeInTheDocument();
+    await waitFor(() => expect(getNews()).toEqual({ kind: "note", text: "Nothing to paste" }));
     vi.mocked(api.clipboardReadPaste).mockResolvedValueOnce({ kind: "text", text: "a\x1b[201~b" });
     press(inst, "V", { shiftKey: true });
     await waitFor(() => expect(inst.pasted).toEqual(["a[201~b"]));

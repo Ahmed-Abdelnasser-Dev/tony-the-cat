@@ -28,6 +28,7 @@ RTX 4060 Mobile, KDE Wayland, WebKitGTK 2.54. App plus web process, middle of th
 | Before (bb22aa3), graphics card off | 2.4% | 32.8% | 115% | 481 to 666 MB (+38%) |
 | After, graphics card off | not measured | 22.2% | 69% | 368 to 514 MB (+39%) |
 | After, graphics card on (the default) | 1.4% | 18.6% | 29% | 630 to 776 MB (+23%) |
+| New look, graphics card on | 1.4% | 17.4% | 28.4% | not measured |
 
 Against the goals: idle under 3% is met. Busy at half of before (16.4%) is narrowly missed in the small window and met on the larger display. Memory within 10% after a long session is missed.
 

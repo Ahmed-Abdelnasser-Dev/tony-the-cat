@@ -19,8 +19,11 @@ import {
 } from "../lib/terminalShortcuts";
 import { classifyShortcut } from "../lib/shortcuts";
 import { getShortcutConfig } from "../lib/shortcutStore";
+import { noteStarted } from "../lib/agentStatus";
+import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
 import { ContextMenu } from "./ContextMenu";
-import { Notice, useNotice } from "./Notice";
+import { Button } from "./ui";
+import { tell } from "../lib/news";
 
 interface ContextMenuState {
   x: number;
@@ -40,59 +43,6 @@ function base64ToBytes(b64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-function xtermTheme(theme: "dark" | "light") {
-  if (theme === "light") {
-    return {
-      background: "#ffffff",
-      foreground: "#09090b",
-      cursor: "#09090b",
-      cursorAccent: "#ffffff",
-      selectionBackground: "rgba(37, 99, 235, 0.18)",
-      selectionInactiveBackground: "rgba(37, 99, 235, 0.09)",
-      black: "#18181b",
-      red: "#dc2626",
-      green: "#16a34a",
-      yellow: "#ca8a04",
-      blue: "#2563eb",
-      magenta: "#9333ea",
-      cyan: "#0891b2",
-      white: "#e4e4e7",
-      brightBlack: "#71717a",
-      brightRed: "#ef4444",
-      brightGreen: "#22c55e",
-      brightYellow: "#eab308",
-      brightBlue: "#3b82f6",
-      brightMagenta: "#a855f7",
-      brightCyan: "#06b6d4",
-      brightWhite: "#fafafa",
-    };
-  }
-  return {
-    background: "#18181b",
-    foreground: "#fafafa",
-    cursor: "#ffffff",
-    cursorAccent: "#18181b",
-    selectionBackground: "rgba(59, 130, 246, 0.25)",
-    selectionInactiveBackground: "rgba(59, 130, 246, 0.13)",
-    black: "#27272a",
-    red: "#ef4444",
-    green: "#22c55e",
-    yellow: "#f59e0b",
-    blue: "#3b82f6",
-    magenta: "#c084fc",
-    cyan: "#22d3ee",
-    white: "#e4e4e7",
-    brightBlack: "#71717a",
-    brightRed: "#f87171",
-    brightGreen: "#4ade80",
-    brightYellow: "#fbbf24",
-    brightBlue: "#60a5fa",
-    brightMagenta: "#d8b4fe",
-    brightCyan: "#67e8f9",
-    brightWhite: "#ffffff",
-  };
 }
 
 function tracksMouse(term: Terminal): boolean {
@@ -122,7 +72,6 @@ export function TerminalPane({
 
   const [exitedCode, setExitedCode] = useState<number | null>(null);
   const [ptyError, setPtyError] = useState<string | null>(null);
-  const [notice, showNotice] = useNotice();
   /** Whether a drag selects text although the program tracks the mouse. */
   const [dragSelects, setDragSelects] = useState(isAgent);
   const dragSelectsRef = useRef(dragSelects);
@@ -137,12 +86,12 @@ export function TerminalPane({
       if (!text) return;
       try {
         await writeClipboardText(text);
-        showNotice("Copied");
+        tell("good", "Copied");
       } catch {
-        showNotice("Copy failed", true);
+        tell("bad", "Copy failed");
       }
     },
-    [showNotice]
+    []
   );
 
   const pasteText = useCallback((term: Terminal, text: string) => {
@@ -154,9 +103,9 @@ export function TerminalPane({
     (term: Terminal, paths: string[]) => {
       const text = formatPaths(paths, platform);
       if (text) pasteText(term, `${text} `);
-      else showNotice("These file names cannot be pasted", true);
+      else tell("bad", "These file names cannot be pasted");
     },
-    [pasteText, platform, showNotice]
+    [pasteText, platform]
   );
 
   const pasteFromClipboard = useCallback(async () => {
@@ -168,11 +117,11 @@ export function TerminalPane({
       if (content.kind === "text") pasteText(term, content.text);
       else if (content.kind === "files") pastePaths(term, content.paths);
       else if (content.kind === "image") pastePaths(term, [content.path]);
-      else showNotice("Nothing to paste", true);
+      else tell("note", "Nothing to paste");
     } catch {
-      showNotice("Paste failed", true);
+      tell("bad", "Paste failed");
     }
-  }, [pastePaths, pasteText, showNotice]);
+  }, [pastePaths, pasteText]);
 
   // Files dropped on this terminal. The event reaches every Pane, so each checks the position.
   useEffect(() => {
@@ -218,8 +167,9 @@ export function TerminalPane({
       cursorBlink: true,
       fontSize: 13,
       lineHeight: 1.42,
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-      theme: xtermTheme(theme),
+      fontFamily: TERMINAL_FONT,
+      theme: terminalTheme(theme, focusedRef.current),
+      minimumContrastRatio: terminalContrast(theme),
       scrollback: 5000,
       allowProposedApi: false,
       macOptionClickForcesSelection: true,
@@ -340,6 +290,7 @@ export function TerminalPane({
     });
 
     const setup = async () => {
+      let exited = false;
       try {
         const stop = await subscribePty(paneId, {
           onOutput: ({ data_b64, session, end }) => {
@@ -350,8 +301,8 @@ export function TerminalPane({
           },
           onExit: ({ code }) => {
             if (disposed) return;
+            exited = true;
             setExitedCode(code ?? 0);
-            term.writeln(`\r\n\x1b[90m[Process exited with code ${code ?? 0}]\x1b[0m`);
           },
         });
         if (disposed) {
@@ -375,6 +326,7 @@ export function TerminalPane({
         ptyReadyRef.current = true;
 
         if (typeof result === "object" && result !== null) {
+          if (result.started && !exited) noteStarted(paneId);
           if (result.started && result.restored_b64) {
             term.write(base64ToBytes(result.restored_b64));
             term.write(RESTORE_RESET);
@@ -418,29 +370,45 @@ export function TerminalPane({
     let resizeFrame: number | null = null;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const refit = () => {
+      if (disposed || !fitRef.current || !termRef.current) return;
+      try {
+        fitRef.current.fit();
+      } catch {
+        // Ignore transient resize errors while unmounting
+        return;
+      }
+      if (!ptyReadyRef.current) return;
+      if (resizeTimer !== null) {
+        clearTimeout(resizeTimer);
+      }
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        if (disposed || !termRef.current) return;
+        const { cols, rows } = readGridSize();
+        void api.ptyResize(paneId, cols, rows).catch(() => {});
+      }, 80);
+    };
+
     const ro = new ResizeObserver(() => {
       if (disposed || resizeFrame !== null) return;
       resizeFrame = requestAnimationFrame(() => {
         resizeFrame = null;
-        if (disposed || !fitRef.current || !termRef.current) return;
-        try {
-          fitRef.current.fit();
-        } catch {
-          // Ignore transient resize errors while unmounting
-          return;
-        }
-        if (!ptyReadyRef.current) return;
-        if (resizeTimer !== null) {
-          clearTimeout(resizeTimer);
-        }
-        resizeTimer = setTimeout(() => {
-          resizeTimer = null;
-          if (disposed || !termRef.current) return;
-          const { cols, rows } = readGridSize();
-          void api.ptyResize(paneId, cols, rows).catch(() => {});
-        }, 80);
+        refit();
       });
     });
+
+    // The packaged font arrives after the first measurement, and its letters may be wider.
+    void document.fonts?.load('13px "JetBrains Mono Variable"').then(
+      () => {
+        if (disposed) return;
+        // xterm measures a letter only when its font changes.
+        term.options.fontFamily = "monospace";
+        term.options.fontFamily = TERMINAL_FONT;
+        refit();
+      },
+      () => {}
+    );
     ro.observe(el);
 
     return () => {
@@ -467,9 +435,10 @@ export function TerminalPane({
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = xtermTheme(theme);
+      termRef.current.options.theme = terminalTheme(theme, focused);
+      termRef.current.options.minimumContrastRatio = terminalContrast(theme);
     }
-  }, [theme]);
+  }, [theme, focused]);
 
   useEffect(() => {
     if (focused) termRef.current?.focus();
@@ -482,6 +451,8 @@ export function TerminalPane({
     const rows = Math.max(5, term?.rows || 24);
     setPtyError(null);
     setExitedCode(null);
+    // Before the start: a program that fails at once ends before the answer arrives.
+    noteStarted(paneId);
     try {
       await api.ensurePtyStarted(paneId, cols, rows);
       ptyReadyRef.current = true;
@@ -509,69 +480,24 @@ export function TerminalPane({
       ref={rootRef}
       data-terminal-pane="true"
       className="relative flex h-full w-full flex-col overflow-hidden"
-      style={{
-        background: focused
-          ? "var(--color-bg-surface)"
-          : "var(--color-bg-surface-inactive)",
-      }}
     >
-      {ptyError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-status-danger)",
-            color: "var(--color-status-danger)",
-          }}
-        >
-          <span className="truncate">{ptyError}</span>
-          <button
-            type="button"
-            onClick={() => void handleRestart()}
-            className="min-h-[24px] rounded px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              background: "var(--color-bg-hover)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-      {exitedCode !== null && !ptyError && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]"
-          style={{
-            background: "var(--color-bg-canvas)",
-            borderBottom: "1px solid var(--color-border-subtle)",
-            color: "var(--color-text-secondary)",
-          }}
-        >
-          <span>Process exited with code {exitedCode}</span>
-          <button
-            type="button"
-            onClick={() => void handleRestart()}
-            className="flex min-h-[24px] items-center gap-1 rounded-[5px] px-2.5 py-0.5 text-[11px] font-medium hover:bg-[var(--color-bg-hover)]"
-            style={{
-              background: "var(--color-bg-surface)",
-              border: "1px solid var(--color-border-strong)",
-              color: "var(--color-text-primary)",
-            }}
-          >
-            <RotateCcw size={11} aria-hidden="true" />
-            <span>Restart</span>
-          </button>
-        </div>
-      )}
       <div
         ref={containerRef}
         onMouseDown={() => termRef.current?.focus()}
         onContextMenu={handleContextMenu}
         className="min-h-0 flex-1 w-full overflow-hidden"
       />
-      <Notice notice={notice} />
+      {(ptyError || exitedCode !== null) && (
+        <div role={ptyError ? "alert" : "status"} className="pane-note" data-bad={Boolean(ptyError) || undefined}>
+          <span className="min-w-0 flex-1">
+            {ptyError ?? (exitedCode === 0 ? "This session ended." : `This session ended with code ${exitedCode}.`)}
+          </span>
+          <Button small onClick={() => void handleRestart()}>
+            <RotateCcw size={14} aria-hidden="true" />
+            {ptyError ? "Try again" : "Restart"}
+          </Button>
+        </div>
+      )}
       {contextMenu && (
         <ContextMenu
           label="Terminal actions"

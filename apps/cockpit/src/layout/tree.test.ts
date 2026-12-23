@@ -22,7 +22,6 @@ function makePanes(ids: string[]): DesktopPane[] {
     kind: { type: "terminal", shell_id: null },
     cwd: null,
     running: true,
-    needs_attention: false,
   }));
 }
 

@@ -14,51 +14,44 @@ const ws: DesktopWorkspace = {
 };
 
 describe("WorkspaceAppearanceModal", () => {
-  it("allows searching icons, filtering categories, picking color/icon, moving, and resetting", () => {
-    const onSave = vi.fn();
-    const onMove = vi.fn();
-    const onClose = vi.fn();
+  const show = (over: Partial<DesktopWorkspace> = {}) => {
+    const props = { onSave: vi.fn(), onClose: vi.fn() };
+    render(<WorkspaceAppearanceModal workspace={{ ...ws, ...over }} {...props} />);
+    return props;
+  };
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const search = (value: string) =>
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search icons" }), { target: { value } });
 
-    render(
-      <WorkspaceAppearanceModal
-        workspace={ws}
-        state="active"
-        canMoveUp={true}
-        canMoveDown={true}
-        onMove={onMove}
-        onSave={onSave}
-        onClose={onClose}
-      />
-    );
-
-    expect(screen.getByRole("dialog", { name: "Customize Tony" })).toHaveAttribute(
-      "data-cockpit-overlay",
-      "true"
-    );
-
-    // Pick a color swatch
-    fireEvent.click(screen.getByRole("button", { name: "Emerald" }));
+  it("saves each choice of icon and color, and shows it on the project", () => {
+    const { onSave } = show();
+    expect(screen.getByRole("dialog", { name: "Icon and color" })).toHaveTextContent("Tony");
+    click("Emerald");
     expect(onSave).toHaveBeenLastCalledWith("ws-1", null, "emerald");
-
-    // Filter to Animals category and select Cat
-    fireEvent.click(screen.getByRole("tab", { name: "Animals" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cat" }));
-    expect(onSave).toHaveBeenLastCalledWith("ws-1", "cat", "emerald");
-
-    // Search for food icon
-    fireEvent.click(screen.getByRole("tab", { name: "All" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search icons" }), {
-      target: { value: "coffee" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Coffee" }));
+    expect(screen.getByRole("button", { name: "Emerald" })).toHaveAttribute("aria-pressed", "true");
+    search("coffee");
+    click("Coffee");
     expect(onSave).toHaveBeenLastCalledWith("ws-1", "coffee", "emerald");
-
-    // WCAG single-pointer move controls
-    fireEvent.click(screen.getByRole("button", { name: "Move Tony up" }));
-    expect(onMove).toHaveBeenCalledWith(-1);
-
-    // Reset clears both icon and color
-    fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+    click("No color");
+    expect(onSave).toHaveBeenLastCalledWith("ws-1", "coffee", null);
+    click("Use the default");
     expect(onSave).toHaveBeenLastCalledWith("ws-1", null, null);
+  });
+
+  it("groups the icons, finds a whole group by its name, and says when nothing fits", () => {
+    show();
+    expect(screen.getByRole("group", { name: "Animals" })).toBeInTheDocument();
+    search("animals");
+    expect(screen.getByRole("button", { name: "Cat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Coffee" })).toBeNull();
+    search("zzz");
+    expect(screen.getByText('No icon called "zzz"')).toBeInTheDocument();
+  });
+
+  it("closes with Done", () => {
+    const { onClose } = show({ icon: "cat" });
+    expect(screen.getByRole("button", { name: "Cat" })).toHaveAttribute("aria-pressed", "true");
+    click("Done");
+    expect(onClose).toHaveBeenCalled();
   });
 });

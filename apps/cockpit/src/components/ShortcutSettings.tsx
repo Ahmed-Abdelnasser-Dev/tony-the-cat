@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { Button, IconButton, Switch } from "./ui";
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_IDS,
@@ -27,16 +28,16 @@ import {
 } from "../lib/shortcutStore";
 
 const NAMES: Record<ShortcutId, string> = {
-  palette: "Command palette",
-  sidebar: "Toggle sidebar",
-  "workspace-next": "Next workspace",
-  "workspace-prev": "Previous workspace",
-  "workspace-jump": "Jump to workspace",
-  "pane-direction": "Focus pane by direction",
-  "pane-next": "Next pane",
-  "pane-prev": "Previous pane",
-  usage: "Tony usage",
-  "focus-layout": "Focus layout",
+  palette: "Search",
+  sidebar: "Show or hide the list",
+  "workspace-next": "Next project",
+  "workspace-prev": "Previous project",
+  "workspace-jump": "Go to a project by number",
+  "pane-direction": "Go to the session in a direction",
+  "pane-next": "Next session",
+  "pane-prev": "Previous session",
+  usage: "Usage",
+  "focus-layout": "Show only this session",
 };
 
 interface Target {
@@ -53,10 +54,6 @@ const REFUSED = {
 function isAgentKey(c: Chord | null): boolean {
   return Boolean(c && c.ctrl && !c.alt && !c.shift && !c.meta && /^[a-z]$/.test(c.key));
 }
-
-const BUTTON =
-  "min-h-[26px] rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-40";
-const OUTLINED = { border: "1px solid var(--color-border-strong)" };
 
 export function ShortcutSettings() {
   const config = useShortcutConfig();
@@ -126,7 +123,8 @@ export function ShortcutSettings() {
         type="button"
         disabled={!config.enabled}
         aria-label={active ? undefined : `${NAMES[id]}${where}: ${label}`}
-        title="Click, then press the new key"
+        data-tip="Change this key"
+        data-recording={active || undefined}
         onClick={(e) => {
           e.currentTarget.focus();
           startRecording({ id, slot });
@@ -134,45 +132,29 @@ export function ShortcutSettings() {
         onBlur={() => {
           if (active) setRecording(null);
         }}
-        className={BUTTON}
-        style={{
-          border: `1px solid ${active ? "var(--color-accent)" : "var(--color-border-subtle)"}`,
-          background: "var(--color-bg-canvas)",
-          color: chord || active ? "var(--color-text-primary)" : "var(--color-text-muted)",
-        }}
+        className="shortcut-key"
       >
-        {active ? "Press a key…" : label}
+        {active ? "Press the new keys" : label}
         {!active && chord && slot === "outsideTerminal" && <span aria-hidden="true">*</span>}
       </button>
     );
   };
 
   return (
-    <section className="py-2" style={{ borderTop: "1px solid var(--color-border-subtle)" }}>
-      <div className="flex items-center gap-2 py-1">
-        <span className="flex-1 text-[13px]">Keyboard shortcuts</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={config.enabled}
-          aria-label="Keyboard shortcuts"
-          onClick={() => setShortcutsEnabled(!config.enabled)}
-          className={BUTTON}
-          style={{ background: "var(--color-bg-hover)", color: "var(--color-text-primary)" }}
-        >
-          {config.enabled ? "On" : "Off"}
-        </button>
-        <button
-          type="button"
+    <section className="shortcuts">
+      <div className="flex items-center gap-2 pt-4 pb-1">
+        <h3>Shortcuts</h3>
+        <Button
+          kind="quiet"
+          small
           onClick={() => {
             setConflict(null);
             resetAllShortcuts();
           }}
-          className={BUTTON}
-          style={{ color: "var(--color-text-secondary)" }}
         >
           Reset all
-        </button>
+        </Button>
+        <Switch label="Keyboard shortcuts" checked={config.enabled} onChange={setShortcutsEnabled} />
       </div>
 
       <ul aria-label="Keyboard shortcuts">
@@ -180,92 +162,68 @@ export function ShortcutSettings() {
           const { everywhere, outsideTerminal } = config.bindings[id];
           const isOff = !everywhere && !outsideTerminal;
           const hasSecondKey = Boolean(DEFAULT_SHORTCUTS.bindings[id].outsideTerminal);
+          const says = recording?.id === id && refusal
+            ? refusal
+            : isAgentKey(everywhere) && "Agents will no longer receive this key.";
           return (
-            <li key={id} className="py-1">
-              <div className="flex min-h-[28px] items-center gap-1.5">
-                <span
-                  className="min-w-0 flex-1 truncate text-[12.5px]"
-                  style={{ color: "var(--color-text-secondary)" }}
-                >
-                  {NAMES[id]}
-                </span>
-                {keyButton(id, "everywhere")}
-                {hasSecondKey && !isOff && keyButton(id, "outsideTerminal")}
+            <li key={id}>
+              <div className="shortcut">
+                <span>{NAMES[id]}</span>
                 {!isDefaultBinding(config, id) && (
-                  <button
-                    type="button"
+                  <Button
+                    kind="quiet"
+                    small
                     disabled={!config.enabled}
                     aria-label={`Reset ${NAMES[id]}`}
                     onClick={() => setConflict(resetShortcut(id))}
-                    className={BUTTON}
-                    style={{ color: "var(--color-text-secondary)" }}
                   >
                     Reset
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
+                {keyButton(id, "everywhere")}
+                {hasSecondKey && !isOff && keyButton(id, "outsideTerminal")}
+                <IconButton
+                  small
+                  label={`Turn off ${NAMES[id]}`}
+                  className="disabled:invisible"
                   disabled={!config.enabled || isOff}
-                  aria-label={`Turn off ${NAMES[id]}`}
-                  title="Turn off"
                   onClick={() => {
                     setConflict(null);
                     setBinding(id, "everywhere", null);
                     setBinding(id, "outsideTerminal", null);
                   }}
-                  className="flex min-h-[26px] min-w-[26px] items-center justify-center rounded-[6px] hover:bg-[var(--color-bg-hover)] disabled:invisible"
-                  style={{ color: "var(--color-text-muted)" }}
                 >
-                  <X size={13} aria-hidden="true" />
-                </button>
+                  <X size={14} aria-hidden="true" />
+                </IconButton>
               </div>
-
-              <div
-                role="status"
-                className="text-[11.5px]"
-                style={{ color: "var(--color-status-warn)" }}
-              >
-                {recording?.id === id && refusal
-                  ? refusal
-                  : isAgentKey(everywhere) && "Agents will no longer receive this key."}
+              <div role="status" className={says ? "shortcut-says" : undefined}>
+                {says}
               </div>
               {conflict?.id === id && (
-                <div
-                  className="flex items-center gap-1.5 py-1 text-[11.5px]"
-                  style={{ color: "var(--color-status-warn)" }}
-                >
+                <div className="shortcut-says">
                   <span role="alert" className="flex-1">
                     {`Already used by ${NAMES[conflict.usedBy]}.`}
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    small
                     autoFocus
                     onClick={() => {
                       moveBinding(conflict);
                       setConflict(null);
                     }}
-                    className={BUTTON}
-                    style={{ ...OUTLINED, color: "var(--color-text-primary)" }}
                   >
                     Move it here
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConflict(null)}
-                    className={BUTTON}
-                    style={{ ...OUTLINED, color: "var(--color-text-primary)" }}
-                  >
+                  </Button>
+                  <Button kind="quiet" small onClick={() => setConflict(null)}>
                     Cancel
-                  </button>
+                  </Button>
                 </div>
               )}
             </li>
           );
         })}
       </ul>
-      <p className="pt-1 text-[11.5px]" style={{ color: "var(--color-text-muted)" }}>
-        * Goes to the agent when a terminal or agent is focused
-      </p>
+      <p className="dialog-note">* Goes to the agent when a terminal or agent is focused</p>
     </section>
   );
 }

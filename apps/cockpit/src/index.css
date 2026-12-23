@@ -2,64 +2,59 @@
 @import "@xterm/xterm/css/xterm.css";
 
 :root {
-  --color-bg-titlebar: #0c0c0e;
-  --color-bg-canvas: #09090b;
-  --color-bg-shell: #111113;
-  --color-bg-surface: #18181b;
-  --color-bg-surface-inactive: #111113;
-  --color-bg-hover: #27272a;
-  --color-bg-active: #27272a;
-  --color-bg-primary: #ffffff;
-  --color-text-on-primary: #09090b;
-  --color-border-subtle: rgba(255, 255, 255, 0.08);
-  --color-border-strong: rgba(255, 255, 255, 0.15);
-  --color-border-focus: #3b82f6;
-  --color-text-primary: #ffffff;
-  --color-text-secondary: #a1a1aa;
-  --color-text-muted: #94949e;
-  --color-accent: #3b82f6;
+  color-scheme: dark;
+  --color-window: #0c0c0c;
+  --color-list: #131313;
+  --color-pane: #0d0d0d;
+  --color-pane-active: #1c1c1c;
+  --color-selected: #262626;
+  --color-pop: #202020;
+  --color-pop-edge: #3d3d3d;
+  --color-pop-hover: #343434;
+  --color-input: #141414;
+  --color-ink: #eeeeee;
+  --color-soft: #c1c1c1;
+  --color-faint: #989898;
+  --color-line: #252525;
+  --color-line-strong: #484848;
+  --color-accent: #3dd190;
+  --color-on-accent: #031b10;
+  --color-bad: #f7857d;
+  --color-bad-fill: #ba2b28;
+  /* The same in both themes. */
+  --color-on-bad: #ffffff;
+  --color-knob: #ffffff;
+  --color-on-swatch: #09090b;
+  --shadow-pop: 0 16px 44px rgba(0, 0, 0, 0.6);
+  --color-veil: rgba(0, 0, 0, 0.6);
+
   --color-brand-claude: #d97757;
-  --color-brand-claude-soft: rgba(217, 119, 87, 0.14);
   --color-brand-gemini: #3186ff;
-  --color-brand-gemini-soft: rgba(49, 134, 255, 0.14);
   --color-brand-codex: #10a37f;
-  --color-brand-codex-soft: rgba(16, 163, 127, 0.14);
-  --color-status-ok: #22c55e;
-  --color-status-warn: #f59e0b;
-  --color-status-danger: #ef4444;
-  --color-ws-active: #22c55e;
-  --color-ws-active-glow: rgba(34, 197, 94, 0.25);
-  --color-ws-idle: #f59e0b;
-  --color-ws-idle-soft: rgba(245, 158, 11, 0.16);
-  --color-ws-inactive: #64748b;
-  --color-ws-inactive-ring: rgba(148, 163, 184, 0.55);
-  --color-window-dot-rest: rgba(255, 255, 255, 0.16);
 }
 
 html.light {
-  --color-bg-titlebar: #ededf0;
-  --color-bg-canvas: #ffffff;
-  --color-bg-shell: #f4f4f5;
-  --color-bg-surface: #ffffff;
-  --color-bg-surface-inactive: #f4f4f5;
-  --color-bg-hover: #e4e4e7;
-  --color-bg-active: #e4e4e7;
-  --color-bg-primary: #18181b;
-  --color-text-on-primary: #ffffff;
-  --color-border-subtle: rgba(0, 0, 0, 0.08);
-  --color-border-strong: rgba(0, 0, 0, 0.16);
-  --color-border-focus: #2563eb;
-  --color-text-primary: #09090b;
-  --color-text-secondary: #3f3f46;
-  --color-text-muted: #52525b;
-  --color-accent: #2563eb;
-  --color-ws-active: #16a34a;
-  --color-ws-active-glow: rgba(22, 163, 74, 0.22);
-  --color-ws-idle: #d97706;
-  --color-ws-idle-soft: rgba(217, 119, 6, 0.14);
-  --color-ws-inactive: #64748b;
-  --color-ws-inactive-ring: rgba(100, 116, 139, 0.55);
-  --color-window-dot-rest: rgba(0, 0, 0, 0.18);
+  color-scheme: light;
+  --color-window: #e3e3e3;
+  --color-list: #f0f0f0;
+  --color-pane: #f6f6f6;
+  --color-pane-active: #ffffff;
+  --color-selected: #dcdcdc;
+  --color-pop: #ffffff;
+  --color-pop-edge: #d1d1d1;
+  --color-pop-hover: #e6e6e6;
+  --color-input: #f3f3f3;
+  --color-ink: #1b1b1b;
+  --color-soft: #484848;
+  --color-faint: #5f5f5f;
+  --color-line: #d7d7d7;
+  --color-line-strong: #a4a4a4;
+  --color-accent: #0e6c43;
+  --color-on-accent: #ffffff;
+  --color-bad: #b02b27;
+  --color-bad-fill: #b32322;
+  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.2);
+  --color-veil: rgba(0, 0, 0, 0.27);
 }
 
 /* Visible keyboard focus ring meeting WCAG 2.2 focus appearance */
@@ -72,61 +67,10 @@ select:focus-visible {
   outline-offset: 1px;
 }
 
-/* Always show which button has focus inside modal dialogs, even when opened via mouse click */
-[role="dialog"] button:focus,
-[role="alertdialog"] button:focus {
+/* A dialog's answers show the focus even when it was opened with the mouse. */
+[data-dialog-actions="true"] button:focus {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.28);
-}
-
-[role="dialog"] button[data-dialog-danger="true"]:focus,
-[role="alertdialog"] button[data-dialog-danger="true"]:focus {
-  outline: 2px solid #ffffff;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.45);
-}
-
-html.light [role="dialog"] button[data-dialog-danger="true"]:focus,
-html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
-  outline: 2px solid #991b1b;
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.35);
-}
-
-/* Sidebar collapse/expand and pane tree transitions */
-.sidebar-shell {
-  width: 220px;
-  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease;
-}
-
-.sidebar-shell[data-open="false"] {
-  width: 0;
-  opacity: 0;
-  border-right-width: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-@media (max-width: 767px) {
-  .sidebar-shell[data-open="true"] {
-    width: 188px;
-  }
-}
-
-.pane-tree-enter {
-  animation: pane-tree-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes pane-tree-in {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .menu-enter {
@@ -185,24 +129,6 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
     border-color 150ms ease;
 }
 
-/* Browser pane collapsible tab strip, enter motion, progress shimmer, and skeleton */
-.browser-tab-strip {
-  max-height: 44px;
-  opacity: 1;
-  overflow-y: hidden;
-  transition:
-    max-height 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.browser-tab-strip[data-open="false"] {
-  max-height: 0;
-  opacity: 0;
-  border-bottom-width: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
 .browser-tab-enter {
   animation: browser-tab-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -238,20 +164,6 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
   }
 }
 
-.browser-skeleton {
-  animation: browser-skeleton-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes browser-skeleton-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
 .drop-zone-ghost {
   transition:
     left 120ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -276,19 +188,9 @@ html.light [role="alertdialog"] button[data-dialog-danger="true"]:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-shell,
-  .pane-tree-enter,
-  .menu-enter,
-  .pane-enter,
-  .modal-enter,
-  .pane-rect-animated,
-  .drop-zone-ghost,
-  .drag-ghost-enter,
-  .browser-tab-strip,
-  .browser-tab-enter,
-  .browser-progress-indeterminate,
-  .browser-skeleton,
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -307,16 +209,17 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--color-bg-canvas);
-  color: var(--color-text-primary);
-  font-family: "Inter", "Fira Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 13px;
+  background: var(--color-window);
+  color: var(--color-ink);
+  font-family: "Figtree Variable", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
 .font-mono-code {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "JetBrains Mono", "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* Keep xterm wrapper crisp */
@@ -336,18 +239,18 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-strong);
+  background: var(--color-line-strong);
   border-radius: 9999px;
 }
 
 .window-dot {
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   border-radius: 9999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--color-window-dot-rest);
+  background: var(--color-line-strong);
   transition:
     background-color 140ms ease,
     opacity 140ms ease,
@@ -355,8 +258,8 @@ body,
 }
 
 .window-dot-glyph {
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   opacity: 0;
   color: rgba(0, 0, 0, 0.8);
   transition: opacity 120ms ease;
@@ -392,40 +295,13 @@ body,
   opacity: 1;
 }
 
-button[data-window-control]:active .window-dot {
+.window-control-btn:active .window-dot {
   transform: scale(0.92);
 }
 
-/* Instant-ish tooltip (native title is slow and unreliable in webviews). */
 .window-control-btn {
-  position: relative;
-}
-
-.window-control-btn::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  white-space: nowrap;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--color-text-primary, #fff);
-  background: var(--color-bg-surface, #1c1c1f);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-2px);
-  transition:
-    opacity 120ms ease 350ms,
-    transform 120ms ease 350ms;
-  z-index: 50;
-}
-
-.window-control-btn:hover::after,
-.window-control-btn:focus-visible::after {
-  opacity: 1;
-  transform: translateY(0);
+  display: grid;
+  width: 21px;
+  height: 32px;
+  place-items: center;
 }
