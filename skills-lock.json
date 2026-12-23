@@ -64,6 +64,13 @@
       "skillPath": "skills/productivity/handoff/SKILL.md",
       "computedHash": "f60a2c3688379b7a306b3a7b8dd4120eab39da44c74fa2cb62d6424935f04aa7"
     },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "commit": "ac0f0b594bf1e2a704d8629cfa7b3e4f0b347f9f",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "computedHash": "f34f224228e2b70c9d32ea14a2ccf90363811e55936fe1f43e7b6d81b966023e"
+    },
     "implement": {
       "source": "mattpocock/skills",
       "commit": "6f7f7831a625f040a8e06a0e7954826b87ce775a",
