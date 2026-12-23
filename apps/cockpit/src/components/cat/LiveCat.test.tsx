@@ -1,10 +1,10 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setCat } from "../../lib/lookSettings";
 import { startMotion } from "../../lib/motion";
 import { openPupil } from "./catDrawing";
 import { EYE_SLOW, HEAD } from "./catPaths";
-import { LiveCat } from "./LiveCat";
+import { LiveCat, useActive } from "./LiveCat";
 import type { Mood } from "./Tony";
 
 let stop: (() => void) | undefined;
@@ -110,6 +110,8 @@ it("hops and blinks slowly when something is done", () => {
   expect(slowEyes()).toBe(true);
   wait(150);
   expect(doing()).toBeNull();
+  // The mouse is near, so without the act he watches it.
+  expect(slowEyes()).toBe(false);
 });
 
 it("hops once when an agent asks", () => {
@@ -170,6 +172,8 @@ it.each(["needs-you", "done", "working", "calm"] as const)("in the background: %
   wait(3210);
   move(HERE.x + 60, HERE.y);
   to(mood, false);
+  // A question or news still gets its hop; after it, all is quiet.
+  if (mood === "needs-you" || mood === "done") wait(900);
   expect(vi.getTimerCount()).toBe(0);
   expect(doing()).toBeNull();
   const frames = vi.spyOn(window, "requestAnimationFrame");
@@ -190,4 +194,47 @@ it("when still, changes pose with no timer", () => {
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(head()).toBe(HEAD.flat);
+});
+
+it.each([
+  ["needs-you", 420],
+  ["done", 900],
+] as const)("in a window that is only behind, %s still gets its hop, then quiet", (mood, ms) => {
+  const { to } = cat("calm", false);
+  const listen = vi.spyOn(window, "addEventListener");
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  to(mood);
+  expect(doing()).toBe("hop");
+  wait(ms);
+  expect(doing()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(frames).not.toHaveBeenCalled();
+  expect(listen).not.toHaveBeenCalledWith("pointermove", expect.anything(), expect.anything());
+});
+
+it.each(["needs-you", "done"] as const)("with the page hidden, %s is only a pose", (mood) => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const { to } = cat("calm", false);
+  to(mood);
+  expect(doing()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["needs-you", "done"] as const)("with animations off, %s behind is only a pose", (mood) => {
+  stop?.();
+  stop = undefined;
+  const { to } = cat("calm", false);
+  to(mood);
+  expect(doing()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("knows from the start whether the window is in front", () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  const behind = renderHook(() => useActive());
+  expect(behind.result.current).toBe(false);
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(behind.result.current).toBe(true);
+  focus.mockReturnValue(true);
+  expect(renderHook(() => useActive()).result.current).toBe(true);
 });

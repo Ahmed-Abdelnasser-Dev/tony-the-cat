@@ -34,6 +34,7 @@ const ACTIVITY = ["keydown", "pointermove", "pointerdown", "wheel"] as const;
 /**
  * Whether he has dozed off: no key or mouse in Tony for a while.
  * A question, news or the mouse coming close to `box` wakes him.
+ * He stays awake while a question or news shows, and the while starts again when it ends.
  */
 function useSleep(questions: readonly unknown[], news: News | null, box: RefObject<HTMLElement | null>): boolean {
   const [asleep, setAsleep] = useState(false);
@@ -50,13 +51,17 @@ function useSleep(questions: readonly unknown[], news: News | null, box: RefObje
     };
   }, []);
 
+  const called = questions.length > 0 || news !== null;
   useEffect(() => {
-    if (questions.length === 0 && !news) return;
-    last.current = Date.now();
+    if (!called) return;
     setAsleep(false);
-  }, [questions, news]);
+    return () => {
+      last.current = Date.now();
+    };
+  }, [called]);
 
   useEffect(() => {
+    if (called) return;
     if (asleep) {
       const onMove = (e: PointerEvent) => {
         const at = box.current?.getBoundingClientRect();
@@ -75,7 +80,7 @@ function useSleep(questions: readonly unknown[], news: News | null, box: RefObje
     };
     check();
     return () => clearTimeout(timer);
-  }, [asleep, box]);
+  }, [asleep, called, box]);
 
   return asleep;
 }
