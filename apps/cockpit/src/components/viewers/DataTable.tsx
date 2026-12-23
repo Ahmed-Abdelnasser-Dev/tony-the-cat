@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, WrapText } from "lucide-react";
+import { IconButton } from "../ui";
 import { ScrollArea } from "./ScrollArea";
 
 export const MAX_COLUMNS = 200;
@@ -29,14 +30,30 @@ export function tableSize(shownRows: number, totalRows: number, totalColumns: nu
     : rows;
 }
 
+/** Cut off text has no Tab stop of its own: this is how the keyboard reads it. */
+export function WrapButton({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <IconButton small label="Wrap long text" pressed={on} onClick={onToggle}>
+      <WrapText size={15} aria-hidden="true" />
+    </IconButton>
+  );
+}
+
+const DECIMAL_COMMA = /^[+-]?\d+,\d+$/;
+
 /** The order of the rows: numbers, then text, and empty cells last in both directions. */
-function sortedOrder(rows: string[][], { column, descending }: Sort): number[] {
+function sortedOrder(
+  rows: string[][],
+  { column, descending }: Sort,
+  decimalComma: boolean
+): number[] {
   const text = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
   const direction = descending ? -1 : 1;
   const keys = rows.map((row) => {
     const value = row[column] ?? "";
     const trimmed = value.trim();
-    return { value, empty: trimmed === "", number: trimmed === "" ? NaN : Number(trimmed) };
+    const digits = decimalComma && DECIMAL_COMMA.test(trimmed) ? trimmed.replace(",", ".") : trimmed;
+    return { value, empty: trimmed === "", number: trimmed === "" ? NaN : Number(digits) };
   });
   return rows
     .map((_, i) => i)
@@ -61,18 +78,30 @@ function tipIfCut(e: PointerEvent) {
 
 /** A table that draws only the rows in view. `columns` counts every column of the data. */
 export function DataTable({
+  label,
   header,
   rows,
   columns,
+  wrap,
+  decimalComma = false,
 }: {
+  /** The accessible name: the file or the sheet. */
+  label: string;
   header: string[];
   rows: string[][];
   columns: number;
+  /** Long cells break into lines instead of being cut off. */
+  wrap: boolean;
+  /** "2,5" sorts as a number. */
+  decimalComma?: boolean;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const [sort, setSort] = useState<Sort | null>(null);
   const count = Math.min(columns, MAX_COLUMNS);
-  const order = useMemo(() => (sort ? sortedOrder(rows, sort) : null), [rows, sort]);
+  const order = useMemo(
+    () => (sort ? sortedOrder(rows, sort, decimalComma) : null),
+    [rows, sort, decimalComma]
+  );
 
   const widths = useMemo(() => {
     const sample = [header, ...rows.slice(0, WIDTH_SAMPLE_ROWS)];
@@ -85,12 +114,18 @@ export function DataTable({
   const numberChars = String(rows.length).length;
   const chars = widths.reduce((sum, w) => sum + w, numberChars);
 
+  const rowAt = useCallback((index: number) => (order ? order[index] : index), [order]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
     estimateSize: () => ROW_HEIGHT,
+    getItemKey: rowAt,
     overscan: 10,
   });
+  // Rows measured while wrapping are one line high again.
+  useLayoutEffect(() => {
+    if (!wrap) virtual.measure();
+  }, [wrap, virtual]);
   const items = virtual.getVirtualItems();
   const above = items[0]?.start ?? 0;
   const below = virtual.getTotalSize() - (items[items.length - 1]?.end ?? 0);
@@ -107,6 +142,8 @@ export function DataTable({
     <ScrollArea ref={scroll} className="viewer-table-wrap">
       <table
         className="viewer-table"
+        aria-label={label}
+        data-wrap={wrap || undefined}
         aria-rowcount={rows.length + 1}
         onPointerOver={tipIfCut}
         style={{ width: `calc(${chars}ch + ${(count + 1) * CELL_EXTRA_PX}px)` }}
@@ -144,9 +181,14 @@ export function DataTable({
         <tbody>
           {gap(above)}
           {items.map((item) => {
-            const at = order ? order[item.index] : item.index;
+            const at = rowAt(item.index);
             return (
-              <tr key={at} aria-rowindex={item.index + 2}>
+              <tr
+                key={at}
+                ref={wrap ? virtual.measureElement : undefined}
+                data-index={item.index}
+                aria-rowindex={item.index + 2}
+              >
                 <th scope="row">{at + 1}</th>
                 {widths.map((_, column) => (
                   <td key={column}>{rows[at][column] ?? ""}</td>

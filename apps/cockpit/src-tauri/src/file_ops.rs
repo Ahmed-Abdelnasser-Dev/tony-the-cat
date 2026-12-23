@@ -1,11 +1,16 @@
 //! Safe file & folder operations, 25 MB capped binary reads, and spreadsheet parsing.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read as _;
+use std::io::{BufReader, Read as _};
 use std::path::{Path, PathBuf};
 
-use calamine::{Data, Reader as _, SheetType, open_workbook_auto};
+use calamine::{
+    Cell, Data, DataRef, Ods, Range, Reader, SheetType, Xls, XlsError, XlsOptions, Xlsb, Xlsx,
+    XlsxError, open_workbook,
+};
+use quick_xml::events::{BytesStart, Event};
 use serde::Serialize;
 
 /// Hard cap for `read_binary_file` (25 MiB).
@@ -15,6 +20,12 @@ pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
 pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
 /// Columns of a sheet that `read_spreadsheet` sends; the table draws no more.
 pub const MAX_SPREADSHEET_COLUMNS: usize = 200;
+/// Cells an `.xls` or `.ods` may unfold to: calamine holds all its sheets as full rectangles.
+const MAX_UNFOLDED_CELLS: usize = 5_000_000;
+const TOO_LARGE: &str = "This workbook is too large to preview.";
+/// The size of a sheet, as office apps have it.
+const SHEET_ROWS: u64 = 1_048_576;
+const SHEET_COLUMNS: u64 = 16_384;
 
 /// The names of all sheets, and the rows of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -364,8 +375,66 @@ pub fn read_spreadsheet(
     if meta.len() > MAX_BINARY_FILE_BYTES {
         return Err(size_limit_error(MAX_BINARY_FILE_BYTES));
     }
-    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
-    let sheets = workbook.sheet_names();
+    let extension = path.extension().and_then(OsStr::to_str).map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        // These two are read cell by cell: a few cells far apart would be gigabytes as a rectangle.
+        Some("xlsx" | "xlsm" | "xlam") => {
+            let mut book: Xlsx<_> = open_workbook(path).map_err(|e: XlsxError| e.to_string())?;
+            Ok(read_sheet(&mut book, sheet, |book, name| {
+                match book.worksheet_cells_reader(name) {
+                    Ok(mut cells) => used_cells(max_rows, || cells.next_cell()).ok(),
+                    Err(XlsxError::NotAWorksheet(_)) => Some(SheetCells::default()),
+                    Err(_) => None,
+                }
+            }))
+        }
+        Some("xlsb") => {
+            let mut book: Xlsb<_> =
+                open_workbook(path).map_err(|e: calamine::XlsbError| e.to_string())?;
+            Ok(read_sheet(&mut book, sheet, |book, name| {
+                let mut cells = book.worksheet_cells_reader(name).ok()?;
+                used_cells(max_rows, || cells.next_cell()).ok()
+            }))
+        }
+        Some("xls" | "xla") => {
+            let file = BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
+            let mut options = XlsOptions::default();
+            options.max_cells = MAX_UNFOLDED_CELLS;
+            let mut book = Xls::new_with_options(file, options).map_err(|e| match e {
+                XlsError::CellLimitExceeded { .. } => TOO_LARGE.to_string(),
+                e => e.to_string(),
+            })?;
+            Ok(read_sheet(&mut book, sheet, |book, name| {
+                book.worksheet_range(name).ok().map(|range| range_cells(&range, max_rows))
+            }))
+        }
+        Some("ods") => {
+            check_ods_size(path)?;
+            let mut book: Ods<_> =
+                open_workbook(path).map_err(|e: calamine::OdsError| e.to_string())?;
+            Ok(read_sheet(&mut book, sheet, |book, name| {
+                book.worksheet_range(name).ok().map(|range| range_cells(&range, max_rows))
+            }))
+        }
+        _ => Err("Not a spreadsheet".into()),
+    }
+}
+
+/// What is shown of one sheet. Rows, columns and totals count from its first used cell.
+#[derive(Default)]
+struct SheetCells {
+    rows: Vec<Vec<String>>,
+    total_rows: usize,
+    total_columns: usize,
+}
+
+/// The sheet names, and what `read` finds in the chosen sheet.
+fn read_sheet<R: Reader<BufReader<fs::File>>>(
+    book: &mut R,
+    sheet: Option<&str>,
+    read: impl FnOnce(&mut R, &str) -> Option<SheetCells>,
+) -> SpreadsheetData {
+    let sheets = book.sheet_names();
     let mut data = SpreadsheetData {
         sheet: sheet.map(str::to_owned).or_else(|| sheets.first().cloned()).unwrap_or_default(),
         sheets,
@@ -375,26 +444,157 @@ pub fn read_spreadsheet(
         error: None,
     };
     if data.sheets.is_empty() {
-        return Ok(data);
+        return data;
     }
-    let is_chart = workbook
+    let is_chart = book
         .sheets_metadata()
         .iter()
         .any(|s| s.name == data.sheet && s.typ == SheetType::ChartSheet);
     if is_chart {
         data.error = Some("This sheet is a chart. Open the file in its app to see it.".into());
-        return Ok(data);
-    }
-    let Ok(range) = workbook.worksheet_range(&data.sheet) else {
+    } else if let Some(cells) = read(book, &data.sheet) {
+        data.rows = cells.rows;
+        data.total_rows = cells.total_rows;
+        data.total_columns = cells.total_columns;
+    } else {
         data.error = Some("This sheet could not be read.".into());
-        return Ok(data);
+    }
+    data
+}
+
+fn range_cells(range: &Range<Data>, max_rows: usize) -> SheetCells {
+    SheetCells {
+        rows: range
+            .rows()
+            .take(max_rows)
+            .map(|row| row.iter().take(MAX_SPREADSHEET_COLUMNS).map(cell_text).collect())
+            .collect(),
+        total_rows: range.height(),
+        total_columns: range.width(),
+    }
+}
+
+/// Reads a sheet cell by cell, keeping only what is shown.
+fn used_cells<'a, E>(
+    max_rows: usize,
+    mut next: impl FnMut() -> Result<Option<Cell<DataRef<'a>>>, E>,
+) -> Result<SheetCells, E> {
+    let inside = |(row, column): (u32, u32), first: (u32, u32)| {
+        ((row - first.0) as usize) < max_rows
+            && ((column - first.1) as usize) < MAX_SPREADSHEET_COLUMNS
     };
-    data.total_rows = range.height();
-    data.total_columns = range.width();
-    data.rows = range
-        .rows()
-        .take(max_rows)
-        .map(|row| row.iter().take(MAX_SPREADSHEET_COLUMNS).map(cell_text).collect())
-        .collect();
-    Ok(data)
+    let mut kept = HashMap::new();
+    let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
+    while let Some(cell) = next()? {
+        if *cell.get_value() == DataRef::Empty {
+            continue;
+        }
+        let at = cell.get_position();
+        first = (first.0.min(at.0), first.1.min(at.1));
+        last = (last.0.max(at.0), last.1.max(at.1));
+        // The first row and column only move back, so what is outside now stays outside.
+        if inside(at, first) {
+            kept.insert(at, cell_text(&Data::from(cell.get_value().clone())));
+            if kept.len() > max_rows.saturating_mul(2 * MAX_SPREADSHEET_COLUMNS) {
+                kept.retain(|&at, _| inside(at, first));
+            }
+        }
+    }
+    if first.0 == u32::MAX {
+        return Ok(SheetCells::default());
+    }
+    let total_rows = (last.0 - first.0) as usize + 1;
+    let total_columns = (last.1 - first.1) as usize + 1;
+    let mut rows =
+        vec![vec![String::new(); total_columns.min(MAX_SPREADSHEET_COLUMNS)]; total_rows.min(max_rows)];
+    for (at, text) in kept {
+        if inside(at, first) {
+            rows[(at.0 - first.0) as usize][(at.1 - first.1) as usize] = text;
+        }
+    }
+    Ok(SheetCells { rows, total_rows, total_columns })
+}
+
+/// calamine unfolds every sheet of an `.ods` as it opens it, and repeated rows and columns make a
+/// small file huge. Counts those cells from the XML, without keeping them.
+fn check_ods_size(path: &Path) -> Result<(), String> {
+    let file = BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let content = zip.by_name("content.xml").map_err(|e| e.to_string())?;
+    let mut xml = quick_xml::Reader::from_reader(BufReader::new(content));
+    xml.config_mut().check_end_names = false;
+    xml.config_mut().expand_empty_elements = true;
+
+    let repeats = |element: &BytesStart, name: &str, limit: u64| {
+        let value = element.try_get_attribute(name).ok().flatten();
+        value.and_then(|a| a.value.parse().ok()).unwrap_or(1).min(limit)
+    };
+    let mut buf = Vec::new();
+    let mut sheets_before = 0;
+    // Of the sheet: its used rows and columns (start, end), and the cells of its rows as written.
+    let (mut used_rows, mut used_columns, mut written) = (None, (u64::MAX, 0), 0);
+    // Of the row and the cell at hand.
+    let (mut row, mut row_repeats, mut column, mut row_end) = (0, 1, 0, 0);
+    let (mut depth, mut cell_repeats, mut cell_used) = (0_u32, 1, false);
+    loop {
+        buf.clear();
+        match xml.read_event_into(&mut buf).map_err(|e| e.to_string())? {
+            Event::Start(_) if depth > 0 => {
+                depth += 1;
+                cell_used = true;
+            }
+            Event::Start(element) => match element.name().as_ref() {
+                "table:table" => {
+                    (used_rows, used_columns, written, row) = (None, (u64::MAX, 0), 0, 0);
+                }
+                "table:table-row" => {
+                    row_repeats = repeats(&element, "table:number-rows-repeated", SHEET_ROWS);
+                    (column, row_end) = (0, 0);
+                }
+                "table:table-cell" | "table:covered-table-cell" => {
+                    cell_repeats =
+                        repeats(&element, "table:number-columns-repeated", SHEET_COLUMNS);
+                    cell_used = ["office:value-type", "table:formula"]
+                        .iter()
+                        .any(|name| element.try_get_attribute(name).ok().flatten().is_some());
+                    depth = 1;
+                }
+                _ => {}
+            },
+            Event::End(_) if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if cell_used {
+                        used_columns.0 = used_columns.0.min(column);
+                        row_end = (column + cell_repeats).min(SHEET_COLUMNS);
+                        used_columns.1 = used_columns.1.max(row_end);
+                    }
+                    column = (column + cell_repeats).min(SHEET_COLUMNS);
+                }
+            }
+            Event::End(element) => match element.name().as_ref() {
+                "table:table-row" => {
+                    if row_end > 0 {
+                        let first = used_rows.map_or(row, |(first, _)| first);
+                        used_rows = Some((first, row + row_repeats));
+                        written += row_end;
+                        let cells = unfolded(used_rows, used_columns, written);
+                        if sheets_before + cells > MAX_UNFOLDED_CELLS as u64 {
+                            return Err(TOO_LARGE.into());
+                        }
+                    }
+                    row = (row + row_repeats).min(SHEET_ROWS);
+                }
+                "table:table" => sheets_before += unfolded(used_rows, used_columns, written),
+                _ => {}
+            },
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+/// The cells calamine holds for one sheet of an `.ods`.
+fn unfolded(rows: Option<(u64, u64)>, columns: (u64, u64), written: u64) -> u64 {
+    rows.map_or(0, |(first, end)| ((end - first) * (columns.1 - columns.0)).max(written))
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type SpreadsheetData } from "../../types";
@@ -63,6 +63,8 @@ describe("CSV table", () => {
     ["semicolons", 'a;"b,c";d\n1;2,5;3', ["a", "b,c", "d"]],
     ["tabs", "a\tb, or c\td\n1\t2", ["a", "b, or c", "d"]],
     ["commas", 'a,"x;y;z"\n1,2', ["a", "x;y;z"]],
+    ["semicolons after a doubled quote", '"Size ""S, M, L""";Price\n1;2', ['Size "S, M, L"', "Price"]],
+    ["commas after a doubled quote", '"a ""x; y; z""",b', ['a "x; y; z"', "b"]],
     ["a byte order mark", '\uFEFF"a,b";c\n1;2', ["a,b", "c"]],
   ])("reads a .csv with %s", (_, text, expected) => {
     render(csv(text));
@@ -106,6 +108,37 @@ describe("CSV table", () => {
     await user.click(screen.getByRole("button", { name: "v" }));
     view.rerender(csv("v\n2\n1\n0"));
     expect(bodyRows().map((r) => r[1])).toEqual(["0", "1", "2"]);
+  });
+
+  it.each([
+    ["semicolons", "/f/a.csv", "n;x\n10;a\n2,5;b\n-3,25;c", ["-3,25", "2,5", "10"]],
+    ["tabs", "/f/a.tsv", "n\tx\n10\ta\n2,5\tb\n-3,25\tc", ["-3,25", "2,5", "10"]],
+    // Between commas, "2,5" had to be quoted and is text.
+    ["commas", "/f/a.csv", 'n,x\n10,a\n"2,5",b\n3,c', ["3", "10", "2,5"]],
+  ])("sorts decimal commas as numbers in a file with %s", async (_, path, text, expected) => {
+    const user = userEvent.setup();
+    render(csv(text, path));
+    await user.click(screen.getByRole("button", { name: "n" }));
+    expect(bodyRows().map((r) => r[1])).toEqual(expected);
+  });
+
+  it("is named after its file", () => {
+    render(csv("a\n1", "/f/prices.csv"));
+    expect(screen.getByRole("table", { name: "prices.csv" })).toBeInTheDocument();
+  });
+
+  it("wraps long cells from one button, so the keyboard can read them", async () => {
+    const user = userEvent.setup();
+    render(csv("a,b\n1,2"));
+    const button = screen.getByRole("button", { name: "Wrap long text" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("table")).toHaveAttribute("data-wrap", "true");
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("table")).not.toHaveAttribute("data-wrap");
+    expect(bodyRows()).toEqual([["1", "1", "2"]]);
   });
 
   it("counts a single row in the singular", () => {
@@ -164,6 +197,40 @@ describe("spreadsheet table", () => {
     expect(await screen.findByText("This sheet is a chart.")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "One" }));
     expect(await screen.findByText("One 2")).toBeInTheDocument();
+  });
+
+  it("shows a failed sheet switch for that sheet and keeps the tabs", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.readSpreadsheet).mockImplementation((_, name) =>
+      name === "Two" ? Promise.reject("The file is gone") : Promise.resolve(sheet(name ?? "One"))
+    );
+    render(<ExcelViewer filePath="/f/b.xlsx" />);
+    await user.click(await screen.findByRole("tab", { name: "Two" }));
+    expect(await screen.findByText("The file is gone")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Chart" }));
+    expect(await screen.findByText("Chart 2")).toBeInTheDocument();
+    expect(screen.queryByText("The file is gone")).not.toBeInTheDocument();
+  });
+
+  it("shows the chosen sheet when an earlier one answers late", async () => {
+    const user = userEvent.setup();
+    const answer: Record<string, () => void> = {};
+    vi.mocked(api.readSpreadsheet).mockImplementation((_, name) =>
+      name === null
+        ? Promise.resolve(sheet("One"))
+        : new Promise((resolve) => {
+            answer[name] = () => resolve(sheet(name));
+          })
+    );
+    render(<ExcelViewer filePath="/f/b.xlsx" />);
+    await user.click(await screen.findByRole("tab", { name: "Two" }));
+    await user.click(screen.getByRole("tab", { name: "Chart" }));
+    await act(async () => answer.Chart());
+    await act(async () => answer.Two());
+    expect(screen.getByText("Chart 2")).toBeInTheDocument();
+    expect(screen.queryByText("Two 2")).not.toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Chart" })).toBeInTheDocument();
   });
 
   it("says how much of a large sheet is shown", async () => {

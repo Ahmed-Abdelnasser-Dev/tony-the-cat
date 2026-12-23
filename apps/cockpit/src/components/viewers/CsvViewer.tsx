@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Code, ExternalLink } from "lucide-react";
 import { fileExtension } from "../../lib/fileKind";
 import { tell } from "../../lib/news";
+import { basename } from "../../lib/paths";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
-import { DataTable, MAX_COLUMNS, tableSize } from "./DataTable";
+import { DataTable, MAX_COLUMNS, tableSize, WrapButton } from "./DataTable";
 import { ScrollArea } from "./ScrollArea";
 
 const MAX_ROWS = 50_000;
@@ -17,7 +18,9 @@ function findDelimiter(text: string): string {
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quoted) {
-      if (ch === '"') quoted = false;
+      // A doubled quote is one quote of the text, and the field goes on.
+      if (ch === '"' && text[i + 1] === '"') i += 1;
+      else if (ch === '"') quoted = false;
       continue;
     }
     if ((ch === "\n" || ch === "\r") && Object.values(counts).some(Boolean)) break;
@@ -87,9 +90,12 @@ export default function CsvViewer({
   onEdit: () => void;
 }) {
   const isTsv = fileExtension(filePath) === "tsv";
+  const [wrap, setWrap] = useState(false);
   const table = useMemo(() => {
     const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
-    return parseDelimited(text, isTsv ? "\t" : findDelimiter(text));
+    const delimiter = isTsv ? "\t" : findDelimiter(text);
+    // Where commas separate, they are not also decimals.
+    return { ...parseDelimited(text, delimiter), decimalComma: delimiter !== "," };
   }, [content, isTsv]);
 
   return (
@@ -102,6 +108,7 @@ export default function CsvViewer({
         <span className="pane-faint viewer-meta">
           {tableSize(table.body.length, table.totalRows, table.columns)}
         </span>
+        <WrapButton on={wrap} onToggle={() => setWrap(!wrap)} />
         <IconButton
           small
           label="Open in default app"
@@ -117,7 +124,14 @@ export default function CsvViewer({
           <p className="pane-empty">This file is empty.</p>
         </ScrollArea>
       ) : (
-        <DataTable header={table.header} rows={table.body} columns={table.columns} />
+        <DataTable
+          label={basename(filePath)}
+          header={table.header}
+          rows={table.body}
+          columns={table.columns}
+          wrap={wrap}
+          decimalComma={table.decimalComma}
+        />
       )}
     </div>
   );

@@ -36,10 +36,14 @@ describe("FileViewerPane", () => {
   let createObjectURL: ReturnType<typeof vi.spyOn>;
   let revokeObjectURL: ReturnType<typeof vi.spyOn>;
 
+  let sizes: { mockRestore(): void }[] = [];
+
   beforeEach(() => {
     // jsdom has no layout: without a height, the tables draw no rows.
-    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(280);
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800);
+    sizes = [
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(280),
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800),
+    ];
     vi.clearAllMocks();
     createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -49,6 +53,7 @@ describe("FileViewerPane", () => {
     cleanup();
     createObjectURL.mockRestore();
     revokeObjectURL.mockRestore();
+    sizes.forEach((spy) => spy.mockRestore());
   });
 
   it("renders SVG safely via <img src=blob:> without script execution, revokes URL, and toggles to Edit code", async () => {

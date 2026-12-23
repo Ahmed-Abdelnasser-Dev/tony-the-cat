@@ -391,6 +391,130 @@ fn a_spreadsheet_over_25_mb_is_refused_like_a_binary_file() {
     assert_eq!(read_binary_file(&path, None).unwrap_err(), "File exceeds 25 MB limit");
 }
 
+fn sparse(cells: &[&str]) -> String {
+    let body: String = cells.iter().map(|r| format!(r#"<c r="{r}"><v>1</v></c>"#)).collect();
+    format!("<worksheet><sheetData><row>{body}</row></sheetData></worksheet>")
+}
+
+#[test]
+fn cells_far_apart_are_read_without_the_rectangle_between_them() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("sparse.xlsx");
+    workbook(&path, &[("Near", "worksheet", sparse(&["A1", "CL1000000"])), ("Far", "worksheet", sparse(&["XFD1048576", "A1"]))]);
+
+    let near = read_spreadsheet(&path, None, 3).unwrap();
+    assert_eq!((near.total_rows, near.total_columns, near.error), (1_000_000, 90, None));
+    assert_eq!(near.rows.len(), 3);
+    assert_eq!((near.rows[0].len(), near.rows[0][0].as_str(), near.rows[0][89].as_str()), (90, "1", ""));
+
+    let far = read_spreadsheet(&path, Some("Far"), 2).unwrap();
+    assert_eq!((far.total_rows, far.total_columns), (1_048_576, 16_384));
+    assert_eq!((far.rows.len(), far.rows[0].len(), far.rows[0][0].as_str()), (2, 200, "1"));
+}
+
+#[test]
+fn a_sheet_starts_at_its_first_used_row_and_column_in_any_cell_order() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("offset.xlsx");
+    workbook(&path, &[("S", "worksheet", sparse(&["D5", "C3", "B4"]))]);
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!((data.total_rows, data.total_columns), (3, 3));
+    assert_eq!(data.rows, [["", "1", ""], ["1", "", ""], ["", "", "1"]]);
+}
+
+/// An `.ods` with one sheet made of these rows.
+fn ods(path: &std::path::Path, rows: &str) {
+    use std::io::Write as _;
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("mimetype", stored).unwrap();
+    zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+    zip.start_file("META-INF/manifest.xml", stored).unwrap();
+    zip.write_all(b"<manifest:manifest/>").unwrap();
+    zip.start_file("content.xml", stored).unwrap();
+    write!(
+        zip,
+        r#"<office:document-content><office:body><office:spreadsheet><table:table table:name="S">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+    )
+    .unwrap();
+    zip.finish().unwrap();
+}
+
+const ODS_CELL: &str = r#"<table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell>"#;
+
+#[test]
+fn an_ods_reads_from_its_first_used_cell() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a.ods");
+    // Formatting repeated to the end of the sheet, as office apps write it, costs nothing.
+    ods(&path, &format!(
+        r#"<table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="16384"/></table:table-row><table:table-row><table:table-cell/>{ODS_CELL}<table:table-cell table:number-columns-repeated="16000"/></table:table-row><table:table-row table:number-rows-repeated="1048000"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#
+    ));
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!((data.sheets, data.total_rows, data.total_columns), (vec!["S".to_string()], 1, 1));
+    assert_eq!(data.rows, [["x"]]);
+}
+
+#[test]
+fn an_ods_that_would_unfold_to_millions_of_cells_is_refused() {
+    let dir = tempdir().unwrap();
+    for (name, rows) in [
+        // Two cells far apart.
+        ("apart", format!(
+            r#"<table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="100000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="89"/>{ODS_CELL}</table:table-row>"#
+        )),
+        // One row and one cell, repeated.
+        ("repeated", r#"<table:table-row table:number-rows-repeated="100000"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="90"/></table:table-row>"#.to_string()),
+    ] {
+        let path = dir.path().join(format!("{name}.ods"));
+        ods(&path, &rows);
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.", "{name}");
+    }
+}
+
+/// A BIFF8 `.xls` with one sheet holding the number 1 in these cells.
+fn xls(path: &std::path::Path, cells: &[(u16, u16)]) {
+    use std::io::Write as _;
+    fn record(out: &mut Vec<u8>, id: u16, data: &[u8]) {
+        out.extend(id.to_le_bytes());
+        out.extend((data.len() as u16).to_le_bytes());
+        out.extend(data);
+    }
+    let bof = |kind: u16| {
+        let mut data = vec![0, 6];
+        data.extend(kind.to_le_bytes());
+        data.resize(16, 0);
+        data
+    };
+    // The globals are BOF (20 bytes), BOUNDSHEET (13) and EOF (4); the sheet follows.
+    let mut book = Vec::new();
+    record(&mut book, 0x0809, &bof(0x0005));
+    let mut bound = 37u32.to_le_bytes().to_vec();
+    bound.extend([0, 0, 1, 0, b'S']);
+    record(&mut book, 0x0085, &bound);
+    record(&mut book, 0x000A, &[]);
+    record(&mut book, 0x0809, &bof(0x0010));
+    for &(row, column) in cells {
+        let mut data: Vec<u8> = [row, column, 0].iter().flat_map(|n| n.to_le_bytes()).collect();
+        data.extend(1f64.to_le_bytes());
+        record(&mut book, 0x0203, &data);
+    }
+    record(&mut book, 0x000A, &[]);
+    let mut file = cfb::create(path).unwrap();
+    file.create_stream("Workbook").unwrap().write_all(&book).unwrap();
+    file.flush().unwrap();
+}
+
+#[test]
+fn an_xls_is_read_up_to_5_million_cells() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a.xls");
+    xls(&path, &[(0, 0), (1, 1)]);
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().rows, [["1", ""], ["", "1"]]);
+    xls(&path, &[(0, 0), (65_535, 200)]);
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.");
+}
+
 #[test]
 fn the_main_window_never_leaves_tony() {
     let allowed = |url: &str| is_app_page(&url.parse().unwrap(), None);

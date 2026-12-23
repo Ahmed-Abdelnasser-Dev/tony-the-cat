@@ -3,7 +3,7 @@ import { ExternalLink } from "lucide-react";
 import { tell } from "../../lib/news";
 import { api, type SpreadsheetData } from "../../types";
 import { IconButton } from "../ui";
-import { DataTable, tableSize } from "./DataTable";
+import { DataTable, tableSize, WrapButton } from "./DataTable";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 import { ScrollArea } from "./ScrollArea";
 
@@ -18,17 +18,19 @@ function Workbook({ filePath }: { filePath: string }) {
   // The sheet of the last answer stays while the chosen one loads, for its tabs.
   const [data, setData] = useState<SpreadsheetData | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ sheet: string | null; reason: string } | null>(null);
+  const [wrap, setWrap] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setFailed(null);
     api
       .readSpreadsheet(filePath, chosen, MAX_SHEET_ROWS)
       .then((res) => {
         if (!cancelled) setData(res);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setFailed({ sheet: chosen, reason: String(e) });
       });
     return () => {
       cancelled = true;
@@ -38,14 +40,18 @@ function Workbook({ filePath }: { filePath: string }) {
   const sheet = data && (chosen === null || data.sheet === chosen) ? data : null;
   const body = useMemo(() => sheet?.rows.slice(1) ?? [], [sheet]);
 
-  if (error) {
-    return <UnsupportedFileView filePath={filePath} reason={error} />;
+  // Nothing was read yet: the file itself cannot be shown.
+  if (failed && !data) {
+    return <UnsupportedFileView filePath={filePath} reason={failed.reason} />;
   }
 
   const active = chosen ?? data?.sheet;
-  const message = !sheet
-    ? "Loading sheet..."
-    : sheet.error ?? (sheet.rows.length === 0 ? "This sheet is empty." : null);
+  const failure = failed && failed.sheet === chosen ? failed.reason : null;
+  const message =
+    failure ??
+    (!sheet
+      ? "Loading sheet..."
+      : sheet.error ?? (sheet.rows.length === 0 ? "This sheet is empty." : null));
 
   return (
     <div className="viewer-shell">
@@ -68,10 +74,11 @@ function Workbook({ filePath }: { filePath: string }) {
           </div>
         )}
         <span className="pane-faint viewer-meta">
-          {sheet && !sheet.error
+          {sheet && !sheet.error && !failure
             ? tableSize(body.length, Math.max(0, sheet.total_rows - 1), sheet.total_columns)
             : ""}
         </span>
+        <WrapButton on={wrap} onToggle={() => setWrap(!wrap)} />
         <IconButton
           small
           label="Open in default app"
@@ -87,7 +94,14 @@ function Workbook({ filePath }: { filePath: string }) {
           <p className="pane-empty">{message}</p>
         </ScrollArea>
       ) : (
-        <DataTable key={sheet.sheet} header={sheet.rows[0]} rows={body} columns={sheet.total_columns} />
+        <DataTable
+          key={sheet.sheet}
+          label={sheet.sheet}
+          header={sheet.rows[0]}
+          rows={body}
+          columns={sheet.total_columns}
+          wrap={wrap}
+        />
       )}
     </div>
   );

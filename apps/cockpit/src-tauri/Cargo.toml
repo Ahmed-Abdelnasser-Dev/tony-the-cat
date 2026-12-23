@@ -34,6 +34,9 @@ tokio = { version = "1.54", features = ["full"] }
 sysinfo.workspace = true
 trash = "5"
 calamine = "0.40"
+# The versions calamine reads with: the size of an .ods is checked before it is opened.
+quick-xml = "0.42"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Same versions Tauri 2.12 links; used to overlay browser webviews and attach
 # native navigation/error/favicon signals on Linux and Windows.
@@ -49,5 +52,5 @@ windows-core = "0.62"
 
 [dev-dependencies]
 tempfile = "3"
-# The version calamine reads with: tests build workbooks with it.
-zip = { version = "9", default-features = false }
+# The version calamine reads .xls with: tests build one with it.
+cfb = "0.17"
