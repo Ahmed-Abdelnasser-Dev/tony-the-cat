@@ -4,7 +4,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -234,8 +233,32 @@ fn check(watch: &dyn Watch) -> Result<(), Stop> {
     if watch.cancelled() { Err(Stop::Cancelled) } else { Ok(()) }
 }
 
-/// Copies one file, link or folder to `dst`, which must not exist. Links stay links.
-fn copy_entry(src: &Path, dst: &Path, watch: &mut dyn Watch) -> Result<(), Stop> {
+/// A new folder only its owner can look into.
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
+/// A new file only its owner can read.
+fn private_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Writes a folder's entries to the disk. Windows cannot open a folder as a file.
+fn sync_folder(dir: &Path) -> std::io::Result<()> {
+    if cfg!(unix) { fs::File::open(dir)?.sync_all() } else { Ok(()) }
+}
+
+/// Copies one file, link or folder to `dst`, which must not exist. Links stay links. What is
+/// being written is private until it gets the source's mode. With `sync`, it is on the disk
+/// when this returns.
+fn copy_entry(src: &Path, dst: &Path, sync: bool, watch: &mut dyn Watch) -> Result<(), Stop> {
     let failed = |e: std::io::Error| Stop::Failed(format!("Could not copy {}: {e}", src.display()));
     check(watch)?;
     let meta = fs::symlink_metadata(src).map_err(failed)?;
@@ -243,17 +266,20 @@ fn copy_entry(src: &Path, dst: &Path, watch: &mut dyn Watch) -> Result<(), Stop>
     if kind.is_symlink() {
         copy_link(src, dst).map_err(failed)
     } else if kind.is_dir() {
-        fs::create_dir(dst).map_err(failed)?;
+        private_dir(dst).map_err(failed)?;
         for entry in fs::read_dir(src).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            copy_entry(&entry.path(), &dst.join(entry.file_name()), watch)?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()), sync, watch)?;
+        }
+        if sync {
+            sync_folder(dst).map_err(failed)?;
         }
         // Last, since a new entry changes the time and a read-only folder takes none.
         keep_folder_meta(dst, &meta).map_err(failed)
     } else if kind.is_file() {
         watch.copying(src);
         let mut from = fs::File::open(src).map_err(failed)?;
-        let mut to = fs::OpenOptions::new().write(true).create_new(true).open(dst).map_err(failed)?;
+        let mut to = private_file(dst).map_err(failed)?;
         loop {
             check(watch)?;
             // Between two files this stays in the kernel.
@@ -265,7 +291,11 @@ fn copy_entry(src: &Path, dst: &Path, watch: &mut dyn Watch) -> Result<(), Stop>
         }
         let meta = from.metadata().map_err(failed)?;
         to.set_modified(meta.modified().map_err(failed)?).map_err(failed)?;
-        to.set_permissions(meta.permissions()).map_err(failed)
+        to.set_permissions(meta.permissions()).map_err(failed)?;
+        if sync {
+            to.sync_all().map_err(failed)?;
+        }
+        Ok(())
     } else {
         // Reading a pipe would wait forever.
         Err(Stop::Failed(format!("Could not copy {}: not a file or folder", src.display())))
@@ -343,21 +373,73 @@ fn temp_path(dest_dir: &Path, name: &OsStr, tag: &str) -> PathBuf {
     dest_dir.join(format!(".{short}.tony-{tag}.tmp"))
 }
 
-/// Held from choosing a free name until it is taken, so two jobs cannot choose the same one.
-static PLACING: Mutex<()> = Mutex::new(());
+/// Renames `from` to `to`, which must not exist: `AlreadyExists` when it does.
+#[cfg(target_os = "linux")]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (old, new) = (c(from)?, c(to)?);
+    // SAFETY: both are NUL-terminated and live through the call.
+    let done = unsafe {
+        libc::renameat2(libc::AT_FDCWD, old.as_ptr(), libc::AT_FDCWD, new.as_ptr(), libc::RENAME_NOREPLACE)
+    };
+    if done == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        // A filesystem that cannot promise it.
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => fs::rename(from, to),
+        _ => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::PCWSTR;
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (old, new) = (wide(from), wide(to));
+    // Without flags it neither replaces nor copies to another disk.
+    // SAFETY: both are NUL-terminated and live through the call.
+    unsafe { MoveFileExW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr()), MOVE_FILE_FLAGS(0)) }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Renames `from` to the first of the names `free` offers that is still free.
+fn rename_to_free(from: &Path, mut free: impl FnMut() -> PathBuf) -> std::io::Result<PathBuf> {
+    loop {
+        let target = free();
+        match rename_new(from, &target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
 
 /// Renames `from` to a free name for `name` in `dest_dir`.
 fn place(from: &Path, dest_dir: &Path, name: &OsStr, is_dir: bool) -> std::io::Result<PathBuf> {
-    let _guard = PLACING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let target = unique_dest_path(dest_dir, name, is_dir);
-    fs::rename(from, &target).map(|()| target)
+    rename_to_free(from, || unique_dest_path(dest_dir, name, is_dir))
 }
 
 /// Copies `src` into `dest_dir`, or leaves nothing of it there.
-fn copy_into(src: &Path, dest_dir: &Path, tag: &str, watch: &mut dyn Watch) -> Result<PathBuf, Stop> {
+fn copy_into(
+    src: &Path,
+    dest_dir: &Path,
+    tag: &str,
+    sync: bool,
+    watch: &mut dyn Watch,
+) -> Result<PathBuf, Stop> {
     let name = file_name(src)?;
     let temp = temp_path(dest_dir, name, tag);
-    let copied = copy_entry(src, &temp, watch).and_then(|()| {
+    let copied = copy_entry(src, &temp, sync, watch).and_then(|()| {
         place(&temp, dest_dir, name, is_real_dir(src))
             .map_err(|e| Stop::Failed(format!("Could not copy {}: {e}", src.display())))
     });
@@ -461,7 +543,7 @@ pub fn run(
         check(watch)?;
         watch.copying(src);
         if kind == JobKind::Copy {
-            let target = copy_into(src, dest_dir, tag, watch)?;
+            let target = copy_into(src, dest_dir, tag, false, watch)?;
             watch.landed(&target);
         } else if stays(src) {
             watch.landed(src);
@@ -473,11 +555,18 @@ pub fn run(
                     if !counted {
                         count(src, watch)?;
                     }
-                    let target = copy_into(src, dest_dir, tag, watch)?;
+                    // The original goes only when the copy would survive a power cut.
+                    let target = copy_into(src, dest_dir, tag, true, watch)?;
                     watch.landed(&target);
-                    remove_entry(src).map_err(|e| {
-                        Stop::Failed(format!("Copied but could not remove {}: {e}", src.display()))
-                    })?;
+                    sync_folder(dest_dir)
+                        .and_then(|()| remove_entry(src))
+                        .map_err(|e| {
+                            Stop::Failed(format!(
+                                "Copied but could not remove all of {}: {e}. The full copy is at {}",
+                                src.display(),
+                                target.display()
+                            ))
+                        })?;
                 }
                 Err(e) => {
                     return Err(Stop::Failed(format!("Could not move {}: {e}", src.display())));
@@ -575,4 +664,37 @@ pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<Spreadsh
         });
     }
     Ok(SpreadsheetData { sheets })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_never_replaces_what_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, taken, folder) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("empty"));
+        fs::write(&from, "new").unwrap();
+        fs::write(&taken, "old").unwrap();
+        fs::create_dir(&folder).unwrap();
+        for target in [&taken, &folder] {
+            let refused = rename_new(&from, target).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists, "{target:?}");
+        }
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "old");
+        assert!(from.exists() && folder.is_dir());
+    }
+
+    #[test]
+    fn a_name_taken_in_between_gives_the_next_free_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        fs::write(&from, "new").unwrap();
+        fs::write(dir.path().join("first"), "someone else").unwrap();
+        // The first name was free when it was chosen, and is not any more.
+        let mut names = ["first", "second"].into_iter().map(|n| dir.path().join(n));
+        let target = rename_to_free(&from, || names.next().unwrap()).unwrap();
+        assert_eq!(target, dir.path().join("second"));
+        assert_eq!(fs::read_to_string(dir.path().join("first")).unwrap(), "someone else");
+    }
 }

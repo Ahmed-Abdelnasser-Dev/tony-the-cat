@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use tempfile::tempdir;
-use tony_the_cat_desktop::file_jobs::{JobEvent, JobState, run_job};
+use tony_the_cat_desktop::file_jobs::{JobEvent, JobState, Jobs, run_job};
 use tony_the_cat_desktop::file_ops::{JobKind, Stop, Watch, run};
 
 const MIB: usize = 1024 * 1024;
@@ -230,16 +230,25 @@ fn a_cancelled_copy_of_a_read_only_folder_leaves_nothing() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+/// A folder on another disk than `here`. Says so when there is none, past the test capture.
+#[cfg(unix)]
+fn other_disk(here: &Path) -> Option<tempfile::TempDir> {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let other = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dev = |path: &Path| fs::metadata(path).unwrap().dev();
+    if dev(here) == dev(other.path()) {
+        let _ = writeln!(std::io::stderr(), "SKIPPED a cross-disk test: one disk holds both folders");
+        return None;
+    }
+    Some(other)
+}
+
 #[cfg(unix)]
 #[test]
 fn a_move_to_another_disk_removes_the_original_only_when_the_copy_is_complete() {
-    use std::os::unix::fs::MetadataExt as _;
     let dir = tempdir().unwrap();
-    let other = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    if fs::metadata(dir.path()).unwrap().dev() == fs::metadata(other.path()).unwrap().dev() {
-        eprintln!("skipped: the temporary folder and the build folder are on one disk");
-        return;
-    }
+    let Some(other) = other_disk(dir.path()) else { return };
     let (tree, _) = tree(dir.path());
 
     let mut watch = AtFirstChunk::new(true, || {});
@@ -253,6 +262,125 @@ fn a_move_to_another_disk_removes_the_original_only_when_the_copy_is_complete() 
     assert_eq!((last.state, last.bytes_done, last.bytes_total), (JobState::Done, 3 * MIB as u64, 3 * MIB as u64));
     assert!(!tree.exists());
     assert_eq!(names(other.path()), ["tree"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_that_cannot_remove_all_of_the_source_says_the_copy_is_whole() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempdir().unwrap();
+    let Some(other) = other_disk(dir.path()) else { return };
+    let (tree, _) = tree(dir.path());
+    fs::set_permissions(tree.join("sub"), fs::Permissions::from_mode(0o500)).unwrap();
+
+    let seen = events(JobKind::Move, std::slice::from_ref(&tree), Some(other.path()), false);
+
+    let last = &seen.last().unwrap().1;
+    let target = other.path().join("tree");
+    assert_eq!((last.state, last.items_done), (JobState::Failed, 0));
+    let error = last.error.as_ref().unwrap();
+    assert!(error.contains(&format!("The full copy is at {}", target.display())), "{error}");
+    assert_eq!(last.results, [target.to_string_lossy()]);
+    assert_eq!(fs::metadata(target.join("sub/big.bin")).unwrap().len(), 3 * MIB as u64);
+    for locked in [tree.join("sub"), target.join("sub")] {
+        fs::set_permissions(locked, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_being_copied_is_private_until_it_is_complete() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let dir = tempdir().unwrap();
+    let (tree, dest) = tree(dir.path());
+    for (path, bits) in [(tree.clone(), 0o755), (tree.join("sub"), 0o755), (tree.join("sub/big.bin"), 0o644)] {
+        fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+    }
+
+    let mut during = Vec::new();
+    let temp = dest.join(".tree.tony-t.tmp");
+    let mut watch = AtFirstChunk::new(false, || {
+        during = ["", "sub", "sub/big.bin"].map(|p| mode(&temp.join(p))).to_vec();
+    });
+    run(JobKind::Copy, &[tree], Some(&dest), "t", &mut watch).ok().unwrap();
+    drop(watch);
+
+    assert_eq!(during, [0o700, 0o700, 0o600]);
+    assert_eq!(["tree", "tree/sub", "tree/sub/big.bin"].map(|p| mode(&dest.join(p))), [0o755, 0o755, 0o644]);
+}
+
+/// The events of a job, as they arrive from its thread.
+fn started(
+    jobs: &Jobs,
+    sources: Vec<PathBuf>,
+    dest: PathBuf,
+    mut first: impl FnMut() + Send + 'static,
+) -> (String, std::sync::mpsc::Receiver<JobEvent>) {
+    let (send, events) = std::sync::mpsc::channel();
+    let mut calls = 0;
+    let id = jobs
+        .start(JobKind::Copy, sources, Some(dest), move |event| {
+            calls += 1;
+            if calls == 1 {
+                first();
+            }
+            let _ = send.send(event);
+        })
+        .unwrap();
+    (id, events)
+}
+
+fn last_of(events: &std::sync::mpsc::Receiver<JobEvent>) -> JobEvent {
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        if event.state != JobState::Running {
+            return event;
+        }
+    }
+}
+
+fn forgotten(jobs: &Jobs, id: &str) -> bool {
+    let until = Instant::now() + Duration::from_secs(5);
+    while jobs.cancel(id) {
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+#[test]
+fn a_started_job_can_be_cancelled_and_then_leaves_the_registry() {
+    let dir = tempdir().unwrap();
+    let (tree, dest) = tree(dir.path());
+    let jobs = Jobs::default();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (id, events) = started(&jobs, vec![tree], dest.clone(), move || {
+        let _ = wait.recv();
+    });
+
+    assert!(jobs.cancel(&id));
+    go.send(()).unwrap();
+
+    let last = last_of(&events);
+    assert_eq!((last.id.as_str(), last.state), (id.as_str(), JobState::Cancelled));
+    assert!(forgotten(&jobs, &id));
+    assert_eq!(names(&dest), [""; 0]);
+}
+
+#[test]
+fn a_job_that_panics_still_ends_as_failed_and_leaves_the_registry() {
+    let dir = tempdir().unwrap();
+    let (tree, dest) = tree(dir.path());
+    let jobs = Jobs::default();
+    let (id, events) = started(&jobs, vec![tree], dest, || panic!("boom"));
+
+    let last = last_of(&events);
+    assert_eq!(last.state, JobState::Failed);
+    assert!(last.error.as_ref().unwrap().contains("boom"), "{:?}", last.error);
+    assert!(forgotten(&jobs, &id));
 }
 
 #[test]

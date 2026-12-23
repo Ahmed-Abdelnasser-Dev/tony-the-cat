@@ -1,6 +1,7 @@
 //! Copy, move and trash on their own threads, with progress and cancel.
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -107,8 +108,19 @@ pub fn run_job(
         error: None,
     };
     let mut progress = Progress { now, landed: Vec::new(), cancel, emit, sent: Instant::now() };
-    progress.send();
-    let ended = file_ops::run(kind, sources, dest_dir, id, &mut progress);
+    // A panic must not leave a card on screen or a job in the registry.
+    let ended = catch_unwind(AssertUnwindSafe(|| {
+        progress.send();
+        file_ops::run(kind, sources, dest_dir, id, &mut progress)
+    }))
+    .unwrap_or_else(|panic| {
+        let what = panic
+            .downcast_ref::<&str>()
+            .map(ToString::to_string)
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        Err(Stop::Failed(format!("Stopped by an internal error: {what}")))
+    });
     progress.now.state = match ended {
         Ok(()) => JobState::Done,
         Err(Stop::Cancelled) => JobState::Cancelled,
@@ -156,10 +168,13 @@ impl Jobs {
         Ok(id)
     }
 
-    /// Asks a job to stop. One that has ended is left alone.
-    pub fn cancel(&self, id: &str) {
-        if let Some(cancel) = self.running().get(id) {
+    /// Asks a job to stop. False when there is none with this id.
+    pub fn cancel(&self, id: &str) -> bool {
+        let running = self.running();
+        let job = running.get(id);
+        if let Some(cancel) = job {
             cancel.store(true, Ordering::Relaxed);
         }
+        job.is_some()
     }
 }
