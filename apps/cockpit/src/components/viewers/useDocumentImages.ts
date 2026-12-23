@@ -5,6 +5,8 @@ import { api } from "../../types";
 
 const MAX_LOCAL_IMAGES = 50;
 const WEB = /^(https?:)?\/\//i;
+// Windows takes any two leading separators for a network share.
+const SHARE = /^[\\/]{2}/;
 // Two letters or more before the colon: one is a Windows drive.
 const SCHEME = /^[a-z][a-z\d+.-]+:/i;
 
@@ -38,7 +40,7 @@ export function useDocumentImages(
       if (paths.size === MAX_LOCAL_IMAGES || WEB.test(src) || SCHEME.test(src)) continue;
       const path = resolveLink(filePath, src);
       // Reading from a network share would sign in to it, wherever the document says it is.
-      if (path.startsWith("\\\\") && !filePath.startsWith("\\\\")) continue;
+      if (SHARE.test(path) && !SHARE.test(filePath)) continue;
       paths.set(img, path);
     }
     if (paths.size === 0) return;

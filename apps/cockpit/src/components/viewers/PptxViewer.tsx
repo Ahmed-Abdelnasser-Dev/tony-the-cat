@@ -10,6 +10,8 @@ import { UnsupportedFileView } from "./UnsupportedFileView";
 
 /** The largest part unpacked from the file: a zip can hold far more than it weighs. */
 const MAX_PART_BYTES = 25 * 1024 * 1024;
+/** The most unpacked at once: all the text, or the pictures of one slide. */
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 /** What the text and the order of the slides are read from. */
 const TEXT_PARTS = /^ppt\/(presentation\.xml|_rels\/presentation\.xml\.rels|slides\/(_rels\/)?[^/]+\.(xml|rels))$/i;
 
@@ -42,14 +44,24 @@ function extractSlideParagraphs(xml: string): string[] {
   return paragraphs;
 }
 
+/** A relation's target as a path in the file: from the slide's folder, unless it starts at the root. */
+function partPath(target: string): string | null {
+  try {
+    return decodeURIComponent(new URL(target, "zip:/ppt/slides/").pathname.slice(1));
+  } catch {
+    // Not a path, such as a lone "%": the rest of the deck is still readable.
+    return null;
+  }
+}
+
 function extractSlideMediaPaths(relsXml: string): string[] {
   const parser = new DOMParser();
   const doc = parser.parseFromString(relsXml, "application/xml");
   return Array.from(doc.getElementsByTagName("Relationship"))
-    .map((rel) => rel.getAttribute("Target") ?? "")
-    // From the slide's folder, unless it starts at the root of the file.
-    .map((target) => decodeURIComponent(new URL(target, "zip:/ppt/slides/").pathname.slice(1)))
-    .filter((path) => path.startsWith("ppt/media/") && imageMime(path).startsWith("image/"));
+    // An external target is a link, not a part of this file.
+    .filter((rel) => rel.getAttribute("TargetMode") !== "External")
+    .map((rel) => partPath(rel.getAttribute("Target") ?? ""))
+    .filter((path): path is string => !!path?.startsWith("ppt/media/") && imageMime(path).startsWith("image/"));
 }
 
 /** The slides in the order of the presentation; file names only say in which order they were made. */
@@ -76,7 +88,12 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
   const [file, setFile] = useState<{ bytes: Uint8Array; slides: SlideData[] } | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [pictures, setPictures] = useState<{ slide: SlideData; urls: string[]; tooLarge: number } | null>(null);
+  const [pictures, setPictures] = useState<{
+    slide: SlideData;
+    urls: string[];
+    tooLarge: number;
+    overTotal: number;
+  } | null>(null);
   const slides = file?.slides ?? null;
   const slide = slides?.[activeIdx] ?? null;
 
@@ -90,9 +107,15 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
       .readBinaryFile(filePath)
       .then((bytes) => {
         if (cancelled) return;
+        let total = 0;
         const archive = unzipSync(bytes, {
-          filter: (part) => TEXT_PARTS.test(part.name) && part.originalSize <= MAX_PART_BYTES,
+          filter: (part) => {
+            if (!TEXT_PARTS.test(part.name) || part.originalSize > MAX_PART_BYTES) return false;
+            total += part.originalSize;
+            return total <= MAX_TOTAL_BYTES;
+          },
         });
+        if (total > MAX_TOTAL_BYTES) throw new Error("Presentation text exceeds 100 MB limit");
         const parsed: SlideData[] = slideNames(archive).map((name, at) => {
           const rels = archive[name.replace(/([^/]+)$/, "_rels/$1.rels")];
           return {
@@ -116,13 +139,19 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
   useEffect(() => {
     if (!file || !slide?.media.length) return;
     let tooLarge = 0;
+    let overTotal = 0;
+    let total = 0;
     let parts: Record<string, Uint8Array> = {};
     try {
       parts = unzipSync(file.bytes, {
         filter: (part) => {
           if (!slide.media.includes(part.name)) return false;
-          if (part.originalSize <= MAX_PART_BYTES) return true;
-          tooLarge += 1;
+          if (part.originalSize > MAX_PART_BYTES) tooLarge += 1;
+          else if (total + part.originalSize > MAX_TOTAL_BYTES) overTotal += 1;
+          else {
+            total += part.originalSize;
+            return true;
+          }
           return false;
         },
       });
@@ -134,8 +163,12 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
       .map((path) =>
         URL.createObjectURL(new Blob([parts[path] as Uint8Array<ArrayBuffer>], { type: imageMime(path) }))
       );
-    setPictures({ slide, urls, tooLarge });
-    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+    setPictures({ slide, urls, tooLarge, overTotal });
+    return () => {
+      // Or coming back to this slide would draw them once more before new ones are made.
+      setPictures(null);
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
   }, [file, slide]);
 
   if (error) {
@@ -213,6 +246,12 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
                 {shown && shown.tooLarge > 0 && (
                   <p className="pane-faint">
                     {shown.tooLarge === 1 ? "1 picture over 25 MB is" : `${shown.tooLarge} pictures over 25 MB are`} not shown.
+                  </p>
+                )}
+                {shown && shown.overTotal > 0 && (
+                  <p className="pane-faint">
+                    {shown.overTotal === 1 ? "1 picture" : `${shown.overTotal} pictures`} past the 100 MB limit of a
+                    slide {shown.overTotal === 1 ? "is" : "are"} not shown.
                   </p>
                 )}
               </>

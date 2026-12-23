@@ -16,6 +16,18 @@ function release(canvas: HTMLCanvasElement) {
   canvas.height = 0;
 }
 
+/** The screen's pixels in a CSS pixel; changes with the desktop's scale and between screens. */
+function usePixelRatio(): number {
+  const [ratio, setRatio] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    const screen = window.matchMedia?.(`(resolution: ${ratio}dppx)`);
+    const changed = () => setRatio(window.devicePixelRatio || 1);
+    screen?.addEventListener("change", changed);
+    return () => screen?.removeEventListener("change", changed);
+  }, [ratio]);
+  return ratio;
+}
+
 /** One page of a PDF: its picture, and over it the text that can be selected and found. */
 export function PdfPage({
   doc,
@@ -25,7 +37,6 @@ export function PdfPage({
   current,
   reveal,
   onSize,
-  onError,
 }: {
   doc: PDFDocumentProxy;
   number: number;
@@ -37,13 +48,14 @@ export function PdfPage({
   reveal: RefObject<boolean>;
   /** The page's size at scale 1. */
   onSize: (number: number, size: PageSize) => void;
-  onError: (error: unknown) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const pageRef = useRef<PDFPageProxy | null>(null);
   const [drawn, setDrawn] = useState(0);
-  const callbacks = useRef({ onSize, onError });
-  callbacks.current = { onSize, onError };
+  const [failed, setFailed] = useState(false);
+  const ratio = usePixelRatio();
+  const sized = useRef(onSize);
+  sized.current = onSize;
 
   useEffect(() => {
     const el = host.current!;
@@ -60,15 +72,17 @@ export function PdfPage({
     let layer: TextLayer | null = null;
     let canvas: HTMLCanvasElement | null = null;
 
+    setFailed(false);
+
     void (async () => {
       const page = await doc.getPage(number);
       if (cancelled) return;
       pageRef.current = page;
-      callbacks.current.onSize(number, page.getViewport({ scale: 1 }));
+      sized.current(number, page.getViewport({ scale: 1 }));
 
       const viewport = page.getViewport({ scale });
       const sharp = Math.min(
-        window.devicePixelRatio || 1,
+        ratio,
         Math.sqrt(MAX_CANVAS_AREA / (viewport.width * viewport.height))
       );
       canvas = document.createElement("canvas");
@@ -89,12 +103,16 @@ export function PdfPage({
       const text = document.createElement("div");
       text.className = "viewer-pdf-text";
       layer = new TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport });
-      await layer.render();
-      if (cancelled) return;
+      // Without its text the picture of the page is still worth showing.
+      const written = await layer.render().then(() => true, () => false);
+      if (cancelled || !written) return;
       sheet.append(text);
       setDrawn((n) => n + 1);
-    })().catch((e) => {
-      if (!cancelled) callbacks.current.onError(e);
+    })().catch(() => {
+      if (cancelled) return;
+      sheet.querySelectorAll("canvas").forEach(release);
+      sheet.replaceChildren();
+      setFailed(true);
     });
     return () => {
       cancelled = true;
@@ -102,7 +120,7 @@ export function PdfPage({
       layer?.cancel();
       if (canvas && !canvas.isConnected) release(canvas);
     };
-  }, [doc, number, scale]);
+  }, [doc, number, scale, ratio]);
 
   useEffect(() => {
     const layer = host.current?.querySelector(".viewer-pdf-text");
@@ -132,5 +150,10 @@ export function PdfPage({
     "--scale-round-x": "1px",
     "--scale-round-y": "1px",
   } as React.CSSProperties;
-  return <div ref={host} className="viewer-pdf-sheet" style={style} />;
+  return (
+    <>
+      <div ref={host} className="viewer-pdf-sheet" style={style} />
+      {failed && <p className="viewer-pdf-failed">This page cannot be shown.</p>}
+    </>
+  );
 }

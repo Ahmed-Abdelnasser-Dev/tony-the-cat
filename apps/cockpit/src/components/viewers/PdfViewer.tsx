@@ -344,7 +344,6 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
                     current={find.current?.page === number ? find.current : null}
                     reveal={reveal}
                     onSize={onSize}
-                    onError={(e) => setError(String(e))}
                   />
                 </div>
               );

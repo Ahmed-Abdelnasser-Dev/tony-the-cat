@@ -151,7 +151,7 @@ describe("Markdown images", () => {
   });
 
   it("never reads a network share or a link with a scheme", async () => {
-    render(viewer('<img alt="unc" src="\\\\host\\share\\a.png"> <img alt="file" src="file:///etc/x.png">'));
+    render(viewer('<img alt="unc" src="\\\\host\\share\\a.png"> <img alt="file" src="file:///etc/x.png"> <img alt="encoded" src="%2F%2Fhost/share/a.png"> <img alt="mixed" src="/\\host\\share\\a.png">'));
     expect(watched).toHaveLength(0);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Load web images" })).toBeNull());
   });
