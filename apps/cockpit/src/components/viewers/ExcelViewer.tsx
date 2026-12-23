@@ -4,6 +4,7 @@ import { tell } from "../../lib/news";
 import { api, type SpreadsheetData } from "../../types";
 import { IconButton } from "../ui";
 import { UnsupportedFileView } from "./UnsupportedFileView";
+import { ScrollArea } from "./ScrollArea";
 
 export default function ExcelViewer({ filePath }: { filePath: string }) {
   const [data, setData] = useState<SpreadsheetData | null>(null);
@@ -73,7 +74,7 @@ export default function ExcelViewer({ filePath }: { filePath: string }) {
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-table-wrap">
+      <ScrollArea className="viewer-table-wrap">
         {!data ? (
           <p className="pane-empty">Loading workbook...</p>
         ) : !sheet || sheet.rows.length === 0 ? (
@@ -98,7 +99,7 @@ export default function ExcelViewer({ filePath }: { filePath: string }) {
             </tbody>
           </table>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

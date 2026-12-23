@@ -5,6 +5,7 @@ import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
 import { SafeDocument } from "./SafeDocument";
+import { ScrollArea } from "./ScrollArea";
 
 export default function MarkdownViewer({
   content,
@@ -37,9 +38,9 @@ export default function MarkdownViewer({
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-doc-wrap">
+      <ScrollArea className="viewer-doc-wrap">
         <SafeDocument html={html} filePath={filePath} onOpenFile={onOpenFile} />
-      </div>
+      </ScrollArea>
     </div>
   );
 }

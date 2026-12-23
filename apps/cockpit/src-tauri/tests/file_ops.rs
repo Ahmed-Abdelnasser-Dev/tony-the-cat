@@ -6,7 +6,7 @@ use std::path::Path;
 use tempfile::tempdir;
 use tony_the_cat_desktop::cockpit::list_directory;
 use tony_the_cat_desktop::file_ops::{
-    MAX_BINARY_FILE_BYTES, cell_text, copy_paths, create_dir, create_file, move_paths, read_binary_file,
+    MAX_BINARY_FILE_BYTES, cell_text, copy_paths, create_dir, create_file, mime_for_path, move_paths, read_binary_file,
     rename_path,
 };
 use tony_the_cat_desktop::media_stream::MediaRegistry;
@@ -146,10 +146,7 @@ fn read_binary_file_reads_small_files_and_rejects_over_25mb() {
     let small = dir.path().join("sample.png");
     fs::write(&small, b"\x89PNG\r\n\x1a\n").unwrap();
 
-    let res = read_binary_file(&small, None).unwrap();
-    assert_eq!(res.size_bytes, 8);
-    assert_eq!(res.mime_hint, "image/png");
-    assert!(!res.data_b64.is_empty());
+    assert_eq!(read_binary_file(&small, None).unwrap(), b"\x89PNG\r\n\x1a\n");
 
     // Create a file 1 byte over the 25 MB hard cap using sparse/seek write
     let big = dir.path().join("huge.bin");
@@ -162,6 +159,22 @@ fn read_binary_file_reads_small_files_and_rejects_over_25mb() {
         err.contains("File exceeds 25 MB limit"),
         "expected 25 MB limit error, got: {err}"
     );
+}
+
+#[test]
+fn audio_files_have_audio_mime_types() {
+    for (name, mime) in [
+        ("a.mp3", "audio/mpeg"),
+        ("a.wav", "audio/wav"),
+        ("a.ogg", "audio/ogg"),
+        ("a.oga", "audio/ogg"),
+        ("a.opus", "audio/ogg"),
+        ("a.FLAC", "audio/flac"),
+        ("a.m4a", "audio/mp4"),
+        ("a.aac", "audio/aac"),
+    ] {
+        assert_eq!(mime_for_path(std::path::Path::new(name)), mime, "{name}");
+    }
 }
 
 /// Asks the media server for `url`, the way a video player does: (status line + headers, body).

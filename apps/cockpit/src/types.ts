@@ -96,12 +96,6 @@ export interface DirEntryItem {
   is_hidden: boolean;
 }
 
-export interface BinaryFileResult {
-  data_b64: string;
-  size_bytes: number;
-  mime_hint: string;
-}
-
 export interface SpreadsheetSheet {
   name: string;
   rows: string[][];
@@ -570,7 +564,11 @@ export const api = {
   movePaths: (sources: string[], destDir: string) =>
     invoke<string[]>("move_paths", { sources, destDir }),
   readBinaryFile: (path: string, maxBytes?: number) =>
-    invoke<BinaryFileResult>("read_binary_file", { path, maxBytes: maxBytes ?? null }),
+    invoke<ArrayBuffer>("read_binary_file", { path, maxBytes: maxBytes ?? null }).then(
+      (bytes) => new Uint8Array(bytes)
+    ),
+  reportMediaPlaying: (paneId: string, playing: boolean) =>
+    invoke<void>("report_media_playing", { paneId, playing }),
   readSpreadsheet: (path: string, maxRows?: number) =>
     invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
   openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
