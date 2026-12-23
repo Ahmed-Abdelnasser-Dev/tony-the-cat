@@ -1,14 +1,20 @@
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import mammoth from "mammoth";
-import DOMPurify from "dompurify";
 import { base64ToUint8Array } from "../../lib/base64";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { IconButton } from "../ui";
+import { SafeDocument } from "./SafeDocument";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 
-export default function DocxViewer({ filePath }: { filePath: string }) {
+export default function DocxViewer({
+  filePath,
+  onOpenFile,
+}: {
+  filePath: string;
+  onOpenFile?: (path: string) => void;
+}) {
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +30,7 @@ export default function DocxViewer({ filePath }: { filePath: string }) {
         const bytes = base64ToUint8Array(res.data_b64);
         const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
         if (cancelled) return;
-        setHtml(DOMPurify.sanitize(result.value));
+        setHtml(result.value);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -57,10 +63,7 @@ export default function DocxViewer({ filePath }: { filePath: string }) {
         {html === null ? (
           <p className="pane-empty">Loading document...</p>
         ) : (
-          <article
-            className="viewer-prose"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <SafeDocument html={html} filePath={filePath} onOpenFile={onOpenFile} />
         )}
       </div>
     </div>

@@ -2,6 +2,7 @@ pub mod cockpit;
 pub mod external_url;
 pub mod file_ops;
 pub mod media_stream;
+pub mod navigation;
 pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
@@ -658,20 +659,12 @@ fn authorize_media_path(
     path: String,
     registry: State<'_, media_stream::MediaRegistry>,
 ) -> Result<String, String> {
-    let token = registry.authorize(PathBuf::from(path))?;
-    Ok(format!("tonyfile://localhost/{token}"))
+    registry.open(PathBuf::from(path))
 }
 
 #[tauri::command]
-fn revoke_media_path(
-    token: String,
-    registry: State<'_, media_stream::MediaRegistry>,
-) -> Result<(), String> {
-    let trimmed = token
-        .strip_prefix("tonyfile://localhost/")
-        .unwrap_or(&token);
-    registry.revoke(trimmed);
-    Ok(())
+fn revoke_media_path(url: String, registry: State<'_, media_stream::MediaRegistry>) {
+    registry.revoke(&url);
 }
 
 #[tauri::command]
@@ -1471,10 +1464,7 @@ pub fn run() {
         .manage(draft_store)
         .manage(startup::StartupNotice(Mutex::new(startup_notice)))
         .manage(media_stream::MediaRegistry::new())
-        .register_uri_scheme_protocol("tonyfile", |ctx, request| {
-            let registry = ctx.app_handle().state::<media_stream::MediaRegistry>();
-            media_stream::handle_media_request(&registry, &request)
-        })
+        .plugin(navigation::guard())
         .setup(move |app| {
             // Seed the active Workspace so the first switch away records inactive_since.
             let active = app

@@ -103,7 +103,7 @@ export default function ImageViewer({ filePath }: { filePath: string }) {
             alt={basename(filePath)}
             className="viewer-image"
             data-fit={zoom === "fit" || undefined}
-            style={zoom === "fit" ? undefined : { transform: `scale(${zoom})`, transformOrigin: "center" }}
+            style={zoom === "fit" || !dims ? undefined : { width: dims.w * zoom, maxWidth: "none" }}
             onLoad={(e) => {
               const img = e.currentTarget;
               setDims({ w: img.naturalWidth, h: img.naturalHeight });

@@ -1585,7 +1585,7 @@ export function App() {
           onToggleFocus={handleToggleFocus}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenFile={(path) =>
-            void handleOpenPane({ type: "editor", file_path: path }, true)
+            void handleOpenPane({ type: "editor", file_path: path })
           }
           onUpdatePaneUrl={(paneId, url) => {
             if (!activeWs) return;

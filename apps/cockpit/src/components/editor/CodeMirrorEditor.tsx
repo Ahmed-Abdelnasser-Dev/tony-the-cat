@@ -223,6 +223,7 @@ export default function CodeMirrorEditor({
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
   const readOnlyCompRef = useRef(new Compartment());
+  const historyCompRef = useRef(new Compartment());
 
   useEffect(() => {
     const host = hostRef.current;
@@ -235,7 +236,7 @@ export default function CodeMirrorEditor({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         drawSelection(),
-        history(),
+        historyCompRef.current.of(history()),
         foldGutter(),
         indentOnInput(),
         bracketMatching(),
@@ -290,7 +291,10 @@ export default function CodeMirrorEditor({
     try {
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
+        // Another text from outside, such as the file just read: Undo must not go back before it.
+        effects: historyCompRef.current.reconfigure([]),
       });
+      view.dispatch({ effects: historyCompRef.current.reconfigure(history()) });
     } finally {
       syncingRef.current = false;
     }

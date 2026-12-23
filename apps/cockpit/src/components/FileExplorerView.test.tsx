@@ -277,4 +277,70 @@ describe("FileExplorerView", () => {
       expect(svg?.style.color).toMatch(/^var\(--color-/);
     }
   });
+
+  describe("keyboard", () => {
+    const list = () =>
+      vi.mocked(api.listDirEntries).mockImplementation(async (dir) =>
+        dir === "/proj"
+          ? [entry("src", { is_dir: true }), entry("main.ts")]
+          : [entry("app.tsx", { dir: "/proj/src" })]
+      );
+
+    it("Enter on the trash question answers it instead of opening the file", async () => {
+      const user = userEvent.setup();
+      list();
+      vi.mocked(api.trashPaths).mockResolvedValue(undefined);
+      const onOpenFile = vi.fn();
+      render(<FileExplorerView rootDir="/proj" onOpenFile={onOpenFile} />);
+      await user.click(await screen.findByRole("button", { name: /main\.ts/ }));
+      await user.keyboard("{Delete}");
+      screen.getByRole("button", { name: "Move to Trash" }).focus();
+      await user.keyboard("{Enter}");
+      expect(api.trashPaths).toHaveBeenCalledWith(["/proj/main.ts"]);
+      expect(onOpenFile).not.toHaveBeenCalled();
+    });
+
+    it("Enter on a toolbar button presses it while a file is selected", async () => {
+      const user = userEvent.setup();
+      list();
+      const onOpenFile = vi.fn();
+      render(<FileExplorerView rootDir="/proj" onOpenFile={onOpenFile} />);
+      await user.click(await screen.findByRole("button", { name: /main\.ts/ }));
+      screen.getByRole("button", { name: "New folder" }).focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByRole("textbox", { name: "New folder name" })).toHaveFocus();
+      expect(onOpenFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps working after entering a folder and going back", async () => {
+      const user = userEvent.setup();
+      list();
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: /src/ }));
+      await user.keyboard("{Enter}");
+      const inside = await screen.findByRole("button", { name: /app\.tsx/ });
+      await user.keyboard("{ArrowDown}");
+      expect(inside).toHaveAttribute("data-selected", "true");
+      await user.keyboard("{Backspace}");
+      await screen.findByRole("button", { name: /main\.ts/ });
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("button", { name: /src/ })).toHaveAttribute("data-selected", "true");
+    });
+
+    it("stays on the file after a rename, and after a cancelled one", async () => {
+      const user = userEvent.setup();
+      let name = "main.ts";
+      vi.mocked(api.listDirEntries).mockImplementation(async () => [entry("a.ts"), entry(name)]);
+      vi.mocked(api.renamePath).mockImplementation(async (_path, next) => {
+        name = next;
+        return `/proj/${next}`;
+      });
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await user.click(await screen.findByRole("button", { name: /main\.ts/ }));
+      await user.keyboard("{F2}{Escape}");
+      expect(screen.getByRole("button", { name: /main\.ts/ })).toHaveFocus();
+      await user.keyboard("{F2}z{Enter}");
+      await waitFor(() => expect(screen.getByRole("button", { name: /z\.ts/ })).toHaveFocus());
+    });
+  });
 });

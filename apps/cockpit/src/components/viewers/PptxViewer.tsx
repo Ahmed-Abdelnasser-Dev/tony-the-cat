@@ -59,6 +59,26 @@ function extractSlideMediaPaths(relsXml: string): string[] {
   return targets;
 }
 
+/** The slides in the order of the presentation; file names only say in which order they were made. */
+function slideNames(archive: Record<string, Uint8Array>): string[] {
+  const xml = (name: string) =>
+    new DOMParser().parseFromString(archive[name] ? strFromU8(archive[name]) : "<none/>", "application/xml");
+  const targets = new Map(
+    Array.from(xml("ppt/_rels/presentation.xml.rels").getElementsByTagName("Relationship")).map((rel) => [
+      rel.getAttribute("Id"),
+      (rel.getAttribute("Target") ?? "").replace(/^\/?(ppt\/)?/, "ppt/"),
+    ])
+  );
+  const ordered = Array.from(xml("ppt/presentation.xml").getElementsByTagName("p:sldId"))
+    .map((slide) => targets.get(slide.getAttribute("r:id")) ?? "")
+    .filter((name) => archive[name]);
+  if (ordered.length > 0) return ordered;
+  const number = (name: string) => Number(/(\d+)\.xml$/.exec(name)?.[1]);
+  return Object.keys(archive)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+    .sort((a, b) => number(a) - number(b));
+}
+
 export default function PptxViewer({ filePath }: { filePath: string }) {
   const [slides, setSlides] = useState<SlideData[] | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -76,18 +96,10 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
       .then((res) => {
         if (cancelled) return;
         const archive = unzipSync(base64ToUint8Array(res.data_b64));
-        const slideFiles = Object.keys(archive)
-          .map((name) => {
-            const match = /^ppt\/slides\/slide(\d+)\.xml$/i.exec(name);
-            return match ? { name, number: Number(match[1]) } : null;
-          })
-          .filter((x): x is { name: string; number: number } => x !== null)
-          .sort((a, b) => a.number - b.number);
-
-        const parsed: SlideData[] = slideFiles.map(({ name, number }) => {
+        const parsed: SlideData[] = slideNames(archive).map((name, at) => {
           const xml = strFromU8(archive[name]);
           const paragraphs = extractSlideParagraphs(xml);
-          const relsKey = `ppt/slides/_rels/slide${number}.xml.rels`;
+          const relsKey = name.replace(/([^/]+)$/, "_rels/$1.rels");
           const images: string[] = [];
           if (archive[relsKey]) {
             const mediaPaths = extractSlideMediaPaths(strFromU8(archive[relsKey]));
@@ -101,7 +113,7 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
               images.push(url);
             }
           }
-          return { number, paragraphs, images };
+          return { number: at + 1, paragraphs, images };
         });
 
         setSlides(parsed);

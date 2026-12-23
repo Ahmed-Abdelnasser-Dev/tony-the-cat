@@ -165,6 +165,8 @@ export function FileExplorerView({
 
   // Only the latest listing may update the view: a slow folder can answer after a newer one.
   const loadSeqRef = useRef(0);
+  /** The folder whose answer is on screen. */
+  const [shownDir, setShownDir] = useState<string | null>(null);
   const load = useCallback(async (dir: string, hidden: boolean) => {
     const seq = ++loadSeqRef.current;
     const isLatest = () => seq === loadSeqRef.current;
@@ -177,7 +179,10 @@ export function FileExplorerView({
     } catch (e) {
       if (isLatest()) setError(String(e));
     } finally {
-      if (isLatest()) setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+        setShownDir(dir);
+      }
     }
   }, []);
 
@@ -185,7 +190,19 @@ export function FileExplorerView({
     void load(currentDir, includeHidden);
   }, [currentDir, includeHidden, load]);
 
+  // The row or field with the keyboard goes away with a new folder, name or answer. The keyboard
+  // then goes to the file it was about, or stays in this list.
+  const refocusRef = useRef(false);
+  useEffect(() => {
+    if (!refocusRef.current || loading || shownDir !== currentDir || inlineAction) return;
+    refocusRef.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const row = listRef.current?.querySelector<HTMLElement>("button.pane-row[data-selected]");
+    (row ?? rootRef.current)?.focus();
+  }, [loading, shownDir, currentDir, inlineAction, entries]);
+
   const navigate = useCallback((dir: string) => {
+    refocusRef.current = true;
     setHistory((prev) => {
       const active = prev.stack[prev.index];
       if (active === dir) return prev;
@@ -204,6 +221,7 @@ export function FileExplorerView({
   }, []);
 
   const goBack = useCallback(() => {
+    refocusRef.current = true;
     setHistory((prev) => (prev.index > 0 ? { ...prev, index: prev.index - 1 } : prev));
     setSelectedPaths(new Set());
     setAnchorPath(null);
@@ -211,6 +229,7 @@ export function FileExplorerView({
   }, []);
 
   const goForward = useCallback(() => {
+    refocusRef.current = true;
     setHistory((prev) =>
       prev.index < prev.stack.length - 1 ? { ...prev, index: prev.index + 1 } : prev
     );
@@ -335,6 +354,7 @@ export function FileExplorerView({
           setAnchorPath(renamed);
         }
       }
+      refocusRef.current = true;
       cancelInline();
       await load(currentDir, includeHidden);
     } catch (e) {
@@ -371,6 +391,7 @@ export function FileExplorerView({
     if (!trashPending || trashPending.length === 0) return;
     const targets = trashPending;
     setTrashPending(null);
+    refocusRef.current = true;
     try {
       await api.trashPaths(targets);
       setSelectedPaths(new Set());
@@ -472,6 +493,8 @@ export function FileExplorerView({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+    // The trash question is inside this view and has its own keys.
+    if (target?.closest('[role="alertdialog"]')) return;
 
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === "a") {
@@ -522,7 +545,9 @@ export function FileExplorerView({
       goUp();
       return;
     }
-    if (e.key === "Enter" && selectedItems.length === 1) {
+    // Enter on a toolbar button or folder name presses that.
+    const onList = target === rootRef.current || Boolean(target?.closest(".explorer-row"));
+    if (e.key === "Enter" && selectedItems.length === 1 && onList) {
       e.preventDefault();
       openItem(selectedItems[0]);
       return;
@@ -708,6 +733,7 @@ export function FileExplorerView({
                 void commitInline();
               } else if (e.key === "Escape") {
                 e.preventDefault();
+                refocusRef.current = true;
                 cancelInline();
               }
             }}
@@ -765,6 +791,7 @@ export function FileExplorerView({
                         void commitInline();
                       } else if (e.key === "Escape") {
                         e.preventDefault();
+                        refocusRef.current = true;
                         cancelInline();
                       }
                     }}

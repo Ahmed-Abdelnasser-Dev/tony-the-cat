@@ -5,30 +5,24 @@ import { api } from "../../types";
 import { Button } from "../ui";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 
-function tokenFromMediaUrl(url: string): string {
-  const slash = url.lastIndexOf("/");
-  return slash >= 0 ? url.slice(slash + 1) : url;
-}
-
 export default function VideoViewer({ filePath }: { filePath: string }) {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    let activeToken: string | null = null;
+    let activeUrl: string | null = null;
     setMediaUrl(null);
     setError(null);
 
     api
       .authorizeMediaPath(filePath)
       .then((url) => {
-        const token = tokenFromMediaUrl(url);
         if (cancelled) {
-          void api.revokeMediaPath(token).catch(() => {});
+          void api.revokeMediaPath(url).catch(() => {});
           return;
         }
-        activeToken = token;
+        activeUrl = url;
         setMediaUrl(url);
       })
       .catch((e) => {
@@ -37,8 +31,8 @@ export default function VideoViewer({ filePath }: { filePath: string }) {
 
     return () => {
       cancelled = true;
-      if (activeToken) {
-        void api.revokeMediaPath(activeToken).catch(() => {});
+      if (activeUrl) {
+        void api.revokeMediaPath(activeUrl).catch(() => {});
       }
     };
   }, [filePath]);

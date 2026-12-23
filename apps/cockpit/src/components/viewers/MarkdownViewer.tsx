@@ -1,50 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Code, ExternalLink } from "lucide-react";
 import { marked } from "marked";
-import DOMPurify from "dompurify";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
-import { UnsupportedFileView } from "./UnsupportedFileView";
+import { SafeDocument } from "./SafeDocument";
 
 export default function MarkdownViewer({
+  content,
   filePath,
   onEdit,
+  onOpenFile,
 }: {
+  content: string;
   filePath: string;
   onEdit: () => void;
+  onOpenFile?: (path: string) => void;
 }) {
-  const [content, setContent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setContent(null);
-    setError(null);
-
-    api
-      .readTextFile(filePath)
-      .then((file) => {
-        if (!cancelled) setContent(file.content);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [filePath]);
-
-  const sanitizedHtml = useMemo(() => {
-    if (content === null) return "";
-    const rawHtml = marked.parse(content, { async: false });
-    return DOMPurify.sanitize(typeof rawHtml === "string" ? rawHtml : "");
-  }, [content]);
-
-  if (error) {
-    return <UnsupportedFileView filePath={filePath} reason={error} />;
-  }
+  const html = useMemo(() => marked.parse(content, { async: false }), [content]);
 
   return (
     <div className="viewer-shell">
@@ -65,14 +38,7 @@ export default function MarkdownViewer({
         </IconButton>
       </div>
       <div className="viewer-doc-wrap">
-        {content === null ? (
-          <p className="pane-empty">Loading markdown...</p>
-        ) : (
-          <article
-            className="viewer-prose"
-            dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-          />
-        )}
+        <SafeDocument html={html} filePath={filePath} onOpenFile={onOpenFile} />
       </div>
     </div>
   );

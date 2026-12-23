@@ -15,7 +15,10 @@ const DocxViewer = lazy(() => import("./viewers/DocxViewer"));
 const ExcelViewer = lazy(() => import("./viewers/ExcelViewer"));
 const PptxViewer = lazy(() => import("./viewers/PptxViewer"));
 
-export function FileViewerPane(props: TextEditorViewProps) {
+export function FileViewerPane({
+  onOpenFile,
+  ...props
+}: TextEditorViewProps & { onOpenFile?: (path: string) => void }) {
   const { filePath } = props;
   const kind = classifyFile(filePath);
   const [editMode, setEditMode] = useState(false);
@@ -24,19 +27,27 @@ export function FileViewerPane(props: TextEditorViewProps) {
     setEditMode(false);
   }, [filePath]);
 
-  if (!filePath || kind === "text") {
-    return <TextEditorView {...props} />;
-  }
-
-  if (editMode && (kind === "svg" || kind === "csv" || kind === "markdown")) {
+  // These are text: one editor holds it while going between the preview and the code, so unsaved
+  // changes show in both and closing asks about them.
+  if (!filePath || kind === "text" || kind === "svg" || kind === "csv" || kind === "markdown") {
+    const file = { filePath: filePath ?? "", onEdit: () => setEditMode(true) };
+    const preview = {
+      svg: (text: string) => <SvgViewer content={text} {...file} />,
+      csv: (text: string) => <CsvViewer content={text} {...file} />,
+      markdown: (text: string) => <MarkdownViewer content={text} onOpenFile={onOpenFile} {...file} />,
+    }[kind as string];
     return (
       <TextEditorView
         {...props}
+        preview={editMode ? undefined : preview}
         headerExtra={
-          <Button small onClick={() => setEditMode(false)}>
-            <Eye size={14} aria-hidden="true" />
-            Preview
-          </Button>
+          preview &&
+          editMode && (
+            <Button small onClick={() => setEditMode(false)}>
+              <Eye size={14} aria-hidden="true" />
+              Preview
+            </Button>
+          )
         }
       />
     );
@@ -49,14 +60,9 @@ export function FileViewerPane(props: TextEditorViewProps) {
   return (
     <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
       {kind === "image" && <ImageViewer filePath={filePath} />}
-      {kind === "svg" && <SvgViewer filePath={filePath} onEdit={() => setEditMode(true)} />}
       {kind === "video" && <VideoViewer filePath={filePath} />}
-      {kind === "csv" && <CsvViewer filePath={filePath} onEdit={() => setEditMode(true)} />}
-      {kind === "markdown" && (
-        <MarkdownViewer filePath={filePath} onEdit={() => setEditMode(true)} />
-      )}
       {kind === "pdf" && <PdfViewer filePath={filePath} />}
-      {kind === "docx" && <DocxViewer filePath={filePath} />}
+      {kind === "docx" && <DocxViewer filePath={filePath} onOpenFile={onOpenFile} />}
       {kind === "excel" && <ExcelViewer filePath={filePath} />}
       {kind === "pptx" && <PptxViewer filePath={filePath} />}
     </Suspense>

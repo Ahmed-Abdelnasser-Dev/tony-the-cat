@@ -1,22 +1,33 @@
-//! Token-authorized `tonyfile://` media streaming with HTTP `Range` support.
+//! Streams media files the user opened to the `<video>` element, with seeking.
+//!
+//! It is HTTP on 127.0.0.1 and not a custom URI scheme, because WebKitGTK hands media to GStreamer,
+//! which cannot read custom schemes. Only a random token, given out per opened file, reaches a file.
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Mutex;
-
-use tauri::http::{Request, Response, StatusCode, header};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use crate::file_ops::mime_for_path;
 
-/// Max chunk returned for open-ended `Range: bytes=start-` requests (4 MiB).
-const OPEN_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+/// The longest request head that is read.
+const MAX_HEAD_BYTES: u64 = 16 * 1024;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Thread-safe registry mapping random UUID tokens to authorized local file paths.
+type Tokens = Arc<Mutex<HashMap<String, PathBuf>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The files that may be streamed. The server starts with the first one.
 #[derive(Default)]
 pub struct MediaRegistry {
-    tokens: Mutex<HashMap<String, PathBuf>>,
+    tokens: Tokens,
+    port: Mutex<Option<u16>>,
 }
 
 impl MediaRegistry {
@@ -25,157 +36,126 @@ impl MediaRegistry {
         Self::default()
     }
 
-    /// Authorizes `path` for streaming and returns its opaque UUID token.
-    pub fn authorize(&self, path: PathBuf) -> Result<String, String> {
-        let canonical = std::fs::canonicalize(&path)
+    /// Allows `path` to be streamed and returns its URL.
+    pub fn open(&self, path: PathBuf) -> Result<String, String> {
+        let file = std::fs::canonicalize(&path)
             .map_err(|e| format!("Cannot access media file {}: {e}", path.display()))?;
-        if !canonical.is_file() {
-            return Err(format!("Not a regular file: {}", canonical.display()));
+        if !file.is_file() {
+            return Err(format!("Not a regular file: {}", file.display()));
         }
+        let port = self.port()?;
         let token = uuid::Uuid::new_v4().to_string();
-        let mut map = self
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.insert(token.clone(), canonical);
-        Ok(token)
+        let url = format!("http://127.0.0.1:{port}/{token}");
+        lock(&self.tokens).insert(token, file);
+        Ok(url)
     }
 
-    /// Resolves an authorized token to its canonical file path.
-    #[must_use]
-    pub fn resolve(&self, token: &str) -> Option<PathBuf> {
-        let map = self
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.get(token).cloned()
+    /// Ends the permission given by `open`. Returns true if there was one.
+    pub fn revoke(&self, url: &str) -> bool {
+        let token = url.rsplit('/').next().unwrap_or(url);
+        lock(&self.tokens).remove(token).is_some()
     }
 
-    /// Revokes an authorized token. Returns true if the token existed.
-    pub fn revoke(&self, token: &str) -> bool {
-        let mut map = self
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.remove(token).is_some()
-    }
-}
-
-fn plain_response(status: StatusCode, body: &[u8]) -> Response<Vec<u8>> {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(body.to_vec())
-        .expect("valid static response")
-}
-
-/// Parses an HTTP `Range: bytes=...` header into an inclusive `(start, end)` byte range.
-fn parse_byte_range(header_val: &str, file_len: u64) -> Option<(u64, u64)> {
-    if file_len == 0 {
-        return None;
-    }
-    let spec = header_val.trim().strip_prefix("bytes=")?;
-    // Only handle the first range if multiple are comma-separated.
-    let first = spec.split(',').next()?.trim();
-    let (start_str, end_str) = first.split_once('-')?;
-
-    if start_str.is_empty() {
-        // Suffix range: `bytes=-N`
-        let suffix: u64 = end_str.trim().parse().ok()?;
-        if suffix == 0 {
-            return None;
+    fn port(&self) -> Result<u16, String> {
+        let mut port = lock(&self.port);
+        if let Some(port) = *port {
+            return Ok(port);
         }
-        let start = file_len.saturating_sub(suffix);
-        return Some((start, file_len - 1));
-    }
-
-    let start: u64 = start_str.trim().parse().ok()?;
-    if start >= file_len {
-        return None;
-    }
-
-    let end = if end_str.trim().is_empty() {
-        // Open-ended range: cap chunk size so large video files stream incrementally.
-        start
-            .saturating_add(OPEN_RANGE_CHUNK_BYTES - 1)
-            .min(file_len - 1)
-    } else {
-        let parsed: u64 = end_str.trim().parse().ok()?;
-        parsed.min(file_len - 1)
-    };
-
-    if start > end {
-        return None;
-    }
-    Some((start, end))
-}
-
-/// Handles a `tonyfile://localhost/<token>` protocol request with full `Range` support.
-#[must_use]
-pub fn handle_media_request(
-    registry: &MediaRegistry,
-    request: &Request<Vec<u8>>,
-) -> Response<Vec<u8>> {
-    let token = request.uri().path().trim_start_matches('/');
-    let Some(path) = registry.resolve(token) else {
-        return plain_response(StatusCode::FORBIDDEN, b"Forbidden");
-    };
-
-    let Ok(mut file) = File::open(&path) else {
-        return plain_response(StatusCode::NOT_FOUND, b"Not Found");
-    };
-    let Ok(meta) = file.metadata() else {
-        return plain_response(StatusCode::INTERNAL_SERVER_ERROR, b"Metadata error");
-    };
-    let file_len = meta.len();
-    let mime = mime_for_path(&path);
-
-    if let Some(range_val) = request
-        .headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-    {
-        let Some((start, end)) = parse_byte_range(range_val, file_len) else {
-            return Response::builder()
-                .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                .header(header::CONTENT_RANGE, format!("bytes */{file_len}"))
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .body(Vec::new())
-                .expect("valid 416 response");
+        let start = || -> io::Result<u16> {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+            let port = listener.local_addr()?.port();
+            let tokens = Arc::clone(&self.tokens);
+            std::thread::Builder::new().name("media-server".into()).spawn(move || {
+                for socket in listener.incoming().flatten() {
+                    let tokens = Arc::clone(&tokens);
+                    // The player hangs up when it has enough, which is not an error.
+                    let _ = std::thread::Builder::new()
+                        .name("media-stream".into())
+                        .spawn(move || serve(&tokens, &socket));
+                }
+            })?;
+            Ok(port)
         };
+        let started = start().map_err(|e| format!("Could not start the media stream: {e}"))?;
+        *port = Some(started);
+        Ok(started)
+    }
+}
 
-        let len = (end - start + 1) as usize;
-        if file.seek(SeekFrom::Start(start)).is_err() {
-            return plain_response(StatusCode::INTERNAL_SERVER_ERROR, b"Seek error");
+/// Answers one request and closes the connection.
+fn serve(tokens: &Tokens, mut socket: &TcpStream) -> io::Result<()> {
+    socket.set_read_timeout(Some(HEAD_TIMEOUT))?;
+    let mut lines = BufReader::new(socket.take(MAX_HEAD_BYTES)).lines();
+    let request = lines.next().transpose()?.unwrap_or_default();
+    let mut range = None;
+    for line in lines {
+        let line = line?;
+        if line.is_empty() {
+            break;
         }
-        let mut buf = vec![0u8; len];
-        if file.read_exact(&mut buf).is_err() {
-            return plain_response(StatusCode::INTERNAL_SERVER_ERROR, b"Read error");
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("range")
+        {
+            range = Some(value.trim().to_owned());
         }
-
-        return Response::builder()
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{file_len}"))
-            .header(header::CONTENT_LENGTH, buf.len().to_string())
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-            .body(buf)
-            .expect("valid 206 response");
     }
 
-    // No Range header: stream full file.
-    let mut buf = Vec::with_capacity(usize::try_from(file_len).unwrap_or(0));
-    if file.read_to_end(&mut buf).is_err() {
-        return plain_response(StatusCode::INTERNAL_SERVER_ERROR, b"Read error");
+    let mut words = request.split(' ');
+    let (method, target) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+    if method != "GET" && method != "HEAD" {
+        return refuse(socket, "405 Method Not Allowed", "");
     }
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, buf.len().to_string())
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(buf)
-        .expect("valid 200 response")
+    let path = lock(tokens).get(target.trim_start_matches('/')).cloned();
+    let Some(path) = path else {
+        return refuse(socket, "403 Forbidden", "");
+    };
+    let Ok(mut file) = File::open(&path) else {
+        return refuse(socket, "404 Not Found", "");
+    };
+    let size = file.metadata()?.len();
+
+    let (status, start, length, content_range) = match range {
+        None => ("200 OK", 0, size, String::new()),
+        Some(range) => match parse_byte_range(&range, size) {
+            Some((start, end)) => (
+                "206 Partial Content",
+                start,
+                end - start + 1,
+                format!("Content-Range: bytes {start}-{end}/{size}\r\n"),
+            ),
+            None => {
+                return refuse(socket, "416 Range Not Satisfiable", &format!("Content-Range: bytes */{size}\r\n"));
+            }
+        },
+    };
+    write!(
+        socket,
+        "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {length}\r\n{content_range}\
+         Accept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        mime_for_path(&path),
+    )?;
+    if method == "GET" {
+        file.seek(SeekFrom::Start(start))?;
+        // Copied in small pieces, only as fast as the player reads.
+        io::copy(&mut file.take(length), &mut socket)?;
+    }
+    Ok(())
+}
+
+fn refuse(mut socket: &TcpStream, status: &str, header: &str) -> io::Result<()> {
+    write!(socket, "HTTP/1.1 {status}\r\n{header}Content-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+/// Parses `bytes=...` into the first and last byte to send. Only the first range is used.
+fn parse_byte_range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let last = size.checked_sub(1)?;
+    let first_range = header.strip_prefix("bytes=")?.split(',').next()?;
+    let (start, end) = first_range.trim().split_once('-')?;
+    if start.is_empty() {
+        let suffix: u64 = end.parse().ok()?;
+        return (suffix > 0).then(|| (size.saturating_sub(suffix), last));
+    }
+    let start = start.parse().ok()?;
+    let end = if end.is_empty() { last } else { end.parse::<u64>().ok()?.min(last) };
+    (start <= end).then_some((start, end))
 }

@@ -850,6 +850,14 @@ describe("App dynamic layout wiring", () => {
       workspaces: [{ ...editorSnap.workspaces[0], focused_pane_id: "p2" }],
     });
 
+    vi.spyOn(api, "readTextFile").mockResolvedValue({
+      content: "export {};",
+      version: "v1",
+      line_ending: "lf",
+      mixed_endings: false,
+    });
+    vi.spyOn(api, "draftLoad").mockResolvedValue(null);
+
     render(<App />);
     const editorTextarea = await screen.findByRole("textbox", { name: "File editor" });
     expect(document.activeElement).not.toBe(editorTextarea);

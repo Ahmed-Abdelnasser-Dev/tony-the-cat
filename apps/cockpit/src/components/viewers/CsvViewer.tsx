@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Code, ExternalLink } from "lucide-react";
 import { fileExtension } from "../../lib/fileKind";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
-import { UnsupportedFileView } from "./UnsupportedFileView";
 
 const MAX_PREVIEW_ROWS = 2000;
 
@@ -55,43 +54,23 @@ function parseDelimited(text: string, delimiter: string): { rows: string[][]; to
 }
 
 export default function CsvViewer({
+  content,
   filePath,
   onEdit,
 }: {
+  content: string;
   filePath: string;
   onEdit: () => void;
 }) {
-  const [raw, setRaw] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
-  useEffect(() => {
-    let cancelled = false;
-    setRaw(null);
-    setError(null);
-    setSortCol(null);
-
-    api
-      .readTextFile(filePath)
-      .then((file) => {
-        if (!cancelled) setRaw(file.content);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [filePath]);
-
   const delimiter = fileExtension(filePath) === "tsv" ? "\t" : ",";
-  const parsed = useMemo(() => (raw !== null ? parseDelimited(raw, delimiter) : null), [raw, delimiter]);
+  const parsed = useMemo(() => parseDelimited(content, delimiter), [content, delimiter]);
 
-  const headers = parsed?.rows[0] ?? [];
+  const headers = parsed.rows[0] ?? [];
   const bodyRows = useMemo(() => {
-    const data = parsed?.rows.slice(1) ?? [];
+    const data = parsed.rows.slice(1);
     if (sortCol === null) return data;
     return [...data].sort((a, b) => {
       const av = a[sortCol] ?? "";
@@ -105,10 +84,6 @@ export default function CsvViewer({
       return sortDir === "asc" ? cmp : -cmp;
     });
   }, [parsed, sortCol, sortDir]);
-
-  if (error) {
-    return <UnsupportedFileView filePath={filePath} reason={error} />;
-  }
 
   const toggleSort = (idx: number) => {
     if (sortCol === idx) {
@@ -126,13 +101,11 @@ export default function CsvViewer({
           <Code size={14} aria-hidden="true" />
           Edit raw
         </Button>
-        {parsed && (
-          <span className="pane-faint viewer-meta">
-            {parsed.truncated
-              ? `Showing first ${MAX_PREVIEW_ROWS.toLocaleString()} of ${(parsed.totalRows - 1).toLocaleString()} rows`
-              : `${Math.max(0, parsed.totalRows - 1).toLocaleString()} rows`}
-          </span>
-        )}
+                <span className="pane-faint viewer-meta">
+          {parsed.truncated
+            ? `Showing first ${MAX_PREVIEW_ROWS.toLocaleString()} of ${(parsed.totalRows - 1).toLocaleString()} rows`
+            : `${Math.max(0, parsed.totalRows - 1).toLocaleString()} rows`}
+        </span>
         <IconButton
           small
           label="Open in default app"
@@ -144,9 +117,7 @@ export default function CsvViewer({
         </IconButton>
       </div>
       <div className="viewer-table-wrap">
-        {!parsed ? (
-          <p className="pane-empty">Loading table...</p>
-        ) : headers.length === 0 ? (
+        {headers.length === 0 ? (
           <p className="pane-empty">This file is empty.</p>
         ) : (
           <table className="viewer-table">

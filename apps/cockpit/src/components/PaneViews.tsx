@@ -11,6 +11,7 @@ import { useTelemetry } from "../lib/telemetryStore";
 import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
 import { Button, IconButton } from "./ui";
+import { UnsupportedFileView } from "./viewers/UnsupportedFileView";
 export { FileExplorerView } from "./FileExplorerView";
 
 const CodeMirrorEditor = lazy(() => import("./editor/CodeMirrorEditor"));
@@ -36,6 +37,8 @@ export interface TextEditorViewProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Optional button rendered in the header (e.g. Preview toggle for Markdown/SVG/CSV). */
   headerExtra?: React.ReactNode;
+  /** Draws the text, unsaved changes included, instead of the editor. */
+  preview?: (text: string) => React.ReactNode;
 }
 
 export function TextEditorView({
@@ -45,6 +48,7 @@ export function TextEditorView({
   focusRequestSeq = 0,
   onDirtyChange,
   headerExtra,
+  preview,
 }: TextEditorViewProps) {
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
@@ -89,6 +93,7 @@ export function TextEditorView({
     if (!filePath) return;
     let cancelled = false;
     setLoaded(false);
+    setError(null);
     setConflict(false);
     draftMayExistRef.current = false;
     api
@@ -242,6 +247,8 @@ export function TextEditorView({
     );
   }
 
+  if (error && !loaded) return <UnsupportedFileView filePath={filePath} reason={error} />;
+
   return (
     <div
       className="flex h-full flex-col overflow-hidden"
@@ -254,14 +261,16 @@ export function TextEditorView({
     >
       <InHeader>
         {headerExtra}
-        <IconButton
-          small
-          label="Toggle word wrap"
-          pressed={wordWrap}
-          onClick={() => setWordWrap((v) => !v)}
-        >
-          <WrapText size={14} aria-hidden="true" />
-        </IconButton>
+        {!preview && (
+          <IconButton
+            small
+            label="Toggle word wrap"
+            pressed={wordWrap}
+            onClick={() => setWordWrap((v) => !v)}
+          >
+            <WrapText size={14} aria-hidden="true" />
+          </IconButton>
+        )}
         <span aria-live="polite" className="pane-faint pane-status">
           {dirty ? (status === RESTORED ? status : "Unsaved") : status}
         </span>
@@ -299,19 +308,27 @@ export function TextEditorView({
           Mixed line endings. Saving will use {lineEnding === "crlf" ? "CRLF" : "LF"} throughout.
         </p>
       )}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Suspense fallback={<div className="pane-empty">Loading editor...</div>}>
-          <CodeMirrorEditor
-            value={content}
-            filePath={filePath}
-            readOnly={!loaded}
-            wordWrap={wordWrap}
-            onChange={setContent}
-            onSave={() => void save()}
-            focusSeq={focused ? focusRequestSeq : 0}
-          />
-        </Suspense>
-      </div>
+      {preview ? (
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
+            {loaded && preview(content)}
+          </Suspense>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <Suspense fallback={<div className="pane-empty">Loading editor...</div>}>
+            <CodeMirrorEditor
+              value={content}
+              filePath={filePath}
+              readOnly={!loaded}
+              wordWrap={wordWrap}
+              onChange={setContent}
+              onSave={() => void save()}
+              focusSeq={focused ? focusRequestSeq : 0}
+            />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

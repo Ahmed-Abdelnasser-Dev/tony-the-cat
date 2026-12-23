@@ -1096,6 +1096,7 @@ function PaneContainer({
           <FileViewerPane
             workspaceId={workspaceId}
             filePath={pane.kind.file_path}
+            onOpenFile={onOpenFile}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onDirtyChange={onDirtyChange}

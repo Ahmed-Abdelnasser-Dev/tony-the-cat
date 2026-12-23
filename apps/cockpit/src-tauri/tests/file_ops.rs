@@ -1,13 +1,16 @@
 use std::fs;
 use std::io::Write as _;
+#[cfg(unix)]
+use std::path::Path;
 
 use tempfile::tempdir;
 use tony_the_cat_desktop::cockpit::list_directory;
 use tony_the_cat_desktop::file_ops::{
-    MAX_BINARY_FILE_BYTES, copy_paths, create_dir, create_file, move_paths, read_binary_file,
+    MAX_BINARY_FILE_BYTES, cell_text, copy_paths, create_dir, create_file, move_paths, read_binary_file,
     rename_path,
 };
-use tony_the_cat_desktop::media_stream::{MediaRegistry, handle_media_request};
+use tony_the_cat_desktop::media_stream::MediaRegistry;
+use tony_the_cat_desktop::navigation::is_app_page;
 
 #[test]
 fn list_directory_hides_dotfiles_and_build_dirs_by_default_and_shows_when_included() {
@@ -161,52 +164,132 @@ fn read_binary_file_reads_small_files_and_rejects_over_25mb() {
     );
 }
 
-#[test]
-fn media_registry_authorizes_serves_range_rejects_unauthorized_and_revokes() {
+/// Asks the media server for `url`, the way a video player does: (status line + headers, body).
+fn get(url: &str, range: Option<&str>) -> (String, Vec<u8>) {
+    let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let mut socket = std::net::TcpStream::connect(host).unwrap();
+    socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    let range = range.map(|r| format!("Range: {r}\r\n")).unwrap_or_default();
+    write!(socket, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n{range}\r\n").unwrap();
+    let mut reply = Vec::new();
+    std::io::Read::read_to_end(&mut socket, &mut reply).unwrap();
+    let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    (String::from_utf8_lossy(&reply[..split]).to_lowercase(), reply[split + 4..].to_vec())
+}
+
+fn media_file(bytes: &[u8]) -> (tempfile::TempDir, MediaRegistry, String) {
     let dir = tempdir().unwrap();
     let media = dir.path().join("clip.mp4");
-    fs::write(&media, b"0123456789abcdefghij").unwrap();
-
+    fs::write(&media, bytes).unwrap();
     let registry = MediaRegistry::new();
-    let token = registry.authorize(media.clone()).unwrap();
+    let url = registry.open(media).unwrap();
+    (dir, registry, url)
+}
 
-    // Range request: bytes=0-9 -> 206 Partial Content
-    let req = tauri::http::Request::builder()
-        .uri(format!("tonyfile://localhost/{token}"))
-        .header("Range", "bytes=0-9")
-        .body(Vec::new())
-        .unwrap();
-    let resp = handle_media_request(&registry, &req);
-    assert_eq!(resp.status(), tauri::http::StatusCode::PARTIAL_CONTENT);
-    assert_eq!(
-        resp.headers().get("content-range").unwrap().to_str().unwrap(),
-        "bytes 0-9/20"
-    );
-    assert_eq!(
-        resp.headers().get("content-type").unwrap().to_str().unwrap(),
-        "video/mp4"
-    );
-    assert_eq!(resp.body().as_slice(), b"0123456789");
+#[test]
+fn media_is_served_over_loopback_http_because_webkitgtk_cannot_play_custom_schemes() {
+    let (_dir, _registry, url) = media_file(b"0123456789abcdefghij");
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    let (head, body) = get(&url, None);
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(head.contains("content-type: video/mp4"), "{head}");
+    assert!(head.contains("accept-ranges: bytes"), "{head}");
+    assert_eq!(body, b"0123456789abcdefghij");
+}
 
-    // Full request without Range -> 200 OK
-    let full_req = tauri::http::Request::builder()
-        .uri(format!("tonyfile://localhost/{token}"))
-        .body(Vec::new())
-        .unwrap();
-    let full_resp = handle_media_request(&registry, &full_req);
-    assert_eq!(full_resp.status(), tauri::http::StatusCode::OK);
-    assert_eq!(full_resp.body().as_slice(), b"0123456789abcdefghij");
+#[test]
+fn media_ranges_support_seeking() {
+    let (_dir, _registry, url) = media_file(b"0123456789abcdefghij");
+    for (range, content_range, wanted) in [
+        ("bytes=0-9", "bytes 0-9/20", &b"0123456789"[..]),
+        ("bytes=15-", "bytes 15-19/20", b"fghij"),
+        ("bytes=-3", "bytes 17-19/20", b"hij"),
+        ("bytes=18-999", "bytes 18-19/20", b"ij"),
+    ] {
+        let (head, body) = get(&url, Some(range));
+        assert!(head.starts_with("http/1.1 206"), "{range}: {head}");
+        assert!(head.contains(&format!("content-range: {content_range}")), "{range}: {head}");
+        assert_eq!(body, wanted, "{range}");
+    }
+    let (head, _) = get(&url, Some("bytes=20-"));
+    assert!(head.starts_with("http/1.1 416"), "{head}");
+}
 
-    // Unauthorized token -> 403 Forbidden
-    let bad_req = tauri::http::Request::builder()
-        .uri("tonyfile://localhost/not-a-real-token")
-        .body(Vec::new())
-        .unwrap();
-    let bad_resp = handle_media_request(&registry, &bad_req);
-    assert_eq!(bad_resp.status(), tauri::http::StatusCode::FORBIDDEN);
+#[test]
+fn media_needs_a_token_that_was_not_revoked() {
+    let (_dir, registry, url) = media_file(b"0123456789");
+    let guess = format!("{}/not-a-real-token", url.rsplit_once('/').unwrap().0);
+    assert!(get(&guess, None).0.starts_with("http/1.1 403"));
+    assert!(registry.revoke(&url));
+    assert!(get(&url, None).0.starts_with("http/1.1 403"));
+}
 
-    // Revoke token -> subsequent requests return 403 Forbidden
-    assert!(registry.revoke(&token));
-    let revoked_resp = handle_media_request(&registry, &req);
-    assert_eq!(revoked_resp.status(), tauri::http::StatusCode::FORBIDDEN);
+#[test]
+fn moving_into_the_same_folder_changes_nothing() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("blob.xyz");
+    fs::write(&file, "x").unwrap();
+    let moved = move_paths(std::slice::from_ref(&file), dir.path()).unwrap();
+    assert_eq!(moved, [file.to_string_lossy()]);
+    assert!(file.exists());
+    assert!(!dir.path().join("blob copy.xyz").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn copying_keeps_links_as_links() {
+    use std::os::unix::fs::symlink;
+    let dir = tempdir().unwrap();
+    let (tree, dest) = (dir.path().join("tree"), dir.path().join("dest"));
+    fs::create_dir_all(tree.join("real")).unwrap();
+    fs::create_dir(&dest).unwrap();
+    symlink("real", tree.join("to-folder")).unwrap();
+    symlink("nowhere", tree.join("broken")).unwrap();
+
+    copy_paths(&[tree.clone(), tree.join("to-folder")], &dest).unwrap();
+
+    for (link, target) in [("tree/to-folder", "real"), ("tree/broken", "nowhere"), ("to-folder", "real")] {
+        assert_eq!(fs::read_link(dest.join(link)).unwrap(), Path::new(target), "{link}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_that_fails_leaves_nothing_behind() {
+    let dir = tempdir().unwrap();
+    let (tree, dest) = (dir.path().join("tree"), dir.path().join("dest"));
+    fs::create_dir_all(&tree).unwrap();
+    fs::create_dir(&dest).unwrap();
+    fs::write(tree.join("fine.txt"), "x").unwrap();
+    // A socket cannot be copied.
+    let _socket = std::os::unix::net::UnixListener::bind(tree.join("live.sock")).unwrap();
+
+    assert!(copy_paths(std::slice::from_ref(&tree), &dest).is_err());
+    assert!(!dest.join("tree").exists());
+    assert!(tree.join("fine.txt").exists());
+}
+
+#[test]
+fn spreadsheet_dates_read_as_dates() {
+    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+    let cell = |value, kind| cell_text(&Data::DateTime(ExcelDateTime::new(value, kind, false)));
+    assert_eq!(cell(46379.0, ExcelDateTimeType::DateTime), "2026-12-23");
+    assert_eq!(cell(46379.5, ExcelDateTimeType::DateTime), "2026-12-23 12:00:00");
+    assert_eq!(cell(0.25, ExcelDateTimeType::DateTime), "06:00:00");
+    assert_eq!(cell(1.5, ExcelDateTimeType::TimeDelta), "36:00:00");
+    assert_eq!(cell_text(&Data::Float(12.5)), "12.5");
+}
+
+#[test]
+fn the_main_window_never_leaves_tony() {
+    let allowed = |url: &str| is_app_page(&url.parse().unwrap(), None);
+    for own in ["tauri://localhost", "tauri://localhost/", "tauri://localhost/index.html", "http://tauri.localhost/"] {
+        assert!(allowed(own), "{own}");
+    }
+    for other in ["tauri://localhost/other.md", "https://example.com/", "http://127.0.0.1:9/cart", "file:///etc/passwd"] {
+        assert!(!allowed(other), "{other}");
+    }
+    let dev = "http://localhost:1420/".parse().unwrap();
+    assert!(is_app_page(&"http://localhost:1420/".parse().unwrap(), Some(&dev)));
+    assert!(!is_app_page(&"http://localhost:3000/".parse().unwrap(), Some(&dev)));
 }

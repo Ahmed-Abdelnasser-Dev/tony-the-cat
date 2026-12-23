@@ -225,3 +225,4 @@ Opening a file routes by extension to a lazy-loaded viewer component (`React.laz
 - **Delete safety:** Deleting files/folders moves them to the OS trash with a confirmation dialog (never silent permanent delete).
 - **Markdown preview:** Included a Preview/Edit toggle for `.md` files alongside SVG and CSV.
 - **CodeMirror 6** for the editor upgrade, and a custom range-streaming **`tonyfile://`** protocol for video playback so videos never load into RAM.
+- **Changed after testing (2026-12-23):** `tonyfile://` is replaced everywhere in this spec by HTTP on 127.0.0.1 with a random token per opened file (`media_stream.rs`). WebKitGTK hands media to GStreamer, which cannot read custom schemes, so no video played on Linux.

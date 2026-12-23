@@ -575,7 +575,7 @@ export const api = {
     invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
   openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
   authorizeMediaPath: (path: string) => invoke<string>("authorize_media_path", { path }),
-  revokeMediaPath: (token: string) => invoke<void>("revoke_media_path", { token }),
+  revokeMediaPath: (url: string) => invoke<void>("revoke_media_path", { url }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
   /** `expectedVersion: null` overwrites whatever is on disk. */
   writeTextFile: (

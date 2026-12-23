@@ -190,21 +190,56 @@ fn is_self_or_descendant(src: &Path, dest_dir: &Path) -> Result<bool, String> {
     Ok(canon_dest == canon_src || canon_dest.starts_with(&canon_src))
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
-    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let child_src = entry.path();
-        let child_dst = dst.join(entry.file_name());
-        let file_type = entry.file_type().map_err(|e| e.to_string())?;
-        if file_type.is_dir() {
-            copy_dir_recursive(&child_src, &child_dst)?;
-        } else {
-            fs::copy(&child_src, &child_dst)
-                .map_err(|e| format!("Could not copy {}: {e}", child_src.display()))?;
+/// True for a real folder; a link to a folder is a link.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// Copies one file, link or folder to `dst`, which must not exist. Links stay links.
+fn copy_entry(src: &Path, dst: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("Could not copy {}: {e}", src.display());
+    let kind = fs::symlink_metadata(src).map_err(failed)?.file_type();
+    if kind.is_symlink() {
+        copy_link(src, dst).map_err(failed)
+    } else if kind.is_dir() {
+        fs::create_dir(dst).map_err(failed)?;
+        for entry in fs::read_dir(src).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()))?;
         }
+        Ok(())
+    } else if kind.is_file() {
+        fs::copy(src, dst).map(|_| ()).map_err(failed)
+    } else {
+        // Reading a pipe would wait forever.
+        Err(format!("Could not copy {}: not a file or folder", src.display()))
     }
-    Ok(())
+}
+
+#[cfg(unix)]
+fn copy_link(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(fs::read_link(src)?, dst)
+}
+
+#[cfg(windows)]
+fn copy_link(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let target = fs::read_link(src)?;
+    if src.is_dir() {
+        std::os::windows::fs::symlink_dir(target, dst)
+    } else {
+        std::os::windows::fs::symlink_file(target, dst)
+    }
+}
+
+fn remove_entry(path: &Path) -> std::io::Result<()> {
+    if is_real_dir(path) { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+}
+
+/// Copies to a new path, and takes back what was copied when it fails halfway.
+fn copy_or_undo(src: &Path, target: &Path) -> Result<(), String> {
+    copy_entry(src, target).inspect_err(|_| {
+        let _ = remove_entry(target);
+    })
 }
 
 fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(), String> {
@@ -214,7 +249,7 @@ fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(),
     for src in sources {
         fs::symlink_metadata(src)
             .map_err(|_| format!("Source does not exist: {}", src.display()))?;
-        if src.is_dir() && is_self_or_descendant(src, dest_dir)? {
+        if is_real_dir(src) && is_self_or_descendant(src, dest_dir)? {
             return Err(format!(
                 "Cannot copy or move a directory into itself or a descendant: {}",
                 src.display()
@@ -224,49 +259,45 @@ fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(),
     Ok(())
 }
 
+fn target_for(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    let name = src
+        .file_name()
+        .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
+    Ok(unique_dest_path(dest_dir, name, is_real_dir(src)))
+}
+
 /// Recursively copies files and folders into `dest_dir` with automatic collision renaming.
 pub fn copy_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
     validate_transfer_sources(sources, dest_dir)?;
     let mut created = Vec::with_capacity(sources.len());
     for src in sources {
-        let file_name = src
-            .file_name()
-            .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
-        let is_dir = src.is_dir();
-        let target = unique_dest_path(dest_dir, file_name, is_dir);
-        if is_dir {
-            copy_dir_recursive(src, &target)?;
-        } else {
-            fs::copy(src, &target)
-                .map_err(|e| format!("Could not copy {}: {e}", src.display()))?;
-        }
+        let target = target_for(src, dest_dir)?;
+        copy_or_undo(src, &target)?;
         created.push(target.to_string_lossy().into_owned());
     }
     Ok(created)
 }
 
 /// Moves files and folders into `dest_dir` with automatic collision renaming and cross-device fallback.
+/// What is already in `dest_dir` stays as it is.
 pub fn move_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
     validate_transfer_sources(sources, dest_dir)?;
+    let dest = fs::canonicalize(dest_dir).map_err(|e| e.to_string())?;
     let mut moved = Vec::with_capacity(sources.len());
     for src in sources {
-        let file_name = src
-            .file_name()
-            .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
-        let is_dir = src.is_dir();
-        let target = unique_dest_path(dest_dir, file_name, is_dir);
-        if fs::rename(src, &target).is_err() {
-            // Cross-device fallback: copy then remove original.
-            if is_dir {
-                copy_dir_recursive(src, &target)?;
-                fs::remove_dir_all(src)
-                    .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
-            } else {
-                fs::copy(src, &target)
-                    .map_err(|e| format!("Could not copy {}: {e}", src.display()))?;
-                fs::remove_file(src)
+        if src.parent().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&dest) {
+            moved.push(src.to_string_lossy().into_owned());
+            continue;
+        }
+        let target = target_for(src, dest_dir)?;
+        match fs::rename(src, &target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                copy_or_undo(src, &target)?;
+                remove_entry(src)
                     .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
             }
+            Err(e) => return Err(format!("Could not move {}: {e}", src.display())),
         }
         moved.push(target.to_string_lossy().into_owned());
     }
@@ -307,6 +338,29 @@ fn size_limit_error(limit: u64) -> String {
     }
 }
 
+/// The text of a cell. Dates are stored as a number of days, which nobody can read.
+#[must_use]
+pub fn cell_text(cell: &Data) -> String {
+    let Data::DateTime(at) = cell else {
+        return cell.to_string();
+    };
+    if at.is_duration() {
+        let seconds = (at.as_f64().abs() * 86_400.0).round() as u64;
+        let sign = if at.as_f64() < 0.0 { "-" } else { "" };
+        return format!("{sign}{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+    let (year, month, day, hour, minute, second, _) = at.to_ymd_hms_milli();
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let time = format!("{hour:02}:{minute:02}:{second:02}");
+    if at.as_f64() < 1.0 {
+        time
+    } else if at.as_f64().fract() == 0.0 {
+        date
+    } else {
+        format!("{date} {time}")
+    }
+}
+
 /// Reads a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`) using `calamine`.
 pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<SpreadsheetData, String> {
     let cap = max_rows.unwrap_or(DEFAULT_SPREADSHEET_MAX_ROWS);
@@ -324,10 +378,7 @@ pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<Spreadsh
             .take(cap)
             .map(|row| {
                 row.iter()
-                    .map(|cell| match cell {
-                        Data::Empty => String::new(),
-                        other => other.to_string(),
-                    })
+                    .map(cell_text)
                     .collect()
             })
             .collect();
