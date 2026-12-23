@@ -8,7 +8,7 @@ use std::path::Path;
 
 use quick_xml::events::{BytesStart, Event};
 
-use crate::file_ops::{MAX_CELL_CHARS, SpreadsheetData, TOO_LARGE, Window};
+use super::{MAX_CELL_CHARS, SpreadsheetData, TOO_LARGE, Window};
 
 const UNREADABLE: &str = "This workbook could not be read.";
 const PROTECTED: &str = "This workbook is password protected.";
@@ -24,7 +24,7 @@ const MAX_DEPTH: usize = 1000;
 const MAX_SHEETS: usize = 10_000;
 
 /// Reads the sheet named `wanted`, or the first one, and the names of all of them.
-pub(crate) fn read(
+pub(super) fn read(
     path: &Path,
     wanted: Option<&str>,
     max_rows: usize,

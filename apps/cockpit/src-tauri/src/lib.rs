@@ -3,7 +3,7 @@ pub mod external_url;
 pub mod file_ops;
 pub mod media_stream;
 pub mod navigation;
-mod ods;
+pub mod spreadsheet;
 pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
@@ -656,9 +656,9 @@ fn read_spreadsheet(
     path: String,
     sheet: Option<String>,
     max_rows: Option<usize>,
-) -> Result<file_ops::SpreadsheetData, String> {
-    let max_rows = max_rows.unwrap_or(file_ops::DEFAULT_SPREADSHEET_MAX_ROWS);
-    file_ops::read_spreadsheet(&PathBuf::from(path), sheet.as_deref(), max_rows)
+) -> Result<spreadsheet::SpreadsheetData, String> {
+    let max_rows = max_rows.unwrap_or(spreadsheet::DEFAULT_SPREADSHEET_MAX_ROWS);
+    spreadsheet::read_spreadsheet(&PathBuf::from(path), sheet.as_deref(), max_rows)
 }
 
 #[tauri::command]
