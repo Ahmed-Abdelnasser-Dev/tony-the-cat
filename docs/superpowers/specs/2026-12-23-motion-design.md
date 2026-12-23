@@ -1,7 +1,7 @@
 # Motion, cat life and text zoom: design
 
 Date: 2026-12-23
-Status: waiting for approval
+Status: approved 2026-12-23
 Part 3 of 3 of the next version (1 speed and memory, 2 new look, 3 motion).
 
 ## Why
