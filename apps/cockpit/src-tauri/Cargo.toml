@@ -27,6 +27,8 @@ tauri-plugin-clipboard-manager = "2"
 # The plugin cannot read copied files. Same version and features as the plugin uses.
 arboard = { version = "3.6", features = ["wayland-data-control"] }
 png = "0.18"
+# Explorer thumbnails: only the formats that get one.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "=2.7.3"
 url.workspace = true

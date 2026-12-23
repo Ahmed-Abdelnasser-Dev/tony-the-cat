@@ -1,7 +1,7 @@
 /** How all file explorers show files, and which folder each explorer Pane is in. */
 import { useSyncExternalStore } from "react";
 
-export type ExplorerView = "list" | "details";
+export type ExplorerView = "list" | "details" | "grid";
 export type SortKey = "name" | "modified" | "size" | "type";
 
 export interface ExplorerSettings {
@@ -11,7 +11,7 @@ export interface ExplorerSettings {
   hidden: boolean;
 }
 
-const VIEWS: readonly ExplorerView[] = ["list", "details"];
+const VIEWS: readonly ExplorerView[] = ["list", "details", "grid"];
 const SORTS: readonly SortKey[] = ["name", "modified", "size", "type"];
 /** Newest and largest come first until the user turns them around. */
 const STARTS_DESCENDING: readonly SortKey[] = ["modified", "size"];

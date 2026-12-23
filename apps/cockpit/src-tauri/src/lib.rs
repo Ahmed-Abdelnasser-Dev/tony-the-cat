@@ -16,6 +16,7 @@ pub mod memory;
 mod pty_batch;
 mod startup;
 mod text_files;
+mod thumbnails;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1556,6 +1557,7 @@ pub fn run() {
             cancel_file_job,
             read_binary_file,
             read_spreadsheet,
+            thumbnails::thumbnail,
             open_path_default,
             authorize_media_path,
             revoke_media_path,

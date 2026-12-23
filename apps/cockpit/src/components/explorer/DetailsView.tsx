@@ -26,7 +26,7 @@ export function DetailsView({
   sort,
   descending,
 }: ItemsViewProps & { sort: SortKey; descending: boolean }) {
-  const { scrollRef, height, rows } = useDrawnRows(ref, items.length, pinned, HEADER_HEIGHT);
+  const { scrollRef, height, rows } = useDrawnRows(ref, items.length, pinned, { headerHeight: HEADER_HEIGHT });
   const Arrow = descending ? ArrowDown : ArrowUp;
   return (
     <div

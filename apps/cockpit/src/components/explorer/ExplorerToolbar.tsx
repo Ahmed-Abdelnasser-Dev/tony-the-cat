@@ -26,7 +26,7 @@ import { isRoot } from "../../lib/paths";
 import { IconButton, Menu, type MenuEntry } from "../ui";
 import { Breadcrumbs } from "./Breadcrumbs";
 
-const VIEW_NAMES: Record<ExplorerView, string> = { list: "List", details: "Details" };
+const VIEW_NAMES: Record<ExplorerView, string> = { list: "List", details: "Details", grid: "Grid" };
 const SORT_NAMES: Record<SortKey, string> = { name: "name", modified: "modified", size: "size", type: "type" };
 
 export function ExplorerToolbar({

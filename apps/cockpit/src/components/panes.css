@@ -97,6 +97,13 @@ button.pane-row:hover, .explorer-row:hover { background: var(--color-selected); 
 .explorer-row[data-hidden="true"] { opacity: 0.64; }
 .explorer-row[data-cut="true"] { opacity: 0.45; }
 
+/* Grid view. The columns are counted in GridView.tsx, which also sets --column and --columns. */
+.explorer-sizer > .explorer-tile { right: auto; left: calc(12px + (100% - 20px) * var(--column) / var(--columns)); width: calc((100% - 20px) / var(--columns) - 4px); height: 144px; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 6px 4px; }
+.explorer-tile-art { display: flex; height: 96px; flex: none; align-items: center; justify-content: center; align-self: stretch; }
+.explorer-tile-art > img { max-width: 100%; max-height: 100%; border-radius: 4px; object-fit: contain; }
+.explorer-tile > .explorer-name { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12.5px; line-height: 16px; overflow-wrap: anywhere; text-align: center; }
+.explorer-tile > .explorer-inline-input { min-width: 0; flex: none; align-self: stretch; text-align: center; }
+
 .explorer-inline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 10px 4px; padding: 4px 8px; border: 1px solid var(--color-accent); border-radius: 7px; background: var(--color-input); }
 .explorer-inline-input { min-width: 120px; flex: 1; border: 0; background: transparent; color: var(--color-ink); font-size: 13px; outline: none; }
 .explorer-inline-err { width: 100%; color: var(--color-bad); font-size: 12px; }

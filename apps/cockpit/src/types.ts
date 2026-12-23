@@ -597,6 +597,9 @@ export const api = {
     invoke<BinaryFileResult>("read_binary_file", { path, maxBytes: maxBytes ?? null }),
   readSpreadsheet: (path: string, maxRows?: number) =>
     invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
+  /** The bytes of a small JPEG or PNG. */
+  thumbnail: (path: string, modifiedMs: number | null) =>
+    invoke<ArrayBuffer>("thumbnail", { path, modifiedMs }),
   openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
   authorizeMediaPath: (path: string) => invoke<string>("authorize_media_path", { path }),
   revokeMediaPath: (url: string) => invoke<void>("revoke_media_path", { url }),
