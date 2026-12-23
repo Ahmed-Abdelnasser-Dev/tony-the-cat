@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -356,6 +357,123 @@ describe("PaneViews", () => {
       setEditorText(editor, "abc");
       await act(async () => finish({ status: "saved", version: "v2" }));
       expect(screen.getByText("Unsaved")).toBeInTheDocument();
+    });
+  });
+
+  describe("TextEditorView without a copy of the text per key", () => {
+    beforeEach(() => {
+      vi.mocked(api.readTextFile).mockReset().mockResolvedValue(textFile("a"));
+      vi.mocked(api.writeTextFile).mockReset().mockResolvedValue({ status: "saved", version: "v2" });
+      vi.mocked(api.draftSave).mockClear();
+      vi.mocked(api.draftClear).mockClear();
+      vi.mocked(api.draftLoad).mockReset().mockResolvedValue(null);
+    });
+
+    const open = async (props: Partial<React.ComponentProps<typeof TextEditorView>> = {}) => {
+      const element = (over: typeof props) => (
+        <TextEditorView workspaceId="ws1" filePath="/tmp/n.md" {...props} {...over} />
+      );
+      const view = render(element({}));
+      const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      return { ...view, editor, change: (over: typeof props) => view.rerender(element(over)) };
+    };
+    const type = (editor: HTMLElement, insert: string) =>
+      act(() => {
+        const view = EditorView.findFromDOM(editor)!;
+        view.dispatch({ changes: { from: view.state.doc.length, insert }, userEvent: "input.paste" });
+      });
+    const preview = (text: string) => <p data-testid="preview">{text}</p>;
+
+    it("does not copy the text while typing", async () => {
+      const { editor } = await open();
+      type(editor, "b");
+      const doc = EditorView.findFromDOM(editor)!.state.doc;
+      const copies = vi.spyOn(Object.getPrototypeOf(doc), "toString");
+      type(editor, "c");
+      expect(copies).not.toHaveBeenCalled();
+      copies.mockRestore();
+    });
+
+    it("writes the draft once typing pauses, and clears it after undo back to the saved text", async () => {
+      const { editor } = await open();
+      type(editor, "b");
+      type(editor, "c");
+      await waitFor(() => expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "abc", "v1"));
+      expect(api.draftSave).toHaveBeenCalledTimes(1);
+      const view = EditorView.findFromDOM(editor)!;
+      act(() => void undo(view));
+      act(() => void undo(view));
+      expect(screen.queryByText("Unsaved")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
+    });
+
+    it("saves what was typed just before", async () => {
+      const { editor } = await open();
+      act(() => {
+        type(editor, "b");
+        fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+      });
+      expect(api.writeTextFile).toHaveBeenCalledWith("/tmp/n.md", "ab", "lf", "v1");
+      await screen.findByText("Changes saved");
+      expect(screen.queryByText("Unsaved")).toBeNull();
+    });
+
+    it("keeps what was typed just before closing", async () => {
+      const { editor, unmount } = await open();
+      act(() => {
+        type(editor, "b");
+        unmount();
+      });
+      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "ab", "v1");
+    });
+
+    it("keeps what was typed just before a project switch", async () => {
+      const { editor, change } = await open();
+      act(() => {
+        type(editor, "b");
+        change({ workspaceId: "ws2", filePath: "/tmp/other.md" });
+      });
+      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "ab", "v1");
+      expect(api.draftSave).not.toHaveBeenCalledWith("ws2", expect.anything(), "ab", expect.anything());
+    });
+
+    it("shows what was typed just before in the preview, and keeps it when going back", async () => {
+      const { editor, change, unmount } = await open();
+      act(() => {
+        type(editor, "b");
+        change({ preview });
+      });
+      expect(await screen.findByTestId("preview")).toHaveTextContent("ab");
+      expect(screen.getByText("Unsaved")).toBeInTheDocument();
+      change({ preview: undefined });
+      const back = await screen.findByRole("textbox", { name: "File editor" });
+      expect(back).toHaveTextContent("ab");
+      type(back, "c");
+      unmount();
+      expect(api.draftSave).toHaveBeenLastCalledWith("ws1", "/tmp/n.md", "abc", "v1");
+    });
+
+    it("saves from the preview", async () => {
+      const { editor, change } = await open();
+      type(editor, "b");
+      change({ preview });
+      fireEvent.keyDown(screen.getByTestId("preview"), { key: "s", ctrlKey: true });
+      expect(api.writeTextFile).toHaveBeenCalledWith("/tmp/n.md", "ab", "lf", "v1");
+      await screen.findByText("Changes saved");
+      expect(screen.queryByText("Unsaved")).toBeNull();
+    });
+
+    it("loads the file again over typed text, also when it has not changed on disk", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "conflict" });
+      const { editor } = await open();
+      type(editor, "b");
+      fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+      await user.click(await screen.findByRole("button", { name: "Load the new file" }));
+      await waitFor(() => expect(EditorView.findFromDOM(editor)!.state.doc.toString()).toBe("a"));
+      expect(screen.queryByText("Unsaved")).toBeNull();
     });
   });
 

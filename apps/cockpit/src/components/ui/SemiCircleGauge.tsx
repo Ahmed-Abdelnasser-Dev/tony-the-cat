@@ -32,7 +32,8 @@ export function SemiCircleGauge({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={rounded}
+      aria-valuenow={unavailable ? undefined : rounded}
+      aria-valuetext={unavailable ? "Not available" : undefined}
       data-high={high ? "true" : undefined}
       data-unavailable={unavailable ? "true" : undefined}
       className="ui-gauge"
@@ -56,7 +57,7 @@ export function SemiCircleGauge({
               {icon}
             </span>
           )}
-          <span>{label}</span>
+          <span className="ui-gauge-name">{label}</span>
         </span>
         {sublabel && (
           <span className="ui-gauge-sub" title={sublabel}>

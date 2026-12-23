@@ -14,6 +14,8 @@ import { Button, IconButton } from "./ui";
 import { UnsupportedFileView } from "./viewers/UnsupportedFileView";
 export { FileExplorerView } from "./FileExplorerView";
 
+type Doc = import("@codemirror/state").Text;
+
 const CodeMirrorEditor = lazy(() => import("./editor/CodeMirrorEditor"));
 
 const DRAFT_DEBOUNCE_MS = 500;
@@ -50,8 +52,13 @@ export function TextEditorView({
   headerExtra,
   preview,
 }: TextEditorViewProps) {
-  const [content, setContent] = useState("");
-  const [savedContent, setSavedContent] = useState("");
+  // The text as loaded. Edits live in `docRef`, so that typing copies nothing.
+  const [source, setSource] = useState({ text: "" });
+  const sourceRef = useRef(source);
+  const docRef = useRef<Doc | null>(null);
+  const [savedText, setSavedText] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -66,9 +73,11 @@ export function TextEditorView({
   }, [focused, focusRequestSeq, filePath]);
   // True once the file (and any draft) has been loaded; guards draft writes/clears before that.
   const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
   // A draft may exist on disk (restored, or editing started) and must be cleared when clean.
   const draftMayExistRef = useRef(false);
-  const latestRef = useRef({ content: "", dirty: false });
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const openRef = useRef(false);
   // Version of the file this text was edited from; null for a draft from an older version.
   const baseVersionRef = useRef<string | null>(null);
   const [lineEnding, setLineEnding] = useState<LineEnding>("lf");
@@ -77,24 +86,54 @@ export function TextEditorView({
   const [conflict, setConflict] = useState(false);
   const savingRef = useRef(false);
 
+  const currentText = () => docRef.current?.toString() ?? sourceRef.current.text;
+
+  const markDirty = (next: boolean) => {
+    dirtyRef.current = next;
+    setDirty(next);
+  };
+
+  // Writes the draft once typing pauses; clears it once the text matches the file again.
+  const syncDraft = () => {
+    clearTimeout(draftTimerRef.current);
+    if (!filePath || !openRef.current || !loadedRef.current) return;
+    if (dirtyRef.current) {
+      draftMayExistRef.current = true;
+      draftTimerRef.current = setTimeout(() => {
+        void api.draftSave(workspaceId, filePath, currentText(), baseVersionRef.current).catch(() => {});
+      }, DRAFT_DEBOUNCE_MS);
+    } else if (draftMayExistRef.current) {
+      draftMayExistRef.current = false;
+      void api.draftClear(workspaceId, filePath).catch(() => {});
+    }
+  };
+
   const applyFile = useCallback((file: TextFile, draft: DraftLoad | null) => {
     const changed = draft?.file_changed ?? false;
     baseVersionRef.current = changed ? null : file.version;
     setLineEnding(file.line_ending);
     setMixedEndings(file.mixed_endings);
-    setSavedContent(file.content);
-    setContent(draft?.content ?? file.content);
+    sourceRef.current = { text: draft?.content ?? file.content };
+    docRef.current = null;
+    setSource(sourceRef.current);
+    setSavedText(file.content);
+    dirtyRef.current = sourceRef.current.text !== file.content;
+    setDirty(dirtyRef.current);
     setConflict(changed);
     setError(null);
+    loadedRef.current = true;
     setLoaded(true);
   }, []);
 
   useEffect(() => {
     if (!filePath) return;
     let cancelled = false;
+    loadedRef.current = false;
     setLoaded(false);
     setError(null);
     setConflict(false);
+    docRef.current = null;
+    markDirty(false);
     draftMayExistRef.current = false;
     api
       .readTextFile(filePath)
@@ -139,39 +178,28 @@ export function TextEditorView({
     };
   }, [filePath, workspaceId, applyFile]);
 
-  const dirty = Boolean(filePath) && content !== savedContent;
-  latestRef.current = { content, dirty: dirty && loaded };
-
-  // Debounced draft persistence while dirty; clear once content matches the file again.
-  useEffect(() => {
-    if (!filePath || !loaded) return;
-    if (dirty) {
-      draftMayExistRef.current = true;
-      const timer = setTimeout(() => {
-        void api.draftSave(workspaceId, filePath, content, baseVersionRef.current).catch(() => {});
-      }, DRAFT_DEBOUNCE_MS);
-      return () => clearTimeout(timer);
-    }
-    if (draftMayExistRef.current) {
-      draftMayExistRef.current = false;
-      void api.draftClear(workspaceId, filePath).catch(() => {});
-    }
-  }, [dirty, content, loaded, filePath, workspaceId]);
-
   // Flush on unmount (e.g. Workspace switch) so unsaved text survives.
   useEffect(() => {
     if (!filePath) return;
+    openRef.current = true;
     return () => {
+      openRef.current = false;
+      clearTimeout(draftTimerRef.current);
       const key = draftKey(workspaceId, filePath);
       if (discardedDrafts.delete(key)) return;
-      const { content: latest, dirty: isDirty } = latestRef.current;
-      if (isDirty) {
+      if (loadedRef.current && dirtyRef.current) {
         void api
-          .draftSave(workspaceId, filePath, latest, baseVersionRef.current)
+          .draftSave(workspaceId, filePath, currentText(), baseVersionRef.current)
           .catch(() => {});
       }
     };
   }, [filePath, workspaceId]);
+
+  // A loaded draft, or a load that found none.
+  useEffect(() => {
+    syncDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, loaded]);
 
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
@@ -195,10 +223,12 @@ export function TextEditorView({
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    const doc = docRef.current;
+    const text = currentText();
     try {
       const outcome = await api.writeTextFile(
         filePath,
-        content,
+        text,
         lineEnding,
         overwrite ? null : baseVersionRef.current
       );
@@ -209,7 +239,10 @@ export function TextEditorView({
       baseVersionRef.current = outcome.version;
       setConflict(false);
       setMixedEndings(false);
-      setSavedContent(content);
+      setSavedText(text);
+      // The editor, when shown, then says whether this text was typed back to the saved one.
+      markDirty(docRef.current !== doc);
+      syncDraft();
       setStatus("Changes saved");
       if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => setStatus(null), 1800);
@@ -311,18 +344,24 @@ export function TextEditorView({
       {preview ? (
         <div className="min-h-0 flex-1">
           <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
-            {loaded && preview(content)}
+            {loaded && preview(currentText())}
           </Suspense>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <Suspense fallback={<div className="pane-empty">Loading editor...</div>}>
             <CodeMirrorEditor
-              value={content}
+              source={source}
+              resume={docRef.current}
+              savedText={savedText}
               filePath={filePath}
               readOnly={!loaded}
               wordWrap={wordWrap}
-              onChange={setContent}
+              onEdit={(doc, changed) => {
+                docRef.current = doc;
+                markDirty(changed);
+                syncDraft();
+              }}
               onSave={() => void save()}
               focusSeq={focused ? focusRequestSeq : 0}
             />

@@ -246,11 +246,17 @@ html.light .ui-button:hover { filter: brightness(0.95); }
 }
 .ui-gauge-label {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 5px;
   color: var(--color-soft);
   font-size: 12px;
   font-weight: 500;
+}
+.ui-gauge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ui-gauge-icon {
   display: inline-flex;

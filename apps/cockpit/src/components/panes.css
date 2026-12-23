@@ -136,4 +136,9 @@ button.pane-row:hover { background: var(--color-selected); }
 .system-pane-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
 .system-pane-title { display: inline-flex; align-items: center; gap: 7px; color: var(--color-ink); font-size: 13px; font-weight: 600; }
 .system-pane-title > svg { flex: none; color: var(--color-accent); }
-.pc-strip { display: grid; flex: none; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px; }
+.pc-strip { display: grid; flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: min(10px, 2%); container-type: inline-size; }
+@container (max-width: 340px) {
+  .pc-strip > .ui-gauge { padding: 8px 4px; }
+  .pc-strip .ui-gauge-value { bottom: 2px; font-size: 13px; }
+  .pc-strip .ui-gauge-icon { display: none; }
+}

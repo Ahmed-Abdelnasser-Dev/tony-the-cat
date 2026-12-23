@@ -60,7 +60,8 @@ describe("SemiCircleGauge", () => {
 
     const meter = screen.getByRole("meter", { name: "Graphics" });
     expect(meter).toHaveAttribute("data-unavailable", "true");
-    expect(meter).toHaveAttribute("aria-valuenow", "0");
+    expect(meter).not.toHaveAttribute("aria-valuenow");
+    expect(meter).toHaveAttribute("aria-valuetext", "Not available");
     expect(meter).not.toHaveAttribute("data-high", "true");
     expect(screen.getByText("N/A")).toBeInTheDocument();
   });
