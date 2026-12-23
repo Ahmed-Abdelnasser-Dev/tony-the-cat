@@ -113,7 +113,7 @@ describe("PaneViews", () => {
     render(<FileExplorerView rootDir={"C:\\Users"} onOpenFile={vi.fn()} />);
 
     await user.click(screen.getByRole("button", { name: "Parent folder" }));
-    expect(api.listDirEntries).toHaveBeenLastCalledWith("C:\\");
+    expect(api.listDirEntries).toHaveBeenLastCalledWith("C:\\", false);
     expect(screen.getByRole("button", { name: "Parent folder" })).toBeDisabled();
   });
 
@@ -431,11 +431,13 @@ describe("PaneViews", () => {
       { name: "src", path: "/home/me/shop/src", is_dir: true, size_bytes: 0, modified_ms: null, is_hidden: false },
     ]);
     render(<FileExplorerView rootDir="/home/me/shop" onOpenFile={() => {}} />);
-    await userEvent.click(await screen.findByRole("button", { name: "src" }));
-    expect(screen.getByLabelText("Folder")).toHaveTextContent("shop / src");
+    await userEvent.dblClick(await screen.findByRole("button", { name: "src" }));
+    const nav = screen.getByRole("navigation", { name: "Folder path" });
+    expect(nav).toHaveTextContent("shop/src");
     await userEvent.click(screen.getByRole("button", { name: "Parent folder" }));
     await userEvent.click(screen.getByRole("button", { name: "Parent folder" }));
-    expect(screen.getByLabelText("Folder")).toHaveTextContent("/home/me");
+    expect(nav).toHaveAttribute("title", "/home/me");
+    expect(nav).toHaveTextContent("/home/me");
   });
 
   describe("WebpageView (native browser webview)", () => {

@@ -53,6 +53,28 @@ button.pane-row:hover { background: var(--color-selected); }
 .pane-list { min-height: 0; flex: 1; padding: 2px 10px 10px; overflow-y: auto; }
 .pane-empty { display: grid; height: 100%; flex: 1; place-items: center; padding: 24px; color: var(--color-soft); text-align: center; }
 
+.explorer-bar { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
+.explorer-nav-group, .explorer-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+.explorer-breadcrumbs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
+.explorer-crumb-wrap { display: inline-flex; min-width: 0; align-items: center; gap: 2px; }
+.explorer-crumb-sep { color: var(--color-faint); font-size: 12px; }
+.explorer-crumb { max-width: 150px; overflow: hidden; padding: 2px 5px; border-radius: 5px; color: var(--color-soft); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-crumb:hover { background: var(--color-selected); color: var(--color-ink); }
+.explorer-crumb[data-current="true"] { color: var(--color-ink); font-weight: 500; }
+
+.explorer-filter-bar { display: flex; flex: none; align-items: center; gap: 6px; margin: 0 10px 4px; padding: 3px 8px; border: 1px solid var(--color-line); border-radius: 7px; background: var(--color-input); }
+.explorer-filter-icon { flex: none; color: var(--color-faint); }
+.explorer-filter-input { min-width: 0; flex: 1; border: 0; background: transparent; color: var(--color-ink); font-size: 12.5px; outline: none; }
+.explorer-filter-input::placeholder { color: var(--color-faint); }
+
+.explorer-row[data-selected="true"] { background: var(--color-selected); }
+.explorer-row[data-hidden="true"] { opacity: 0.64; }
+.explorer-row[data-cut="true"] { opacity: 0.45; }
+
+.explorer-inline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 10px 4px; padding: 4px 8px; border: 1px solid var(--color-accent); border-radius: 7px; background: var(--color-input); }
+.explorer-inline-input { min-width: 120px; flex: 1; border: 0; background: transparent; color: var(--color-ink); font-size: 13px; outline: none; }
+.explorer-inline-err { width: 100%; color: var(--color-bad); font-size: 12px; }
+
 .system-pane { display: flex; height: 100%; flex-direction: column; gap: 12px; padding: 10px 14px 14px; overflow-y: auto; outline: none; }
 .system-pane-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
 .system-pane-title { display: inline-flex; align-items: center; gap: 7px; color: var(--color-ink); font-size: 13px; font-weight: 600; }

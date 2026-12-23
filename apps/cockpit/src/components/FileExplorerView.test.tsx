@@ -1,0 +1,280 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FileExplorerView } from "./FileExplorerView";
+import { clearFileClipboard } from "../lib/fileClipboard";
+import { api, type DirEntryItem } from "../types";
+
+vi.mock("../types", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../types")>();
+  return {
+    ...mod,
+    api: {
+      ...mod.api,
+      listDirEntries: vi.fn(),
+      createFile: vi.fn(),
+      createDir: vi.fn(),
+      renamePath: vi.fn(),
+      trashPaths: vi.fn(),
+      copyPaths: vi.fn(),
+      movePaths: vi.fn(),
+      openPathDefault: vi.fn(),
+      revealPath: vi.fn(),
+    },
+  };
+});
+
+const entry = (
+  name: string,
+  opts: Partial<DirEntryItem> & { dir?: string } = {}
+): DirEntryItem => {
+  const dir = opts.dir ?? "/proj";
+  return {
+    name,
+    path: opts.path ?? `${dir}/${name}`,
+    is_dir: opts.is_dir ?? false,
+    size_bytes: opts.size_bytes ?? 120,
+    modified_ms: opts.modified_ms ?? 1700000000000,
+    is_hidden: opts.is_hidden ?? false,
+  };
+};
+
+describe("FileExplorerView", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearFileClipboard();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("selects on single-click and opens on double-click", async () => {
+    const user = userEvent.setup();
+    const onOpenFile = vi.fn();
+    vi.mocked(api.listDirEntries).mockImplementation(async (dir) => {
+      if (dir === "/proj") {
+        return [entry("src", { is_dir: true }), entry("main.ts")];
+      }
+      return [entry("app.tsx", { dir: "/proj/src" })];
+    });
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={onOpenFile} />);
+    const fileRow = await screen.findByRole("button", { name: /main\.ts/ });
+
+    await user.click(fileRow);
+    expect(onOpenFile).not.toHaveBeenCalled();
+    expect(fileRow).toHaveAttribute("data-selected", "true");
+
+    await user.dblClick(fileRow);
+    expect(onOpenFile).toHaveBeenCalledWith("/proj/main.ts");
+
+    const dirRow = screen.getByRole("button", { name: /src/ });
+    await user.dblClick(dirRow);
+    expect(await screen.findByRole("button", { name: /app\.tsx/ })).toBeInTheDocument();
+  });
+
+  it("supports Ctrl+Click, Shift+Click, and Ctrl+A multi-select", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listDirEntries).mockResolvedValue([
+      entry("a.ts"),
+      entry("b.png"),
+      entry("c.pdf"),
+    ]);
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    const a = await screen.findByRole("button", { name: /a\.ts/ });
+    const b = screen.getByRole("button", { name: /b\.png/ });
+    const c = screen.getByRole("button", { name: /c\.pdf/ });
+
+    await user.click(a);
+    fireEvent.click(c, { ctrlKey: true });
+    expect(a).toHaveAttribute("data-selected", "true");
+    expect(b).not.toHaveAttribute("data-selected");
+    expect(c).toHaveAttribute("data-selected", "true");
+
+    await user.click(a);
+    fireEvent.click(c, { shiftKey: true });
+    expect(a).toHaveAttribute("data-selected", "true");
+    expect(b).toHaveAttribute("data-selected", "true");
+    expect(c).toHaveAttribute("data-selected", "true");
+
+    await user.click(a);
+    expect(b).not.toHaveAttribute("data-selected");
+    fireEvent.keyDown(a, { key: "a", ctrlKey: true });
+    expect(a).toHaveAttribute("data-selected", "true");
+    expect(b).toHaveAttribute("data-selected", "true");
+    expect(c).toHaveAttribute("data-selected", "true");
+  });
+
+  it("toggles hidden files and marks hidden rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listDirEntries).mockImplementation(async (_dir, includeHidden) =>
+      includeHidden
+        ? [entry(".env", { is_hidden: true }), entry("README.md")]
+        : [entry("README.md")]
+    );
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await screen.findByRole("button", { name: /README\.md/ });
+    expect(api.listDirEntries).toHaveBeenCalledWith("/proj", false);
+    expect(screen.queryByRole("button", { name: /\.env/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Show hidden files" }));
+    const envRow = await screen.findByRole("button", { name: /\.env/ });
+    expect(api.listDirEntries).toHaveBeenLastCalledWith("/proj", true);
+    expect(envRow).toHaveAttribute("data-hidden", "true");
+  });
+
+  it("navigates with breadcrumbs, Back, Forward, and Home", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listDirEntries).mockImplementation(async (dir) => {
+      if (dir === "/proj") return [entry("src", { is_dir: true })];
+      if (dir === "/proj/src") return [entry("lib", { is_dir: true, dir: "/proj/src" })];
+      if (dir === "/proj/src/lib") return [entry("util.ts", { dir: "/proj/src/lib" })];
+      return [];
+    });
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await user.dblClick(await screen.findByRole("button", { name: /src/ }));
+    await user.dblClick(await screen.findByRole("button", { name: /lib/ }));
+    await screen.findByRole("button", { name: /util\.ts/ });
+
+    const nav = screen.getByRole("navigation", { name: "Folder path" });
+    await user.click(within(nav).getByRole("button", { name: "src" }));
+    expect(await screen.findByRole("button", { name: /lib/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("button", { name: /util\.ts/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Forward" }));
+    expect(await screen.findByRole("button", { name: /lib/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Project root" }));
+    expect(await screen.findByRole("button", { name: /src/ })).toBeInTheDocument();
+  });
+
+  it("drops stale out-of-order directory listings", async () => {
+    const user = userEvent.setup();
+    let resolveSlow!: (items: DirEntryItem[]) => void;
+    vi.mocked(api.listDirEntries).mockImplementation((dir) => {
+      if (dir === "/proj") {
+        return Promise.resolve([
+          entry("slow", { is_dir: true }),
+          entry("fast", { is_dir: true }),
+        ]);
+      }
+      if (dir === "/proj/slow") {
+        return new Promise((resolve) => {
+          resolveSlow = resolve;
+        });
+      }
+      return Promise.resolve([entry("fresh.ts", { dir: "/proj/fast" })]);
+    });
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await user.dblClick(await screen.findByRole("button", { name: /slow/ }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.dblClick(await screen.findByRole("button", { name: /fast/ }));
+    await screen.findByRole("button", { name: /fresh\.ts/ });
+
+    await act(async () => {
+      resolveSlow([entry("stale.ts", { dir: "/proj/slow" })]);
+    });
+    expect(screen.queryByRole("button", { name: /stale\.ts/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /fresh\.ts/ })).toBeInTheDocument();
+  });
+
+  it("supports inline create file, create folder, F2 rename, clipboard copy/cut/paste, and Trash confirmation", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listDirEntries).mockResolvedValue([
+      entry("alpha.ts"),
+      entry("beta.xlsx"),
+    ]);
+    vi.mocked(api.createFile).mockResolvedValue("/proj/new.ts");
+    vi.mocked(api.createDir).mockResolvedValue("/proj/docs");
+    vi.mocked(api.renamePath).mockResolvedValue("/proj/alpha2.ts");
+    vi.mocked(api.copyPaths).mockResolvedValue(["/proj/alpha copy.ts"]);
+    vi.mocked(api.movePaths).mockResolvedValue(["/proj/beta.xlsx"]);
+    vi.mocked(api.trashPaths).mockResolvedValue(undefined);
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await screen.findByRole("button", { name: /alpha\.ts/ });
+
+    // New File
+    await user.click(screen.getByRole("button", { name: "New file" }));
+    const createFileInput = screen.getByLabelText("New file name");
+    await user.type(createFileInput, "new.ts{Enter}");
+    await waitFor(() => expect(api.createFile).toHaveBeenCalledWith("/proj", "new.ts"));
+
+    // New Folder
+    await user.click(screen.getByRole("button", { name: "New folder" }));
+    const createDirInput = screen.getByLabelText("New folder name");
+    await user.type(createDirInput, "docs{Enter}");
+    await waitFor(() => expect(api.createDir).toHaveBeenCalledWith("/proj", "docs"));
+
+    // F2 Rename
+    const alphaRow = screen.getByRole("button", { name: /alpha\.ts/ });
+    await user.click(alphaRow);
+    fireEvent.keyDown(alphaRow, { key: "F2" });
+    const renameInput = screen.getByLabelText("Rename alpha.ts");
+    await user.clear(renameInput);
+    await user.type(renameInput, "alpha2.ts{Enter}");
+    await waitFor(() =>
+      expect(api.renamePath).toHaveBeenCalledWith("/proj/alpha.ts", "alpha2.ts")
+    );
+
+    // Copy + Paste (re-query row after rename unmounted/remounted it)
+    const alphaAfterRename = await screen.findByRole("button", { name: /alpha\.ts/ });
+    await user.click(alphaAfterRename);
+    fireEvent.keyDown(alphaAfterRename, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(alphaAfterRename, { key: "v", ctrlKey: true });
+    await waitFor(() =>
+      expect(api.copyPaths).toHaveBeenCalledWith(["/proj/alpha.ts"], "/proj")
+    );
+
+    // Cut + Paste marks row as cut then moves
+    const betaRow = screen.getByRole("button", { name: /beta\.xlsx/ });
+    await user.click(betaRow);
+    fireEvent.keyDown(betaRow, { key: "x", ctrlKey: true });
+    expect(betaRow).toHaveAttribute("data-cut", "true");
+    fireEvent.keyDown(betaRow, { key: "v", ctrlKey: true });
+    await waitFor(() =>
+      expect(api.movePaths).toHaveBeenCalledWith(["/proj/beta.xlsx"], "/proj")
+    );
+
+    // Multi-select Delete -> Trash confirmation dialog
+    await user.click(alphaAfterRename);
+    fireEvent.click(betaRow, { ctrlKey: true });
+    fireEvent.keyDown(betaRow, { key: "Delete" });
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByText(/Move 2 items to Trash\?/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await waitFor(() =>
+      expect(api.trashPaths).toHaveBeenCalledWith(["/proj/alpha.ts", "/proj/beta.xlsx"])
+    );
+  });
+
+  it("renders color-coded icons using CSS variables", async () => {
+    vi.mocked(api.listDirEntries).mockResolvedValue([
+      entry("folder", { is_dir: true }),
+      entry("app.ts"),
+      entry("photo.png"),
+      entry("doc.pdf"),
+      entry("sheet.xlsx"),
+      entry("slides.pptx"),
+      entry("clip.mp4"),
+    ]);
+
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await screen.findByRole("button", { name: /app\.ts/ });
+
+    const listbox = screen.getByRole("listbox");
+    for (const label of [/folder/, /app\.ts/, /photo\.png/, /doc\.pdf/, /sheet\.xlsx/, /slides\.pptx/, /clip\.mp4/]) {
+      const btn = within(listbox).getByRole("button", { name: label });
+      const svg = btn.querySelector("svg");
+      expect(svg).not.toBeNull();
+      expect(svg?.style.color).toMatch(/^var\(--color-/);
+    }
+  });
+});
