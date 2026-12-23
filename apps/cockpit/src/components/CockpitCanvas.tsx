@@ -32,9 +32,9 @@ import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
   SystemView,
-  TextEditorView,
   WebpageView,
 } from "./PaneViews";
+import { FileViewerPane } from "./FileViewerPane";
 
 export interface CockpitCanvasProps {
   workspace: DesktopWorkspace | null;
@@ -1093,7 +1093,7 @@ function PaneContainer({
           />
         )}
         {pane.kind.type === "editor" && (
-          <TextEditorView
+          <FileViewerPane
             workspaceId={workspaceId}
             filePath={pane.kind.file_path}
             focused={focused}

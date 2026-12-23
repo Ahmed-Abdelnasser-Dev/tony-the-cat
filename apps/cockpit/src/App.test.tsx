@@ -828,8 +828,8 @@ describe("App dynamic layout wiring", () => {
             },
             {
               id: "p2",
-              title: "README.md",
-              kind: { type: "editor", file_path: "/tmp/alpha/README.md" },
+              title: "main.ts",
+              kind: { type: "editor", file_path: "/tmp/alpha/main.ts" },
               cwd: null,
               running: false,
             },

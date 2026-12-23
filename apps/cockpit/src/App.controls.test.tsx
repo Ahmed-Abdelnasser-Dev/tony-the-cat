@@ -93,7 +93,7 @@ it("rename, icon and color, keep awake, idle, sleep, remove: the project's menu"
   await waitFor(() => expect(name).toHaveFocus());
   await user.keyboard("shop{Enter}");
   expect(api.renameWorkspace).toHaveBeenCalledWith("ws-1", "shop");
-  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull());
   await projectMenu(user, "Keep awake");
   expect(api.setWorkspaceKeepAwake).toHaveBeenCalledWith("ws-1", true);
   await projectMenu(user, "Make idle");
