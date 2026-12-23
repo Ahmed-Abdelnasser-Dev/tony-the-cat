@@ -75,6 +75,9 @@ button.pane-row:hover { background: var(--color-selected); }
 .explorer-inline-input { min-width: 120px; flex: 1; border: 0; background: transparent; color: var(--color-ink); font-size: 13px; outline: none; }
 .explorer-inline-err { width: 100%; color: var(--color-bad); font-size: 12px; }
 
+.cm-editor-host { display: flex; min-height: 0; min-width: 0; flex: 1; overflow: hidden; }
+.cm-editor-host > .cm-editor { flex: 1; min-width: 0; height: 100%; }
+
 .system-pane { display: flex; height: 100%; flex-direction: column; gap: 12px; padding: 10px 14px 14px; overflow-y: auto; outline: none; }
 .system-pane-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; }
 .system-pane-title { display: inline-flex; align-items: center; gap: 7px; color: var(--color-ink); font-size: 13px; font-weight: 600; }

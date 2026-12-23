@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FileExplorerView,
@@ -7,7 +8,18 @@ import {
   TextEditorView,
   WebpageView,
 } from "./PaneViews";
+import { applyColorProfile } from "../lib/colorProfiles";
 import { api, type BrowserNavPayload, type TelemetrySnapshot, type SaveOutcome, type TextFile } from "../types";
+
+function setEditorText(editor: HTMLElement, next: string) {
+  const view = EditorView.findFromDOM(editor);
+  if (!view) throw new Error("CodeMirror EditorView not found");
+  act(() => {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: next },
+    });
+  });
+}
 
 // Where the layers cannot be swapped, as on Windows, a covered page is hidden.
 vi.mock("../lib/pageLayer", async (importOriginal) => ({
@@ -128,7 +140,8 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "b", file_changed: false });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
-      expect(await screen.findByDisplayValue("b")).toBeInTheDocument();
+      const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await waitFor(() => expect(editor).toHaveTextContent("b"));
       // One text beside the Save button: there is room for no more in a narrow session.
       expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
       expect(screen.queryByText("Unsaved")).toBeNull();
@@ -147,18 +160,18 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "a", file_changed: false });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
-      await screen.findByDisplayValue("a");
+      const editor = await screen.findByRole("textbox", { name: "File editor" });
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
       await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
       expect(screen.queryByText("Unsaved")).toBeNull();
     });
 
     it("flushes draft on unmount while dirty", async () => {
-      const user = userEvent.setup();
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       const { unmount } = render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
-      await waitFor(() => expect(editor).toHaveValue("a"));
-      await user.type(editor, "xyz");
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      setEditorText(editor, "axyz");
       unmount();
       expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "axyz", "v1");
     });
@@ -169,8 +182,8 @@ describe("PaneViews", () => {
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
       const editor = await screen.findByRole("textbox", { name: "File editor" });
-      await waitFor(() => expect(editor).toHaveValue("a"));
-      await user.type(editor, "b");
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      setEditorText(editor, "ab");
       await user.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md"));
     });
@@ -178,9 +191,9 @@ describe("PaneViews", () => {
 
   describe("TextEditorView safe saving", () => {
     const ctrlS = (el: HTMLElement) => fireEvent.keyDown(el, { key: "s", ctrlKey: true });
-    const openEditor = () => {
+    const openEditor = async () => {
       render(<TextEditorView workspaceId="ws1" filePath="/tmp/n.md" />);
-      return screen.getByRole("textbox", { name: "File editor" });
+      return await screen.findByRole("textbox", { name: "File editor" });
     };
 
     beforeEach(() => {
@@ -193,17 +206,17 @@ describe("PaneViews", () => {
 
     it("never saves a file that failed to load", async () => {
       vi.mocked(api.readTextFile).mockRejectedValueOnce("file is not valid UTF-8 text");
-      const editor = openEditor();
+      const editor = await openEditor();
       await screen.findByText("file is not valid UTF-8 text");
-      expect(editor).toHaveAttribute("readonly");
+      expect(editor).toHaveAttribute("aria-readonly", "true");
       ctrlS(editor);
       expect(api.writeTextFile).not.toHaveBeenCalled();
     });
 
-    it("never saves a file that is still loading", () => {
+    it("never saves a file that is still loading", async () => {
       vi.mocked(api.readTextFile).mockReturnValueOnce(new Promise(() => {}));
-      const editor = openEditor();
-      expect(editor).toHaveAttribute("readonly");
+      const editor = await openEditor();
+      expect(editor).toHaveAttribute("aria-readonly", "true");
       ctrlS(editor);
       expect(api.writeTextFile).not.toHaveBeenCalled();
     });
@@ -211,12 +224,12 @@ describe("PaneViews", () => {
     it("saves with the file's line ending and the version it last saw", async () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a", { line_ending: "crlf" }));
       vi.mocked(api.writeTextFile).mockResolvedValue({ status: "saved", version: "v2" });
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("a"));
-      fireEvent.change(editor, { target: { value: "ab" } });
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      setEditorText(editor, "ab");
       ctrlS(editor);
       await screen.findByText("Changes saved");
-      fireEvent.change(editor, { target: { value: "abc" } });
+      setEditorText(editor, "abc");
       ctrlS(editor);
       await waitFor(() => expect(api.writeTextFile).toHaveBeenCalledTimes(2));
       expect(vi.mocked(api.writeTextFile).mock.calls).toEqual([
@@ -228,8 +241,8 @@ describe("PaneViews", () => {
     it("sends one save for a double Ctrl+S", async () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.writeTextFile).mockResolvedValue({ status: "saved", version: "v2" });
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("a"));
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
       act(() => {
         ctrlS(editor);
         ctrlS(editor);
@@ -241,9 +254,9 @@ describe("PaneViews", () => {
     const openWithConflict = async () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "conflict" });
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("a"));
-      fireEvent.change(editor, { target: { value: "mine" } });
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      setEditorText(editor, "mine");
       ctrlS(editor);
       expect(
         await screen.findByText("This file changed or was deleted on disk since you opened it.")
@@ -254,7 +267,7 @@ describe("PaneViews", () => {
     it("keeps the text unsaved when the file changed on disk, and can overwrite", async () => {
       const user = userEvent.setup();
       const editor = await openWithConflict();
-      expect(editor).toHaveValue("mine");
+      expect(editor).toHaveTextContent("mine");
       expect(screen.getByText("Unsaved")).toBeInTheDocument();
       expect(api.draftClear).not.toHaveBeenCalled();
 
@@ -270,7 +283,7 @@ describe("PaneViews", () => {
       const editor = await openWithConflict();
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("agent edit", { version: "v9" }));
       await user.click(screen.getByRole("button", { name: "Load the new file" }));
-      await waitFor(() => expect(editor).toHaveValue("agent edit"));
+      await waitFor(() => expect(editor).toHaveTextContent("agent edit"));
       expect(screen.queryByText("Unsaved")).toBeNull();
       expect(api.draftClear).toHaveBeenCalledWith("ws1", "/tmp/n.md");
     });
@@ -281,15 +294,15 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
       await user.click(screen.getByRole("button", { name: "Load the new file" }));
       await screen.findByText("No such file");
-      expect(editor).toHaveValue("mine");
+      expect(editor).toHaveTextContent("mine");
       expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
     });
 
     it("asks before the first save of a restored draft whose file changed", async () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("theirs"));
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("mine"));
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("mine"));
       expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
       ctrlS(editor);
       expect(api.writeTextFile).not.toHaveBeenCalled();
@@ -303,8 +316,8 @@ describe("PaneViews", () => {
       const user = userEvent.setup();
       vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("mine"));
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("mine"));
       expect(screen.getByText("No such file")).toBeInTheDocument();
       expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
 
@@ -316,9 +329,9 @@ describe("PaneViews", () => {
 
     it("stays read-only when the file cannot be read and has no draft", async () => {
       vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
-      const editor = openEditor();
+      const editor = await openEditor();
       await screen.findByText("No such file");
-      expect(editor).toHaveAttribute("readonly");
+      expect(editor).toHaveAttribute("aria-readonly", "true");
       expect(screen.queryByRole("button", { name: "Keep mine" })).toBeNull();
     });
 
@@ -326,7 +339,7 @@ describe("PaneViews", () => {
       vi.mocked(api.readTextFile).mockResolvedValueOnce(
         textFile("a\nb", { line_ending: "crlf", mixed_endings: true })
       );
-      openEditor();
+      await openEditor();
       expect(
         await screen.findByText("Mixed line endings. Saving will use CRLF throughout.")
       ).toBeInTheDocument();
@@ -336,17 +349,17 @@ describe("PaneViews", () => {
       let finish!: (o: SaveOutcome) => void;
       vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("a"));
       vi.mocked(api.writeTextFile).mockReturnValueOnce(new Promise((r) => (finish = r)));
-      const editor = openEditor();
-      await waitFor(() => expect(editor).toHaveValue("a"));
-      fireEvent.change(editor, { target: { value: "ab" } });
+      const editor = await openEditor();
+      await waitFor(() => expect(editor).toHaveTextContent("a"));
+      setEditorText(editor, "ab");
       ctrlS(editor);
-      fireEvent.change(editor, { target: { value: "abc" } });
+      setEditorText(editor, "abc");
       await act(async () => finish({ status: "saved", version: "v2" }));
       expect(screen.getByText("Unsaved")).toBeInTheDocument();
     });
   });
 
-  it("TextEditorView exposes aria-label, tracks dirty edits, and resets dirty on Save", async () => {
+  it("TextEditorView exposes aria-label, tracks dirty edits, toggles word wrap, preserves unsaved text on live theme switches, and resets dirty on Save", async () => {
     const user = userEvent.setup();
     const onDirtyChange = vi.fn();
     vi.mocked(api.readTextFile).mockResolvedValueOnce(textFile("initial"));
@@ -354,10 +367,31 @@ describe("PaneViews", () => {
 
     render(<TextEditorView workspaceId="ws1" filePath="/tmp/note.md" onDirtyChange={onDirtyChange} />);
     const editor = await screen.findByRole("textbox", { name: "File editor" });
-    await waitFor(() => expect(editor).toHaveValue("initial"));
+    await waitFor(() => expect(editor).toHaveTextContent("initial"));
 
-    await user.type(editor, " edited");
+    const hostBefore = screen.getByTestId("cm-editor-host");
+    expect(hostBefore).toHaveAttribute("data-word-wrap", "false");
+
+    setEditorText(editor, "initial edited");
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    // Toggle word wrap without losing edits or remounting.
+    await user.click(screen.getByRole("button", { name: "Toggle word wrap" }));
+    expect(screen.getByTestId("cm-editor-host")).toBe(hostBefore);
+    expect(hostBefore).toHaveAttribute("data-word-wrap", "true");
+    expect(editor).toHaveTextContent("initial edited");
+
+    // Live theme/profile switching must not remount the editor or lose unsaved edits.
+    act(() => {
+      applyColorProfile("cheeseburger");
+      document.documentElement.classList.add("light");
+    });
+    expect(screen.getByTestId("cm-editor-host")).toBe(hostBefore);
+    expect(editor).toHaveTextContent("initial edited");
+    act(() => {
+      applyColorProfile("tony");
+      document.documentElement.classList.remove("light");
+    });
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));

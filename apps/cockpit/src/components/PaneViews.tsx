@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Activity, WrapText } from "lucide-react";
 import {
   api,
   type DesktopPane,
@@ -10,8 +10,10 @@ import {
 import { useTelemetry } from "../lib/telemetryStore";
 import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
-import { Button } from "./ui";
+import { Button, IconButton } from "./ui";
 export { FileExplorerView } from "./FileExplorerView";
+
+const CodeMirrorEditor = lazy(() => import("./editor/CodeMirrorEditor"));
 
 const DRAFT_DEBOUNCE_MS = 500;
 const RESTORED = "Restored unsaved changes";
@@ -26,36 +28,38 @@ export function markDraftDiscarded(workspaceId: string, filePath: string, discar
   else discardedDrafts.delete(key);
 }
 
+export interface TextEditorViewProps {
+  workspaceId: string;
+  filePath: string | null;
+  focused?: boolean;
+  focusRequestSeq?: number;
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Optional button rendered in the header (e.g. Preview toggle for Markdown/SVG/CSV). */
+  headerExtra?: React.ReactNode;
+}
+
 export function TextEditorView({
   workspaceId,
   filePath,
   focused = false,
   focusRequestSeq = 0,
   onDirtyChange,
-}: {
-  workspaceId: string;
-  filePath: string | null;
-  focused?: boolean;
-  focusRequestSeq?: number;
-  onDirtyChange?: (dirty: boolean) => void;
-}) {
+  headerExtra,
+}: TextEditorViewProps) {
   const [content, setContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [wordWrap, setWordWrap] = useState(false);
   const emptyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!focused || focusRequestSeq === 0) return;
-    if (textareaRef.current) {
-      textareaRef.current.focus();
-    } else {
+    if (!filePath) {
       emptyRef.current?.focus();
     }
-  }, [focused, focusRequestSeq]);
+  }, [focused, focusRequestSeq, filePath]);
   // True once the file (and any draft) has been loaded; guards draft writes/clears before that.
   const [loaded, setLoaded] = useState(false);
   // A draft may exist on disk (restored, or editing started) and must be cleared when clean.
@@ -238,8 +242,6 @@ export function TextEditorView({
     );
   }
 
-  const lines = content.split("\n").length;
-
   return (
     <div
       className="flex h-full flex-col overflow-hidden"
@@ -251,6 +253,15 @@ export function TextEditorView({
       }}
     >
       <InHeader>
+        {headerExtra}
+        <IconButton
+          small
+          label="Toggle word wrap"
+          pressed={wordWrap}
+          onClick={() => setWordWrap((v) => !v)}
+        >
+          <WrapText size={14} aria-hidden="true" />
+        </IconButton>
         <span aria-live="polite" className="pane-faint pane-status">
           {dirty ? (status === RESTORED ? status : "Unsaved") : status}
         </span>
@@ -289,32 +300,17 @@ export function TextEditorView({
         </p>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={gutterRef}
-          aria-hidden="true"
-          className="font-mono-code select-none overflow-hidden py-3 pl-3 pr-2 text-right text-[12.5px] leading-[1.55] tabular-nums"
-          style={{ color: "var(--color-faint)" }}
-        >
-          {Array.from({ length: lines }, (_, i) => (
-            <div key={i}>{i + 1}</div>
-          ))}
-        </div>
-        <textarea
-          ref={textareaRef}
-          aria-label="File editor"
-          value={content}
-          readOnly={!loaded}
-          onChange={(e) => setContent(e.target.value)}
-          onScroll={(e) => {
-            if (gutterRef.current) {
-              gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-            }
-          }}
-          spellCheck={false}
-          wrap="off"
-          className="font-mono-code flex-1 resize-none overflow-auto whitespace-pre border-none bg-transparent py-3 pr-4 pl-2 text-[12.5px] leading-[1.55] outline-none select-text"
-          style={{ color: "var(--color-ink)" }}
-        />
+        <Suspense fallback={<div className="pane-empty">Loading editor...</div>}>
+          <CodeMirrorEditor
+            value={content}
+            filePath={filePath}
+            readOnly={!loaded}
+            wordWrap={wordWrap}
+            onChange={setContent}
+            onSave={() => void save()}
+            focusSeq={focused ? focusRequestSeq : 0}
+          />
+        </Suspense>
       </div>
     </div>
   );
