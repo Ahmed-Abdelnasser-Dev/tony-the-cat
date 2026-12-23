@@ -7,6 +7,7 @@ import { Tony, type Mood } from "./Tony";
 
 const SAYS: Record<Mood, string> = {
   calm: "",
+  working: ", awake",
   "needs-you": ", something needs you",
   looking: ", looking",
   asleep: ", asleep",

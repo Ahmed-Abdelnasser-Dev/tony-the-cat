@@ -7,6 +7,16 @@ html.light .cat-fur { stroke: none; }
 .cat-dark, .cat-stripe { fill: #141414; }
 .cat-line { fill: #f6f5f3; }
 .cat-paw { stroke: #141414; stroke-width: 3; paint-order: stroke; }
+/* The living cat keeps his paws below the edge until he needs them. */
+.cat-live { display: block; }
+.cat-live .cat-paw { transform: translateY(17px); transition: transform 160ms var(--ease); }
+.cat-live[data-paws] .cat-paw, .cat-live[data-act="knead"] .cat-paw { transform: none; }
+.cat-live:not([data-paws]) > .cat { margin-bottom: -3px; }
+.cat-live[data-act="hop"] > .cat { animation: cat-hop 420ms var(--ease); }
+.cat-live[data-act="knead"] .cat-paw { animation: cat-knead 900ms ease-in-out 3; }
+.cat-live[data-act="knead"] .cat-paw + .cat-paw { animation-delay: 450ms; }
+@keyframes cat-hop { 40% { transform: translateY(-9px); } }
+@keyframes cat-knead { 25% { transform: translateY(-6px); } 50% { transform: none; } }
 [data-eyes="green"] .cat-iris { fill: #3dd190; }
 [data-eyes="amber"] .cat-iris { fill: #d98a35; }
 [data-cat="brown"] .cat-fur { fill: #8d7159; }
@@ -25,10 +35,13 @@ html.light .cat-fur { stroke: none; }
 .cat-corner { display: grid; width: 80px; justify-items: center; padding-top: 3px; }
 /* Raised, he keeps his place in the rail, so nothing slides under him, and reaches over the list. */
 .cat-corner[data-up] { position: relative; z-index: 30; width: 328px; margin-left: 4px; padding: 0 0 12px; }
-.cat-corner[data-up] > .cat { position: relative; z-index: 1; margin-bottom: -4px; }
+.cat-corner[data-up] > .cat-live { position: relative; z-index: 1; margin-bottom: -4px; transform-origin: 50% 100%; animation: cat-climb var(--t-cat) var(--spring); }
+/* From his place in the rail: its middle is 128px left of the raised one, and he was 76px of 104. */
+@keyframes cat-climb { from { transform: translateX(-128px) scale(.73); } }
 /* Over a web page all of his box is cut out of it, so it is a card of the list's color. */
 .cat-corner[data-cockpit-overlay] { margin-bottom: 6px; padding: 6px; border-radius: 16px; background: var(--color-list); }
-.cat-bubble { width: 100%; padding: 12px 16px; border-radius: 12px; line-height: 1.35; text-align: left; }
+.cat-bubble { width: 100%; padding: 12px 16px; border-radius: 12px; line-height: 1.35; text-align: left; transform-origin: 20% 100%; animation: cat-bubble var(--t-cat) var(--spring); }
+@keyframes cat-bubble { from { opacity: 0; transform: translateY(14px) scale(.9); } }
 .cat-news + .cat-question { margin-top: 6px; }
 .cat-question { background: var(--color-accent); color: var(--color-on-accent); }
 .cat-question b { display: block; font-weight: 600; }
