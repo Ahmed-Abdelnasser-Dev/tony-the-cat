@@ -60,8 +60,9 @@ it("only the newest scene holds the cat", () => {
     </>
   );
   expect(screen.getAllByRole("heading")).toHaveLength(2);
-  expect(screen.getAllByRole("img")).toHaveLength(1);
-  expect(screen.getByRole("img")).toHaveAccessibleName("Tony, looking");
+  const drawings = () => screen.getByRole("button", { name: "Pet Tony" }).querySelectorAll("svg.cat");
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(drawings()[0]).toHaveAttribute("aria-label", "Tony, looking");
   rerender(<CatScene mood="calm" title="What should run?" text="Pick one." />);
-  expect(screen.getByRole("img")).toHaveAccessibleName("Tony");
+  expect(drawings()[0]).toHaveAttribute("aria-label", "Tony");
 });

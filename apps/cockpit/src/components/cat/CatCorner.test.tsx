@@ -50,13 +50,15 @@ function renderCorner(over: Partial<CatCornerProps> = {}) {
   };
   return { ...render(<CatCorner {...props} />), props };
 }
-const mood = () => screen.getByRole("img").getAttribute("data-mood");
+const cat = () => screen.getByRole("button", { name: "Pet Tony" });
+const mood = () => cat().querySelector("svg")!.getAttribute("data-mood");
 const bubble = () => screen.queryByRole("button", { name: /has a question/ });
 
 it("is calm and says nothing when nothing happens", () => {
   renderCorner();
   expect(mood()).toBe("calm");
-  expect(screen.queryByRole("button")).toBeNull();
+  // Nothing to press but him.
+  expect(screen.getAllByRole("button")).toEqual([cat()]);
 });
 
 it("says who asks and where, and goes there", async () => {
@@ -283,4 +285,30 @@ it("does not doze off while bad news shows, and starts counting when it is dismi
   expect(mood()).toBe("calm");
   pass(MINUTE);
   expect(mood()).toBe("asleep");
+});
+
+it("petting him neither goes to the question nor closes it", () => {
+  const { props } = renderCorner();
+  say("b", asks("Run the tests?"));
+  fireEvent.click(cat());
+  expect(props.onGo).not.toHaveBeenCalled();
+  expect(bubble()).not.toBeNull();
+});
+
+it.each([
+  ["a click", () => fireEvent.click(cat())],
+  [
+    "a treat",
+    () => {
+      fireEvent.contextMenu(cat());
+      fireEvent.click(screen.getByRole("menuitem", { name: "Give a treat" }));
+    },
+  ],
+])("wakes him with %s", (_how, wake) => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => void vi.advanceTimersByTime(5 * 60_000));
+  expect(mood()).toBe("asleep");
+  wake();
+  expect(mood()).toBe("calm");
 });

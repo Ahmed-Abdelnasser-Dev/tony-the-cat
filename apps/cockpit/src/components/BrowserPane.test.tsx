@@ -432,7 +432,7 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
     expect(screen.getByText(/Nothing is running at localhost:5173/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Tony, something went wrong" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pet Tony" }).querySelector("svg")).toHaveAttribute("aria-label", "Tony, something went wrong");
     fireEvent.click(screen.getByRole("button", { name: "Open in your browser" }));
     expect(api.openExternalUrl).toHaveBeenCalledWith("http://localhost:5173");
 

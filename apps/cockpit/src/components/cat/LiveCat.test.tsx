@@ -1,15 +1,19 @@
-import { act, fireEvent, render, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { setCat } from "../../lib/lookSettings";
+import { meow, purr } from "../../lib/catSound";
+import { setAnimations, setCat } from "../../lib/lookSettings";
 import { startMotion } from "../../lib/motion";
 import { openPupil } from "./catDrawing";
-import { EYE_SLOW, HEAD } from "./catPaths";
+import { EYE_ASLEEP, EYE_SLOW, HEAD } from "./catPaths";
 import { LiveCat, useActive } from "./LiveCat";
 import type { Mood } from "./Tony";
+
+vi.mock("../../lib/catSound", () => ({ meow: vi.fn(), purr: vi.fn() }));
 
 let stop: (() => void) | undefined;
 
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.useFakeTimers();
   setCat("brown");
   vi.spyOn(Math, "random").mockReturnValue(0.99);
@@ -20,6 +24,7 @@ afterEach(() => {
   stop?.();
   stop = undefined;
   setCat("brown");
+  setAnimations(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -237,4 +242,156 @@ it("knows from the start whether the window is in front", () => {
   expect(behind.result.current).toBe(true);
   focus.mockReturnValue(true);
   expect(renderHook(() => useActive()).result.current).toBe(true);
+});
+
+const button = (name = "Pet Tony") => screen.getByRole("button", { name });
+const click = () => fireEvent.click(button());
+const said = () => document.querySelector(".cat-puff")?.textContent ?? null;
+const fish = () => document.querySelector(".cat-fish") !== null;
+const shutEyes = () => document.querySelector(`path.cat-line[d="${EYE_ASLEEP}"]`) !== null;
+const choose = (label: string) => fireEvent.click(screen.getByRole("menuitem", { name: label }));
+function treat() {
+  fireEvent.contextMenu(button());
+  choose("Give a treat");
+}
+
+it("is a button with his name; the drawing and his words are not read", () => {
+  cat("calm");
+  expect(document.querySelector("svg.cat")).toHaveAttribute("aria-hidden", "true");
+  click();
+  expect(document.querySelector(".cat-puff")).toHaveAttribute("aria-hidden", "true");
+  expect(button()).toHaveAttribute("data-cat-button");
+  act(() => setCat("gray"));
+  expect(button("Pet Asteroid Destroyer")).not.toBeNull();
+  act(() => setCat("bw"));
+  expect(button()).not.toBeNull();
+});
+
+it("leaves the focus where it is when pressed", () => {
+  cat("calm");
+  expect(fireEvent.mouseDown(button())).toBe(false);
+});
+
+it("meows, then purrs, and says so for 1.1 s", () => {
+  cat("calm");
+  click();
+  expect([said(), doing(), slowEyes()]).toEqual(["Meow", "petted", true]);
+  expect(meow).toHaveBeenCalledTimes(1);
+  wait(900);
+  expect(doing()).toBeNull();
+  wait(200);
+  expect(said()).toBeNull();
+  click();
+  expect(said()).toBe("Purr…");
+  expect(purr).toHaveBeenCalledTimes(1);
+});
+
+it("has enough: ears flat, and clicks count for nothing for 1.4 s", () => {
+  cat("calm");
+  for (let i = 0; i < 6; i++) click();
+  expect([said(), doing()]).toEqual(["Enough.", "cross"]);
+  wait(200);
+  expect(head()).toBe(HEAD.flat);
+  vi.clearAllMocks();
+  wait(1100);
+  click();
+  expect(doing()).toBe("cross");
+  expect(meow).not.toHaveBeenCalled();
+  expect(purr).not.toHaveBeenCalled();
+  wait(100);
+  expect(doing()).toBeNull();
+  wait(200);
+  expect(head()).toBe(HEAD.up);
+  click();
+  expect(said()).toBe("Meow");
+});
+
+it.each([
+  ["a right-click", () => fireEvent.contextMenu(button())],
+  ["the menu key", () => fireEvent.keyDown(button(), { key: "ContextMenu" })],
+  ["Shift F10", () => fireEvent.keyDown(button(), { key: "F10", shiftKey: true })],
+])("offers a treat and petting after %s", (_how, open) => {
+  cat("calm");
+  expect(open()).toBe(false);
+  expect(screen.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(["Give a treat", "Pet him"]);
+  choose("Pet him");
+  expect(said()).toBe("Meow");
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("eats a treat: the fish falls, he eats and ignores clicks, then purrs", () => {
+  cat("calm");
+  treat();
+  expect([fish(), doing()]).toEqual([true, "reach"]);
+  wait(510);
+  expect(fish()).toBe(true);
+  wait(10);
+  expect([fish(), doing(), shutEyes()]).toEqual([false, "eat", true]);
+  click();
+  expect([doing(), said()]).toEqual(["eat", null]);
+  wait(1290);
+  expect(doing()).toBe("eat");
+  expect(purr).not.toHaveBeenCalled();
+  wait(10);
+  expect([doing(), said()]).toEqual(["petted", "Purr…"]);
+  expect(purr).toHaveBeenCalledTimes(1);
+  wait(900);
+  expect(doing()).toBeNull();
+});
+
+it("then shows the mood he has now, and news waits for him to finish", () => {
+  const { to } = cat("wrong");
+  treat();
+  wait(600);
+  to("done");
+  expect(doing()).toBe("eat");
+  to("asleep");
+  expect(doing()).toBe("eat");
+  to("calm");
+  wait(3000);
+  expect(doing()).toBeNull();
+  wait(200);
+  expect(head()).toBe(HEAD.up);
+  expect(slowEyes()).toBe(false);
+});
+
+it.each([true, false])("stops eating at once for a question (window in front: %s)", (front) => {
+  const { to } = cat("calm");
+  treat();
+  wait(600);
+  to("needs-you", front);
+  expect(shutEyes()).toBe(false);
+  expect(doing()).toBe("hop");
+  expect(document.querySelector('[data-eyes="green"]')).not.toBeNull();
+  wait(5000);
+  expect(purr).not.toHaveBeenCalled();
+  expect(said()).toBeNull();
+});
+
+it("can be petted and fed with Animations off: poses and words, no movement", () => {
+  setAnimations(false);
+  const { to } = cat("calm");
+  const frames = vi.spyOn(window, "requestAnimationFrame");
+  for (let i = 0; i < 6; i++) click();
+  expect([said(), head()]).toEqual(["Enough.", HEAD.flat]);
+  wait(1400);
+  expect(head()).toBe(HEAD.up);
+  treat();
+  to("working");
+  wait(520);
+  expect([doing(), shutEyes()]).toEqual(["eat", true]);
+  wait(1300);
+  expect(said()).toBe("Purr…");
+  expect(frames).not.toHaveBeenCalled();
+});
+
+it("finishes what the user started when the window goes to the back, and then nothing runs", () => {
+  const { to } = cat("calm");
+  treat();
+  to("calm", false);
+  wait(520);
+  expect(doing()).toBe("eat");
+  wait(5000);
+  expect(doing()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
 });

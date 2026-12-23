@@ -98,7 +98,9 @@ export function Tony({
   paws = false,
   cat: wanted,
   eyes,
+  ears: held,
   svgRef,
+  hidden,
 }: {
   mood: Mood;
   width: number;
@@ -106,18 +108,23 @@ export function Tony({
   paws?: boolean;
   cat?: Cat;
   eyes?: Eyes;
+  /** Ears that show for a moment, instead of those of his mood. */
+  ears?: Ears;
+  /** Not read aloud: what holds him says it. */
+  hidden?: boolean;
   svgRef?: Ref<SVGSVGElement>;
 }) {
   const chosen = useCat();
   const cat = wanted ?? chosen;
   const clip = useId();
-  const ears = earsOf(mood, cat);
+  const ears = held ?? earsOf(mood, cat);
   const show = eyes ?? (mood === "asleep" ? "shut" : mood === "done" ? "slow" : undefined);
   const wide = mood === "needs-you" || cat === "gray";
   return (
     <svg
       ref={svgRef}
       role="img"
+      aria-hidden={hidden || undefined}
       aria-label={(cat === "gray" ? "Asteroid Destroyer" : "Tony") + SAYS[mood]}
       data-cat={cat}
       data-mood={mood}

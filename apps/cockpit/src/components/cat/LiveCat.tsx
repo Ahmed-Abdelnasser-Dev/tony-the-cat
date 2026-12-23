@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from "react";
+import { meow, purr } from "../../lib/catSound";
 import { useCat } from "../../lib/lookSettings";
 import { useStill } from "../../lib/motion";
+import { ContextMenu } from "../ContextMenu";
 import { blend, gazeAt, openPupil } from "./catDrawing";
 import { HEAD, INNER_EAR } from "./catPaths";
 import { mirrored } from "./mirrored";
+import { pet } from "./petting";
 import { earsOf, Tony, type Ears, type Eyes, type Mood } from "./Tony";
 
 const LOOK_AROUND_MS = 3200;
@@ -13,12 +16,27 @@ const SLOW_BLINK_MS = 900;
 const KNEAD_MS = 3200;
 const KNEAD_EVERY_MS = 10_000;
 const EARS_MS = 160;
+const PETTED_MS = 900;
+const CROSS_MS = 1400;
+const FISH_MS = 520;
+const EAT_MS = 1300;
+const WORDS_MS = 1100;
 
 /** Something he does for a moment. */
 interface Act {
-  name: "blink" | "hop" | "knead";
+  name: "blink" | "hop" | "knead" | "petted" | "cross" | "reach" | "eat";
   eyes?: Eyes;
+  ears?: Ears;
+  /** The user started it: only a question cuts it short, and it plays when he is otherwise still. */
+  asked?: boolean;
 }
+
+const PETTED: Act = { name: "petted", eyes: "slow", asked: true };
+const CROSS: Act = { name: "cross", eyes: "open", ears: "flat", asked: true };
+const REACH: Act = { name: "reach", eyes: "open", ears: "up", asked: true };
+const EAT: Act = { name: "eat", eyes: "shut", ears: "up", asked: true };
+/** His pupils while the fish falls. */
+const UP = { x: 0, y: -1.5 };
 
 interface EarPose {
   head: string;
@@ -53,17 +71,32 @@ export function useActive(windowFocused?: boolean): boolean {
   return page.visible && (windowFocused ?? page.focused);
 }
 
-/** The cat, alive: the drawing follows the mood, and moves only while someone can see it. */
+function Fish() {
+  return (
+    <svg className="cat-fish" viewBox="0 0 26 14" aria-hidden="true">
+      <path fill="#9db8c9" d="M1 1l6 5C11 1 19 0 25 7 19 14 11 13 7 8l-6 5c2-4 2-8 0-12z" />
+      <circle cx="20" cy="6" r="1.2" fill="#141414" />
+    </svg>
+  );
+}
+
+/**
+ * The cat, alive: the drawing follows the mood, and moves only while someone can see it.
+ * He is a button: he can be petted and given a treat.
+ */
 export function LiveCat({
   mood,
   width,
   paws = false,
   active,
+  onWake,
 }: {
   mood: Mood;
   width: number;
   paws?: boolean;
   active: boolean;
+  /** The user petted or fed him. */
+  onWake?: () => void;
 }) {
   const cat = useCat();
   const still = useStill();
@@ -72,19 +105,19 @@ export function LiveCat({
 
   const [act, setAct] = useState<Act | null>(null);
   const actTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const busy = useRef(false);
+  const playing = useRef<Act | null>(null);
   /** Back to the mood of this moment. */
   const settle = useCallback(() => {
     clearTimeout(actTimer.current);
-    busy.current = false;
+    playing.current = null;
     setAct(null);
   }, []);
   const play = useCallback(
-    (name: Act["name"], ms: number, eyes?: Eyes) => {
+    (next: Act, ms: number, then: () => void = settle) => {
       clearTimeout(actTimer.current);
-      busy.current = true;
-      setAct({ name, eyes });
-      actTimer.current = setTimeout(settle, ms);
+      playing.current = next;
+      setAct(next);
+      actTimer.current = setTimeout(then, ms);
     },
     [settle]
   );
@@ -93,7 +126,7 @@ export function LiveCat({
   const knead = useCallback(() => {
     if (Date.now() - kneaded.current < KNEAD_EVERY_MS) return false;
     kneaded.current = Date.now();
-    play("knead", KNEAD_MS);
+    play({ name: "knead" }, KNEAD_MS);
     return true;
   }, [play]);
 
@@ -104,12 +137,14 @@ export function LiveCat({
     const changed = before !== mood;
     // In a window that is only behind, a question or news still gets its one hop.
     const calls = changed && (mood === "needs-you" || mood === "done") && !still && !document.hidden;
+    // What the user started wins over his mood, except a new question.
+    if (playing.current?.asked && !(changed && mood === "needs-you")) return;
     if (!live && !calls) return settle();
     if (!changed) return;
     settle();
-    if (mood === "needs-you") play("hop", HOP_MS);
-    else if (mood === "done") play("hop", SLOW_BLINK_MS, "slow");
-    else if (before === "asleep" && (mood === "calm" || mood === "working")) play("hop", HOP_MS, "slow");
+    if (mood === "needs-you") play({ name: "hop" }, HOP_MS);
+    else if (mood === "done") play({ name: "hop", eyes: "slow" }, SLOW_BLINK_MS);
+    else if (before === "asleep" && (mood === "calm" || mood === "working")) play({ name: "hop", eyes: "slow" }, HOP_MS);
     else if (mood === "working") knead();
   }, [mood, live, still, play, settle, knead]);
   useEffect(() => () => clearTimeout(actTimer.current), []);
@@ -145,7 +180,7 @@ export function LiveCat({
     },
     [drawEars]
   );
-  const ears = earsOf(mood, cat);
+  const ears = act?.ears ?? earsOf(mood, cat);
   useLayoutEffect(() => {
     const to = poseOf(ears);
     stopEars();
@@ -160,7 +195,7 @@ export function LiveCat({
   const gaze = useRef<ReturnType<typeof gazeAt>>(null);
   const [near, setNear] = useState(false);
   const aim = useCallback(() => {
-    const at = gaze.current;
+    const at = playing.current?.name === "reach" ? UP : gaze.current;
     svg.current!.querySelectorAll<SVGElement>("[data-part=gaze]").forEach((el) => {
       el.style.transform = at ? `translate(${+(at.x * 0.6).toFixed(2)}px)` : "";
     });
@@ -201,10 +236,10 @@ export function LiveCat({
   useEffect(() => {
     if (!watching) return;
     const timer = setInterval(() => {
-      if (busy.current) return;
+      if (playing.current) return;
       const chance = Math.random();
       if (mood === "working" && chance < 0.35 && !gaze.current && knead()) return;
-      if (chance < 0.62) play("blink", BLINK_MS, "slow");
+      if (chance < 0.62) play({ name: "blink", eyes: "slow" }, BLINK_MS);
       else if (chance < 0.75 && ears !== "flat") {
         const rest = poseOf(ears);
         earsTo(between(rest, poseOf("flat"), 0.35), 90);
@@ -214,15 +249,98 @@ export function LiveCat({
     return () => clearInterval(timer);
   }, [watching, mood, ears, play, knead, earsTo]);
 
+  const [words, setWords] = useState<{ text: string; n: number } | null>(null);
+  const wordsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const say = (text: string) => {
+    clearTimeout(wordsTimer.current);
+    setWords((before) => ({ text, n: (before?.n ?? 0) + 1 }));
+    wordsTimer.current = setTimeout(() => setWords(null), WORDS_MS);
+  };
+  useEffect(() => () => clearTimeout(wordsTimer.current), []);
+
+  const clicks = useRef<number[]>([]);
+  const eating = () => playing.current?.name === "reach" || playing.current?.name === "eat";
+  const petHim = () => {
+    if (eating() || playing.current?.name === "cross") return;
+    const next = pet(clicks.current, Date.now());
+    clicks.current = next.clicks;
+    onWake?.();
+    if (next.answer === "Enough.") play(CROSS, CROSS_MS);
+    else {
+      play(PETTED, PETTED_MS);
+      if (next.answer === "Meow") meow();
+      else purr();
+    }
+    say(next.answer);
+  };
+  const feed = () => {
+    if (eating()) return;
+    onWake?.();
+    clearTimeout(wordsTimer.current);
+    setWords(null);
+    play(REACH, FISH_MS, () =>
+      play(EAT, EAT_MS, () => {
+        play(PETTED, PETTED_MS);
+        say("Purr…");
+        purr();
+      })
+    );
+  };
+
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const openMenu = (e: SyntheticEvent, at: { x: number; y: number }) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(at);
+  };
+  const name = cat === "gray" ? "Asteroid Destroyer" : "Tony";
+
   return (
-    <span className="cat-live" data-act={act?.name} data-paws={paws || undefined}>
-      <Tony
-        svgRef={svg}
-        mood={mood}
-        width={width}
-        paws
-        eyes={act?.eyes ?? (near && mood !== "needs-you" && mood !== "asleep" ? "open" : undefined)}
-      />
-    </span>
+    <>
+      <button
+        type="button"
+        className="cat-live"
+        data-cat-button
+        data-act={act?.name}
+        data-paws={paws || undefined}
+        aria-label={`Pet ${name}`}
+        // The keyboard stays in the terminal he was petted from.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={petHim}
+        onContextMenu={(e) => openMenu(e, { x: e.clientX, y: e.clientY })}
+        onKeyDown={(e) => {
+          if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+          const box = e.currentTarget.getBoundingClientRect();
+          openMenu(e, { x: box.x, y: box.y });
+        }}
+      >
+        <Tony
+          svgRef={svg}
+          mood={mood}
+          width={width}
+          paws
+          hidden
+          ears={act?.ears}
+          eyes={act?.eyes ?? (near && mood !== "needs-you" && mood !== "asleep" ? "open" : undefined)}
+        />
+        {act?.name === "reach" && <Fish />}
+        {words && (
+          <span key={words.n} className="cat-puff" aria-hidden="true">
+            {words.text}
+          </span>
+        )}
+      </button>
+      {menu && (
+        <ContextMenu
+          label={name}
+          at={menu}
+          items={[
+            { label: "Give a treat", onSelect: feed },
+            { label: "Pet him", onSelect: petHim },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
   );
 }

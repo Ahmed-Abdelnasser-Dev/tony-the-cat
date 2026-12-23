@@ -11,7 +11,7 @@ export type KeyboardOwner = "pane" | "cockpit";
 export const OVERLAY_SELECTOR =
   '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
 
-const NEUTRAL_SELECTOR = `${OVERLAY_SELECTOR}, [role="separator"], [data-resize-direction]`;
+const NEUTRAL_SELECTOR = `${OVERLAY_SELECTOR}, [role="separator"], [data-resize-direction], [data-cat-button]`;
 const TEXT_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
 
 /** Who a mouse press on `target` gives the keyboard to, or null when it changes nothing. */

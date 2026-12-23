@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { X } from "lucide-react";
 import { markFor, noteSeen, useQuestions, useSessionMarks } from "../../lib/agentStatus";
 import { useCatInCorner } from "../../lib/catPlace";
@@ -36,7 +36,11 @@ const ACTIVITY = ["keydown", "pointermove", "pointerdown", "wheel"] as const;
  * A question, news or the mouse coming close to `box` wakes him.
  * He stays awake while a question or news shows, and the while starts again when it ends.
  */
-function useSleep(questions: readonly unknown[], news: News | null, box: RefObject<HTMLElement | null>): boolean {
+function useSleep(
+  questions: readonly unknown[],
+  news: News | null,
+  box: RefObject<HTMLElement | null>
+): [asleep: boolean, wake: () => void] {
   const [asleep, setAsleep] = useState(false);
   const last = useRef(Date.now());
 
@@ -49,6 +53,11 @@ function useSleep(questions: readonly unknown[], news: News | null, box: RefObje
     return () => {
       for (const kind of ACTIVITY) window.removeEventListener(kind, note, how);
     };
+  }, []);
+
+  const wake = useCallback(() => {
+    last.current = Date.now();
+    setAsleep(false);
   }, []);
 
   const called = questions.length > 0 || news !== null;
@@ -66,8 +75,7 @@ function useSleep(questions: readonly unknown[], news: News | null, box: RefObje
       const onMove = (e: PointerEvent) => {
         const at = box.current?.getBoundingClientRect();
         if (!at || Math.hypot(e.clientX - at.x - at.width / 2, e.clientY - at.y - at.height / 2) >= WAKE_PX) return;
-        last.current = Date.now();
-        setAsleep(false);
+        wake();
       };
       window.addEventListener("pointermove", onMove, { passive: true });
       return () => window.removeEventListener("pointermove", onMove);
@@ -80,9 +88,9 @@ function useSleep(questions: readonly unknown[], news: News | null, box: RefObje
     };
     check();
     return () => clearTimeout(timer);
-  }, [asleep, called, box]);
+  }, [asleep, called, box, wake]);
 
-  return asleep;
+  return [asleep, wake];
 }
 
 /** Tony's own place, under the projects. He says who needs you, and what just happened. */
@@ -100,7 +108,7 @@ export function CatCorner({
   const here = useCatInCorner();
   const active = useActive(windowFocused);
   const box = useRef<HTMLDivElement>(null);
-  const asleep = useSleep(asked, news, box);
+  const [asleep, wake] = useSleep(asked, news, box);
 
   useEffect(() => {
     for (const id of visiblePaneIds) {
@@ -144,7 +152,7 @@ export function CatCorner({
       <div className="sr-only" aria-live="polite">
         {first && `${who} has a question in ${first.workspace.name}`}
       </div>
-      {here && <LiveCat mood={mood} width={wide ? 104 : 76} paws={wide} active={active} />}
+      {here && <LiveCat mood={mood} width={wide ? 104 : 76} paws={wide} active={active} onWake={wake} />}
       {news && (
         <div
           role={news.kind === "bad" ? "alert" : "status"}
