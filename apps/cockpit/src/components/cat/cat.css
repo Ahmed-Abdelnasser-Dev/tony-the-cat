@@ -26,6 +26,8 @@ html.light .cat-fur { stroke: none; }
 .cat-live[data-act="eat"] .cat-paw { transform: none; }
 /* In the rail his drawing ends below the window's edge, so raised paws are lifted to stay whole. */
 .cat-live:not([data-paws])[data-act="knead"] .cat-paw, .cat-live:not([data-paws])[data-act="eat"] .cat-paw { translate: 0 -7px; }
+/* Every frame of kneading repaints the window; over the rail's 3 px a few steps show the same. */
+.cat-live:not([data-paws])[data-act="knead"] .cat-paw { animation-timing-function: steps(3); }
 @keyframes cat-lean { 25%, 70% { transform: rotate(-4deg) translateY(5px); } }
 @keyframes cat-munch { 50% { transform: translateY(2px) scaleY(.97); } }
 @keyframes cat-no { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }

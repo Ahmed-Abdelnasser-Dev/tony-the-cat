@@ -735,7 +735,7 @@ export function WebpageView({
         targetUrl !== null && !hasErr && clippedWidth >= 2 && clippedHeight >= 2;
       const visible = inView && (layered || !covered);
       if (layered) {
-        placePage(paneId, inView ? { x: left, y: top, width: clippedWidth, height: clippedHeight } : null);
+        placePage(paneId, inView ? { x: left, y: top, width: clippedWidth, height: clippedHeight } : null, tabId);
         coverPages(covered);
       }
 

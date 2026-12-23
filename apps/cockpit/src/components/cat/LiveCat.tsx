@@ -213,7 +213,7 @@ export function LiveCat({
       frame = 0;
       const box = svg.current!.getBoundingClientRect();
       const next = gazeAt(mouse.x - box.x - box.width / 2, mouse.y - box.y - box.height / 2);
-      if (!next && !gaze.current) return;
+      if (next?.x === gaze.current?.x && next?.y === gaze.current?.y) return;
       gaze.current = next;
       setNear(next !== null);
       aim();

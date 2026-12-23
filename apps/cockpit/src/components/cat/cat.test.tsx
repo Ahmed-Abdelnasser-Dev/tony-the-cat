@@ -1,3 +1,4 @@
+import catCss from "./cat.css?raw";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { CATS, setCat } from "../../lib/lookSettings";
@@ -68,4 +69,9 @@ it("only the newest scene holds the cat", () => {
   expect(drawings()[0]).toHaveAttribute("aria-label", "Tony, looking");
   rerender(<CatScene mood="calm" title="What should run?" text="Pick one." />);
   expect(drawings()[0]).toHaveAttribute("aria-label", "Tony");
+});
+
+// A frame of kneading repaints the window. In the rail a paw moves about 3 px, so a few steps show the same.
+it("kneads in steps in the rail", () => {
+  expect(catCss).toMatch(/\.cat-live:not\(\[data-paws\]\)\[data-act="knead"\] \.cat-paw \{ animation-timing-function: steps\(3\); \}/);
 });

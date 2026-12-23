@@ -4,9 +4,22 @@ import { coverPages, holePath, placePage } from "./pageLayer";
 
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 let frame: HTMLElement;
+/** Listened to once, for as long as the app runs. */
+let slept: Parameters<typeof api.onBrowserTabSlept>[0] | undefined;
+let navigated: Parameters<typeof api.onBrowserNavigated>[0] | undefined;
+const loaded = (pane_id: string, tab_id: string, loading = false) =>
+  navigated!({ pane_id, tab_id, url: "http://localhost/", loading, can_go_back: false, can_go_forward: false, progress: 1 });
 
 beforeEach(() => {
   vi.spyOn(api, "browserCover").mockResolvedValue(undefined);
+  vi.spyOn(api, "onBrowserNavigated").mockImplementation(async (fn) => {
+    navigated = fn;
+    return () => {};
+  });
+  vi.spyOn(api, "onBrowserTabSlept").mockImplementation(async (fn) => {
+    slept = fn;
+    return () => {};
+  });
   document.body.innerHTML = '<div class="frame"></div>';
   frame = document.querySelector<HTMLElement>(".frame")!;
   frame.getBoundingClientRect = () => new DOMRect(0, 46, 1000, 600);
@@ -74,4 +87,31 @@ it("reads the corners of what lies over a page", () => {
   frame.firstElementChild!.getBoundingClientRect = () => new DOMRect(150, 200, 200, 100);
   placePage("a", box(100, 146, 400, 300));
   expect(frame.style.clipPath).toMatch(/a ?12 12 /); // jsdom respaces paths
+});
+
+// An empty page widget under a hole shows the window behind it, dark in the light theme.
+it("has no hole for a page that has not loaded yet, until something covers it", () => {
+  placePage("a", box(100, 146, 400, 300), "t1");
+  expect(frame.style.clipPath).toBe("");
+  coverPages(true);
+  expect(frame.style.clipPath).not.toBe("");
+  coverPages(false);
+  expect(frame.style.clipPath).toBe("");
+  loaded("a", "t1", true);
+  expect(frame.style.clipPath).toBe("");
+  loaded("a", "t1");
+  expect(frame.style.clipPath).not.toBe("");
+});
+
+// Its Pane may be in a project that is not on screen, so the app itself has to hear both.
+it("hears a page load and be put to sleep while its Pane is away", () => {
+  placePage("b", box(100, 146, 400, 300), "t2");
+  placePage("b", null);
+  loaded("b", "t2");
+  placePage("b", box(100, 146, 400, 300), "t2");
+  expect(frame.style.clipPath).not.toBe("");
+  placePage("b", null);
+  slept!({ pane_id: "b", tab_id: "t2" });
+  placePage("b", box(100, 146, 400, 300), "t2");
+  expect(frame.style.clipPath).toBe("");
 });

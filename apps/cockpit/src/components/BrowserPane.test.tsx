@@ -1060,9 +1060,24 @@ describe("BrowserPane", () => {
     menu.setAttribute("role", "menu");
     document.body.append(frame);
     try {
-      const view = render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
+      const view = render(<WebpageView workspaceId="ws-1" paneId="pane-swap" initialUrl="http://localhost:5173" />);
       await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
       expect(api.browserCover).not.toHaveBeenCalled();
+      // Nothing is cut out for a page that has drawn nothing yet; a Pane of its own, so none has.
+      expect(frame.style.clipPath).toBe("");
+      const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
+      act(() =>
+        navHandler!({
+          pane_id: "pane-swap",
+          tab_id: tabId,
+          url: "http://localhost:5173/",
+          loading: false,
+          can_go_back: false,
+          can_go_forward: false,
+          progress: 1,
+        })
+      );
+      expect(frame.style.clipPath).not.toBe("");
       document.body.append(menu);
       await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
       menu.remove();

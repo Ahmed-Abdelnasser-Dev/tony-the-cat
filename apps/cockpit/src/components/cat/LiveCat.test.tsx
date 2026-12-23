@@ -150,6 +150,19 @@ it("follows the mouse, at most once a frame", () => {
   expect(pupils()).toEqual([openPupil(48.3, 0), openPupil(84.7, 0)]);
 });
 
+it("redraws nothing while a move is too small to show", () => {
+  cat("calm");
+  move(HERE.x + 90, HERE.y + 60);
+  wait(20);
+  const written = vi.spyOn(Element.prototype, "setAttribute");
+  move(HERE.x + 92, HERE.y + 62);
+  wait(20);
+  expect(written).not.toHaveBeenCalled();
+  move(HERE.x + 135, HERE.y + 62);
+  wait(20);
+  expect(written).toHaveBeenCalled();
+});
+
 it("turns the wide eyes only sideways", () => {
   cat("needs-you");
   move(HERE.x + 90, HERE.y + 60);

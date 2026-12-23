@@ -53,3 +53,9 @@ it("looks toward the mouse, a little", () => {
   expect(gazeAt(330, 0)).toBeNull();
   expect(gazeAt(240, 240)).toBeNull();
 });
+// Each new look is a repaint of the window, so a small move of the mouse is none.
+it("moves the eyes in whole steps", () => {
+  expect(gazeAt(100, 40)).toEqual({ x: 2, y: 1 });
+  expect(gazeAt(110, 80)).toEqual({ x: 2, y: 1 });
+});
+

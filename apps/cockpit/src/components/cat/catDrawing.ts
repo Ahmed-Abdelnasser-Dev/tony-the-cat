@@ -12,10 +12,13 @@ export function blend(from: string, to: string, t: number): string {
 const SEEN_PX = 330;
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 
-/** How far the pupils move for a mouse this far from him, or null when he does not watch it. */
+/**
+ * How far the pupils move for a mouse this far from him, or null when he does not watch it.
+ * In whole steps: every new look repaints the window, and a part of a step does not show.
+ */
 export function gazeAt(dx: number, dy: number): { x: number; y: number } | null {
   if (Math.hypot(dx, dy) >= SEEN_PX) return null;
-  return { x: clamp(dx / 45, -4, 4), y: clamp(dy / 60, -1.5, 2.2) };
+  return { x: clamp(Math.round(dx / 45), -4, 4), y: clamp(Math.round(dy / 60), -1.5, 2.2) };
 }
 
 /** A pupil under the lid: its top stays, the rest follows. */
