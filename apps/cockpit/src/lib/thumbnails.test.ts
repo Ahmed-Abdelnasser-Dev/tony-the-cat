@@ -24,7 +24,7 @@ let made: string[] = [];
 let revoked: string[] = [];
 const live = () => made.length - revoked.length;
 const owner = {};
-const show = (name: string, who: object = owner) => showThumbnail(who, file(name), () => {});
+const show = (name: string, who: object = owner, inView = true) => showThumbnail(who, file(name), () => {}, inView);
 
 beforeEach(() => {
   pending = [];
@@ -64,7 +64,7 @@ describe("thumbnails", () => {
 
   it("are asked for four at a time, and the tile is told", async () => {
     const changed = vi.fn();
-    showThumbnail(owner, file("0.png"), changed);
+    showThumbnail(owner, file("0.png"), changed, true);
     for (let i = 1; i < 10; i += 1) show(`${i}.png`);
     expect(api.thumbnail).toHaveBeenCalledTimes(4);
     expect(api.thumbnail).toHaveBeenCalledWith("/proj/0.png", 1);
@@ -115,6 +115,27 @@ describe("thumbnails", () => {
     expect(live()).toBe(200);
   });
 
+  it("are not asked for by a tile that is only drawn", async () => {
+    show("a.png", owner, false);
+    expect(api.thumbnail).not.toHaveBeenCalled();
+    show("a.png");
+    await answerAll();
+    expect(api.thumbnail).toHaveBeenCalledTimes(1);
+  });
+
+  it("keep the URL of a tile that is drawn but out of view", async () => {
+    for (let i = 0; i < 200; i += 1) {
+      const leave = show(`${i}.png`);
+      await answerAll();
+      leave();
+    }
+    show("0.png", owner, false);
+    show("1.png", owner, false);
+    show("new.png");
+    await answerAll();
+    expect(revoked).toEqual(["blob:2"]);
+  });
+
   it("show the icon after a failure, without asking again", async () => {
     const leave = show("a.png");
     await pending[0].fail();
@@ -122,6 +143,16 @@ describe("thumbnails", () => {
     leave();
     show("a.png");
     expect(api.thumbnail).toHaveBeenCalledTimes(1);
+  });
+
+  it("start what another Pane waits for when one goes", async () => {
+    const other = {};
+    for (let i = 0; i < 200; i += 1) show(`${i}.png`);
+    await answerAll();
+    show("waiting.png", other);
+    expect(api.thumbnail).toHaveBeenCalledTimes(200);
+    dropThumbnails(owner);
+    expect(api.thumbnail).toHaveBeenCalledTimes(201);
   });
 
   it("are revoked when their Pane goes, and late answers make none", async () => {
@@ -133,7 +164,7 @@ describe("thumbnails", () => {
     show("late.png");
     dropThumbnails(owner);
     await answerAll();
-    expect(revoked).toEqual([thumbnailUrl(file("mine.png")) ?? "blob:0"]);
+    expect(revoked).toEqual(["blob:0"]);
     expect(made).toHaveLength(2);
     expect(thumbnailUrl(file("both.png"))).toBe("blob:1");
     dropThumbnails(other);

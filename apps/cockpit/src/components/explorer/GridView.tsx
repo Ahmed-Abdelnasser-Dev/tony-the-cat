@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useThumbnail } from "../../lib/thumbnails";
 import type { DirEntryItem } from "../../types";
 import { FileIcon } from "./FileIcon";
@@ -33,17 +33,31 @@ export function GridView({
   editing,
   thumbnails,
 }: ItemsViewProps & { thumbnails: object }) {
-  const [columns, setColumns] = useState(1);
-  const { scrollRef, height, rows } = useDrawnRows(ref, items.length, pinned, {
+  /** 0 until the width is known. */
+  const [columns, setColumns] = useState(0);
+  const { scrollRef, height, rows, holdPlace } = useDrawnRows(ref, items.length, pinned, {
     rowHeight: ROW_HEIGHT,
     columns,
     overscan: 2,
   });
 
+  // The first of `pinned` is the cursor. The observer below outlives this render.
+  const holdRef = useRef(() => {});
+  holdRef.current = () => holdPlace(pinned[0]);
+
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
-    const measure = () => setColumns(Math.max(1, Math.floor((element.clientWidth - SIDES) / TILE_WIDTH)));
+    let shown = 0;
+    const measure = () => {
+      // A hidden Pane has no width: what it had still holds.
+      if (!element.clientWidth) return;
+      const next = Math.max(1, Math.floor((element.clientWidth - SIDES) / TILE_WIDTH));
+      if (next === shown) return;
+      holdRef.current();
+      shown = next;
+      setColumns(next);
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);

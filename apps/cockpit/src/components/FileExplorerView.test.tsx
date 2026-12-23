@@ -918,6 +918,83 @@ describe("FileExplorerView", () => {
       expect(tile("f0999.txt")).toHaveFocus();
     });
 
+    const thousand = Array.from({ length: 1000 }, (_, i) => entry(`f${String(i).padStart(4, "0")}.txt`));
+    const scrollSpy = () => {
+      const scrollTo = vi.fn();
+      Element.prototype.scrollTo = scrollTo;
+      // Without a height to scroll, every offset is cut to zero.
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(200_000);
+      return { scrollTo, last: () => scrollTo.mock.calls.at(-1)?.[0].top as number };
+    };
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollTo;
+      vi.unstubAllGlobals();
+    });
+
+    it("has the cursor in view after coming from the list", async () => {
+      const user = userEvent.setup();
+      const scroll = scrollSpy();
+      vi.mocked(api.listDirEntries).mockResolvedValue(thousand);
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await user.click(await screen.findByRole("option", { name: /f0000/ }));
+      await user.keyboard("{PageDown>29/}");
+      const at = Number(document.activeElement!.getAttribute("data-index"));
+      expect(at).toBeGreaterThan(450);
+      await user.click(screen.getByRole("button", { name: "Change view" }));
+      await user.click(screen.getByRole("menuitemcheckbox", { name: "Grid" }));
+      // Its row, of five tiles and 148 px each, at the bottom of the 600 px in view.
+      const bottom = Math.floor(at / 5) * 148 + 148 - 600;
+      expect(Math.abs(scroll.last() - bottom)).toBeLessThan(20);
+    });
+
+    /** Shows the grid and returns a way to scroll it and then make the Pane narrower. */
+    const resizable = async () => {
+      let width = 600;
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+      const observed: (() => void)[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private changed: (entries: never[]) => void) {}
+          observe(element: Element) {
+            if (element.classList.contains("explorer-grid")) observed.push(() => this.changed([]));
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      const scroll = scrollSpy();
+      await grid(thousand);
+      const list = screen.getByRole("listbox");
+      return {
+        ...scroll,
+        narrow: async (scrolled: number) => {
+          list.scrollTop = scrolled;
+          fireEvent.scroll(list);
+          scroll.scrollTo.mockClear();
+          // Two columns instead of five.
+          width = 260;
+          await act(async () => observed.forEach((changed) => changed()));
+        },
+      };
+    };
+
+    it("keeps the first item in view when the columns change", async () => {
+      const grid = await resizable();
+      // Row 100 is at the top: item 500, which is in row 250 of two columns.
+      await grid.narrow(100 * 148 + 2);
+      expect(Math.abs(grid.last() - 250 * 148)).toBeLessThan(20);
+    });
+
+    it("keeps the cursor in view when the columns change, if it was", async () => {
+      const user = userEvent.setup();
+      const grid = await resizable();
+      await user.click(tile("f0012.txt"));
+      await grid.narrow(0);
+      // Row 6 of two columns, at the bottom of the view.
+      expect(Math.abs(grid.last() - (6 * 148 + 148 - 600))).toBeLessThan(20);
+    });
+
     it("asks for thumbnails of pictures in view only, and shows the icon when one fails", async () => {
       let made = 0;
       URL.createObjectURL = () => `blob:${made++}`;

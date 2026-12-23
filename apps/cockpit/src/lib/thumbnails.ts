@@ -17,8 +17,8 @@ interface Entry {
   state: "waiting" | "asked" | "done";
   /** Null while there is none, and for good after a failure. */
   url: string | null;
-  /** The tiles in view that show it. */
-  tiles: Set<() => void>;
+  /** The tiles that are drawn, each with whether it is in view. */
+  tiles: Map<() => void, boolean>;
   /** The explorers that have shown it. */
   owners: Set<object>;
 }
@@ -42,19 +42,19 @@ function forget(key: string, entry: Entry) {
   entries.delete(key);
 }
 
-/** How many are kept, and how many of those are on screen. */
+/** How many are kept, and how many of those are in the page. */
 function kept() {
   let all = 0;
-  let inView = 0;
+  let drawn = 0;
   for (const entry of entries.values()) {
     if (entry.state !== "done") continue;
     all += 1;
-    if (entry.tiles.size > 0) inView += 1;
+    if (entry.tiles.size > 0) drawn += 1;
   }
-  return { all, inView };
+  return { all, drawn };
 }
 
-/** Makes room for one more. False when all that are kept are on screen. */
+/** Makes room for one more. False when all that are kept are in the page. */
 function makeRoom(): boolean {
   let { all } = kept();
   for (const [key, entry] of entries) {
@@ -69,9 +69,9 @@ function makeRoom(): boolean {
 function pump() {
   for (const [key, entry] of entries) {
     if (asked >= AT_ONCE) return;
-    if (entry.state !== "waiting") continue;
+    if (entry.state !== "waiting" || ![...entry.tiles.values()].includes(true)) continue;
     // Nothing is asked for that could not be kept.
-    if (kept().inView + asked >= MOST_KEPT) return;
+    if (kept().drawn + asked >= MOST_KEPT) return;
     void ask(key, entry);
   }
 }
@@ -91,7 +91,7 @@ async function ask(key: string, entry: Entry) {
     if (makeRoom()) {
       entry.state = "done";
       if (bytes) entry.url = URL.createObjectURL(new Blob([bytes]));
-      for (const changed of entry.tiles) changed();
+      for (const changed of entry.tiles.keys()) changed();
     } else if (entry.tiles.size > 0) {
       entry.state = "waiting";
     } else {
@@ -101,26 +101,29 @@ async function ask(key: string, entry: Entry) {
   pump();
 }
 
-/** A tile came into view. Returns what to call when it leaves. */
-export function showThumbnail(owner: object, item: DirEntryItem, changed: () => void): () => void {
+/**
+ * A tile is drawn: its thumbnail is asked for if it is in view, and is not revoked while it is
+ * drawn. Returns what to call when the tile goes or comes into or out of view.
+ */
+export function showThumbnail(owner: object, item: DirEntryItem, changed: () => void, inView: boolean): () => void {
   const key = keyOf(item);
   const entry: Entry = entries.get(key) ?? {
     path: item.path,
     modifiedMs: item.modified_ms,
     state: "waiting",
     url: null,
-    tiles: new Set(),
+    tiles: new Map(),
     owners: new Set(),
   };
   entries.delete(key);
   entries.set(key, entry);
   entry.owners.add(owner);
-  entry.tiles.add(changed);
+  entry.tiles.set(changed, inView);
   pump();
   return () => {
     entry.tiles.delete(changed);
-    if (entries.get(key) !== entry || entry.tiles.size > 0) return;
-    if (entry.state === "waiting") entries.delete(key);
+    if (entries.get(key) !== entry) return;
+    if (entry.state === "waiting" && entry.tiles.size === 0) entries.delete(key);
     pump();
   };
 }
@@ -129,6 +132,8 @@ export function dropThumbnails(owner: object) {
   for (const [key, entry] of entries) {
     if (entry.owners.delete(owner) && entry.owners.size === 0) forget(key, entry);
   }
+  // Room for what another explorer waits for.
+  pump();
 }
 
 /** The owner of one explorer's thumbnails: they are revoked when it goes. */
@@ -138,12 +143,12 @@ export function useThumbnailOwner(): object {
   return owner;
 }
 
-/** The thumbnail of a file, asked for while `inView`. Null shows the icon. */
+/** The thumbnail of a drawn file, asked for while `inView`. Null shows the icon. */
 export function useThumbnail(owner: object, item: DirEntryItem, inView: boolean): string | null {
-  const wanted = inView && hasThumbnail(item);
+  const pictured = hasThumbnail(item);
   const subscribe = useCallback(
-    (changed: () => void) => (wanted ? showThumbnail(owner, item, changed) : () => {}),
-    [owner, keyOf(item), wanted]
+    (changed: () => void) => (pictured ? showThumbnail(owner, item, changed, inView) : () => {}),
+    [owner, keyOf(item), pictured, inView]
   );
   return useSyncExternalStore(subscribe, () => thumbnailUrl(item));
 }
