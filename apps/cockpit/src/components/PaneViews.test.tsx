@@ -9,6 +9,12 @@ import {
 } from "./PaneViews";
 import { api, type BrowserNavPayload, type TelemetrySnapshot, type SaveOutcome, type TextFile } from "../types";
 
+// Where the layers cannot be swapped, as on Windows, a covered page is hidden.
+vi.mock("../lib/pageLayer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/pageLayer")>()),
+  pagesCanGoUnder: () => false,
+}));
+
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
   return {

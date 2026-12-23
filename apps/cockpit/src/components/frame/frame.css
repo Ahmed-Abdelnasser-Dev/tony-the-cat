@@ -1,5 +1,14 @@
 /* The window around the panes: top bar, projects, sessions. Sizes come from the approved mockup. */
 
+.app-window,
+.top-bar,
+.frame { background: var(--color-window); color: var(--color-ink); }
+/* Web pages show through: see pageLayer.ts. */
+html[data-pages-under],
+html[data-pages-under] body,
+html[data-pages-under] #root,
+html[data-pages-under] .app-window { background: transparent; }
+
 .top-bar { position: relative; z-index: 20; display: flex; height: 46px; flex: none; align-items: center; gap: 4px; padding-right: 10px; }
 .top-bar-window { display: flex; width: 92px; flex: none; justify-content: center; }
 .top-bar-side { display: flex; min-width: 0; flex: 1; align-items: center; gap: 4px; }

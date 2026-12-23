@@ -455,6 +455,8 @@ export const api = {
   /** `covered`: only a menu, dialog or layout change is over it, so it is still in use. */
   browserHide: (paneId: string, tabId: string, covered: boolean) =>
     invoke<void>("browser_hide", { paneId, tabId, covered }),
+  /** Linux: puts the interface above the web pages, or back below them. */
+  browserCover: (covered: boolean) => invoke<void>("browser_cover", { covered }),
   browserHidePane: (paneId: string) => invoke<void>("browser_hide_pane", { paneId }),
   browserNavigate: (paneId: string, tabId: string, url: string) =>
     invoke<void>("browser_navigate", { paneId, tabId, url }),

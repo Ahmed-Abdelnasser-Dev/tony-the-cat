@@ -1431,6 +1431,7 @@ pub fn run() {
             browser::browser_show,
             browser::browser_set_bounds,
             browser::browser_hide,
+            browser::browser_cover,
             browser::browser_hide_pane,
             browser::browser_navigate,
             browser::browser_reload,

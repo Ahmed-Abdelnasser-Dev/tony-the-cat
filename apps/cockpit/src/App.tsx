@@ -1436,10 +1436,8 @@ export function App() {
 
   return (
     <div
-      className={`flex h-screen w-screen flex-col overflow-hidden ${windowMaximized ? "border-0" : "border"}`}
+      className={`app-window flex h-screen w-screen flex-col overflow-hidden ${windowMaximized ? "border-0" : "border"}`}
       style={{
-        background: "var(--color-window)",
-        color: "var(--color-ink)",
         borderColor: windowMaximized ? undefined : "var(--color-line-strong)",
       }}
     >

@@ -14,6 +14,13 @@ import {
   type BrowserTabRef,
 } from "../types";
 
+// Where the layers cannot be swapped, as on Windows, a covered page is hidden.
+const layers = vi.hoisted(() => ({ swap: false }));
+vi.mock("../lib/pageLayer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/pageLayer")>()),
+  pagesCanGoUnder: () => layers.swap,
+}));
+
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
   return {
@@ -29,6 +36,7 @@ vi.mock("../types", async (importOriginal) => {
       browserShow: vi.fn().mockResolvedValue(undefined),
       browserSetBounds: vi.fn().mockResolvedValue(undefined),
       browserHide: vi.fn().mockResolvedValue(undefined),
+      browserCover: vi.fn().mockResolvedValue(undefined),
       browserHidePane: vi.fn().mockResolvedValue(undefined),
       browserNavigate: vi.fn().mockResolvedValue(undefined),
       browserReload: vi.fn().mockResolvedValue(undefined),
@@ -1042,6 +1050,31 @@ describe("BrowserPane", () => {
       expect(api.browserShow).not.toHaveBeenCalled();
     } finally {
       wrapper.remove();
+    }
+  });
+
+  it("where layers can be swapped, a covered page stays, below the interface", async () => {
+    layers.swap = true;
+    const frame = Object.assign(document.createElement("div"), { className: "frame" });
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    document.body.append(frame);
+    try {
+      const view = render(<WebpageView workspaceId="ws-1" paneId="pane-1" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      expect(api.browserCover).not.toHaveBeenCalled();
+      document.body.append(menu);
+      await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
+      menu.remove();
+      await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(false));
+      expect(api.browserHide).not.toHaveBeenCalled();
+      expect(frame.style.clipPath).not.toBe("");
+      view.unmount();
+      expect(frame.style.clipPath).toBe("");
+    } finally {
+      layers.swap = false;
+      frame.remove();
+      menu.remove();
     }
   });
 

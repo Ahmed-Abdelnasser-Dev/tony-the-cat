@@ -21,7 +21,8 @@
 /* The terminal draws its own background; the space around it is the pane's. */
 .xterm .xterm-viewport { background-color: transparent !important; }
 
-.drop-place { position: absolute; z-index: 20; display: grid; place-items: center; border: 2px solid var(--color-accent); border-radius: 12px; background: color-mix(in srgb, var(--color-accent) 22%, transparent); color: var(--color-ink); font-weight: 600; pointer-events: none; }
+/* These two lie over web pages, so they are outside the frame. */
+.drop-place { position: fixed; z-index: 20; display: grid; place-items: center; border: 2px solid var(--color-accent); border-radius: 12px; background: color-mix(in srgb, var(--color-accent) 22%, transparent); color: var(--color-ink); font-weight: 600; pointer-events: none; }
 .drag-ghost { position: fixed; z-index: 50; display: grid; max-width: 260px; gap: 2px; padding: 9px 13px; border: 1px solid var(--color-pop-edge); border-radius: 10px; background: var(--color-pop); box-shadow: var(--shadow-pop); pointer-events: none; }
 .drag-ghost small { color: var(--color-soft); font-size: 13px; }
 

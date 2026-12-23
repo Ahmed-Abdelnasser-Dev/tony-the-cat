@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
 import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
@@ -560,6 +561,11 @@ export function CockpitCanvas({
     setDropPreview(null);
   }, [workspace?.id, isFocusMode]);
 
+  const stageOrigin = () => {
+    const el = viewportRef.current;
+    const box = el?.getBoundingClientRect();
+    return { x: (box?.left ?? 0) - (el?.scrollLeft ?? 0), y: (box?.top ?? 0) - (el?.scrollTop ?? 0) };
+  };
   const singleDivider = solved.dividers.length === 1;
 
   return (
@@ -728,25 +734,26 @@ export function CockpitCanvas({
                 );
               })}
 
-            {isReordering && dropPreview && (
+            {isReordering && dropPreview && createPortal(
               <div
                 data-testid="drop-zone-ghost"
                 className="drop-zone-ghost drop-place"
                 style={{
-                  left: dropPreview.rect.x,
-                  top: dropPreview.rect.y,
+                  left: stageOrigin().x + dropPreview.rect.x,
+                  top: stageOrigin().y + dropPreview.rect.y,
                   width: dropPreview.rect.width,
                   height: dropPreview.rect.height,
                 }}
               >
                 {dropPreview.label}
-              </div>
+              </div>,
+              document.body
             )}
           </div>
         </div>
       )}
 
-      {draggingPane && dragPointer && (
+      {draggingPane && dragPointer && createPortal(
         <div
           role="status"
           aria-live="polite"
@@ -762,7 +769,8 @@ export function CockpitCanvas({
             <span className="truncate">{draggingPane.title}</span>
           </span>
           <small>Drop on an edge to split, in the middle to swap</small>
-        </div>
+        </div>,
+        document.body
       )}
     </main>
   );

@@ -783,6 +783,21 @@ pub async fn browser_hide(
     res
 }
 
+/// Puts the main UI above all web pages, or back below them. It leaves holes where they show.
+/// Only Linux can swap them; elsewhere the UI hides a covered page.
+#[tauri::command]
+pub async fn browser_cover(app: AppHandle, covered: bool) -> Result<(), String> {
+    let _guard = SHOW_LOCK.lock().await;
+    #[cfg(target_os = "linux")]
+    if let Some(main) = app.get_webview("main") {
+        main.with_webview(move |pv| gtk_layer::cover(&pv.inner(), covered)).map_err(|e| e.to_string())?;
+    }
+    if covered {
+        focus_main_webview(&app);
+    }
+    Ok(())
+}
+
 /// Gives the keyboard to the main UI, taking it from any web page.
 #[tauri::command]
 pub async fn focus_cockpit(app: AppHandle) {
@@ -1833,23 +1848,25 @@ mod linux_hooks {
 
 #[cfg(target_os = "linux")]
 mod gtk_layer {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
-    use webkit2gtk::WebView;
+    use webkit2gtk::{WebView, WebViewExt};
 
     use super::Bounds;
 
     thread_local! {
-        /// Overlay that holds the main webview as its main child and every
-        /// browser webview as a positioned overlay child. Main thread only.
+        /// Overlay that holds the main webview, filling it, and every browser webview at its
+        /// place. All are overlay children, so their order can change. Main thread only.
         static OVERLAY: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
         /// Exact overlay allocation rectangles keyed by widget pointer.
         /// Using `connect_get_child_position` avoids `set_size_request` (which
         /// locks GTKApplicationWindow's minimum size on Wayland/X11) and avoids
         /// RTL flipping from `set_margin_start`.
+        /// Whether the main webview is above the browser webviews.
+        static COVERED: Cell<bool> = const { Cell::new(false) };
         static CHILD_BOUNDS: RefCell<HashMap<usize, gtk::Rectangle>> = RefCell::new(HashMap::new());
     }
 
@@ -1884,7 +1901,13 @@ mod gtk_layer {
                 CHILD_BOUNDS.with(|map| map.borrow().get(&key).copied())
             });
             vbox.remove(&main);
-            overlay.add(&main);
+            // Gives the overlay no size of its own, so the window can always be shrunk.
+            overlay.add(&gtk::Box::new(gtk::Orientation::Vertical, 0));
+            overlay.add_overlay(&main);
+            if let Some(main) = main.downcast_ref::<WebView>() {
+                // The UI leaves holes where pages show; nothing of its own may fill them.
+                main.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+            }
             vbox.pack_start(&overlay, true, true, 0);
             overlay.show_all();
             if main_had_focus {
@@ -1924,8 +1947,23 @@ mod gtk_layer {
             });
         });
         overlay.add_overlay(child);
+        if COVERED.get() {
+            // A new page goes on top; it must stay below the main webview.
+            overlay.reorder_overlay(child, 0);
+        }
         overlay.queue_allocate();
         child.show_all();
+    }
+
+    pub fn cover(main: &WebView, covered: bool) {
+        COVERED.set(covered);
+        OVERLAY.with(|slot| {
+            let slot = slot.borrow();
+            // Without a page there is nothing to swap.
+            let Some(overlay) = slot.as_ref() else { return };
+            overlay.reorder_overlay(main, if covered { -1 } else { 0 });
+            overlay.queue_draw();
+        });
     }
 
     pub fn place(child: &WebView, bounds: Bounds) {
