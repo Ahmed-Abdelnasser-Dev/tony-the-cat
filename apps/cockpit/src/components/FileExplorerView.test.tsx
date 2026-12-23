@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileExplorerView } from "./FileExplorerView";
 import { clearFileClipboard } from "../lib/fileClipboard";
-import { api, type DirEntryItem } from "../types";
+import { resetFileJobs, startJob } from "../lib/fileJobs";
+import { closeNews, getNews } from "../lib/news";
+import { api, type DirEntryItem, type FileJobEvent } from "../types";
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
@@ -15,9 +17,8 @@ vi.mock("../types", async (importOriginal) => {
       createFile: vi.fn(),
       createDir: vi.fn(),
       renamePath: vi.fn(),
-      trashPaths: vi.fn(),
-      copyPaths: vi.fn(),
-      movePaths: vi.fn(),
+      startFileJob: vi.fn(),
+      onFileJob: vi.fn(),
       openPathDefault: vi.fn(),
       revealPath: vi.fn(),
     },
@@ -39,10 +40,33 @@ const entry = (
   };
 };
 
+let emit: (event: FileJobEvent) => void;
+
+const ended = (over: Partial<FileJobEvent>): FileJobEvent => ({
+  id: "job",
+  kind: "copy",
+  state: "done",
+  current: null,
+  items_done: 1,
+  items_total: 1,
+  bytes_done: 0,
+  bytes_total: 0,
+  results: [],
+  error: null,
+  ...over,
+});
+
 describe("FileExplorerView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearFileClipboard();
+    resetFileJobs();
+    closeNews();
+    vi.mocked(api.startFileJob).mockResolvedValue("job");
+    vi.mocked(api.onFileJob).mockImplementation(async (handler) => {
+      emit = handler;
+      return () => {};
+    });
   });
 
   afterEach(() => {
@@ -194,9 +218,6 @@ describe("FileExplorerView", () => {
     vi.mocked(api.createFile).mockResolvedValue("/proj/new.ts");
     vi.mocked(api.createDir).mockResolvedValue("/proj/docs");
     vi.mocked(api.renamePath).mockResolvedValue("/proj/alpha2.ts");
-    vi.mocked(api.copyPaths).mockResolvedValue(["/proj/alpha copy.ts"]);
-    vi.mocked(api.movePaths).mockResolvedValue(["/proj/beta.xlsx"]);
-    vi.mocked(api.trashPaths).mockResolvedValue(undefined);
 
     render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
     await screen.findByRole("button", { name: /alpha\.ts/ });
@@ -230,7 +251,7 @@ describe("FileExplorerView", () => {
     fireEvent.keyDown(alphaAfterRename, { key: "c", ctrlKey: true });
     fireEvent.keyDown(alphaAfterRename, { key: "v", ctrlKey: true });
     await waitFor(() =>
-      expect(api.copyPaths).toHaveBeenCalledWith(["/proj/alpha.ts"], "/proj")
+      expect(api.startFileJob).toHaveBeenCalledWith("copy", ["/proj/alpha.ts"], "/proj")
     );
 
     // Cut + Paste marks row as cut then moves
@@ -240,7 +261,7 @@ describe("FileExplorerView", () => {
     expect(betaRow).toHaveAttribute("data-cut", "true");
     fireEvent.keyDown(betaRow, { key: "v", ctrlKey: true });
     await waitFor(() =>
-      expect(api.movePaths).toHaveBeenCalledWith(["/proj/beta.xlsx"], "/proj")
+      expect(api.startFileJob).toHaveBeenCalledWith("move", ["/proj/beta.xlsx"], "/proj")
     );
 
     // Multi-select Delete -> Trash confirmation dialog
@@ -251,8 +272,43 @@ describe("FileExplorerView", () => {
     expect(screen.getByText(/Move 2 items to Trash\?/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Move to Trash" }));
     await waitFor(() =>
-      expect(api.trashPaths).toHaveBeenCalledWith(["/proj/alpha.ts", "/proj/beta.xlsx"])
+      expect(api.startFileJob).toHaveBeenCalledWith("trash", ["/proj/alpha.ts", "/proj/beta.xlsx"], null)
     );
+  });
+
+  it("says what is ready, and after a paste shows and selects the new items", async () => {
+    const user = userEvent.setup();
+    let files = [entry("a.ts"), entry("b.ts")];
+    vi.mocked(api.listDirEntries).mockImplementation(async () => files);
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: /a\.ts/ }));
+    await user.keyboard("{Control>}x{/Control}");
+    expect(getNews()?.text).toBe("Ready to move: 1 item");
+    await user.keyboard("{Control>}a{/Control}{Control>}c{/Control}");
+    expect(getNews()?.text).toBe("Ready to paste: 2 items");
+    await user.keyboard("{Control>}v{/Control}");
+
+    files = [...files, entry("a copy.ts")];
+    act(() => emit(ended({ results: ["/proj/a copy.ts"] })));
+    const made = await screen.findByRole("button", { name: /a copy\.ts/ });
+    expect(made).toHaveAttribute("data-selected", "true");
+    expect(screen.getByRole("button", { name: /b\.ts/ })).not.toHaveAttribute("data-selected");
+  });
+
+  it("refreshes when a job from its folder ends in any way, and not for other folders", async () => {
+    vi.mocked(api.listDirEntries).mockResolvedValue([entry("a.ts")]);
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await screen.findByRole("button", { name: /a\.ts/ });
+    vi.mocked(api.listDirEntries).mockClear();
+
+    await act(() => startJob("copy", ["/else/x"], "/other"));
+    act(() => emit(ended({ state: "cancelled" })));
+    expect(api.listDirEntries).not.toHaveBeenCalled();
+
+    await act(() => startJob("move", ["/proj/a.ts"], "/other"));
+    await act(async () => emit(ended({ kind: "move", state: "failed", error: "no" })));
+    expect(api.listDirEntries).toHaveBeenCalledWith("/proj", false);
   });
 
   it("renders color-coded icons using CSS variables", async () => {
@@ -289,14 +345,13 @@ describe("FileExplorerView", () => {
     it("Enter on the trash question answers it instead of opening the file", async () => {
       const user = userEvent.setup();
       list();
-      vi.mocked(api.trashPaths).mockResolvedValue(undefined);
       const onOpenFile = vi.fn();
       render(<FileExplorerView rootDir="/proj" onOpenFile={onOpenFile} />);
       await user.click(await screen.findByRole("button", { name: /main\.ts/ }));
       await user.keyboard("{Delete}");
       screen.getByRole("button", { name: "Move to Trash" }).focus();
       await user.keyboard("{Enter}");
-      expect(api.trashPaths).toHaveBeenCalledWith(["/proj/main.ts"]);
+      expect(api.startFileJob).toHaveBeenCalledWith("trash", ["/proj/main.ts"], null);
       expect(onOpenFile).not.toHaveBeenCalled();
     });
 

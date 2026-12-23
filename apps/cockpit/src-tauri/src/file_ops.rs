@@ -4,11 +4,12 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use calamine::{Data, Reader as _, open_workbook_auto};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Hard cap for `read_binary_file` (25 MiB).
 pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
@@ -195,25 +196,92 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
+/// Files are copied this much at a time, so a copy can be watched and stopped inside one file.
+const CHUNK_BYTES: u64 = 1 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JobKind {
+    Copy,
+    Move,
+    Trash,
+}
+
+/// Why a transfer ended early.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stop {
+    Cancelled,
+    Failed(String),
+}
+
+/// What [`run`] tells while it works.
+pub trait Watch {
+    fn cancelled(&self) -> bool {
+        false
+    }
+    /// Bytes that will have to be copied, counted before the copying starts.
+    fn found(&mut self, _bytes: u64) {}
+    /// The file or item being worked on.
+    fn copying(&mut self, _path: &Path) {}
+    fn copied(&mut self, _bytes: u64) {}
+    /// A new or moved path is complete.
+    fn landed(&mut self, _path: &Path) {}
+    /// One source is finished.
+    fn item_done(&mut self) {}
+}
+
+fn check(watch: &dyn Watch) -> Result<(), Stop> {
+    if watch.cancelled() { Err(Stop::Cancelled) } else { Ok(()) }
+}
+
 /// Copies one file, link or folder to `dst`, which must not exist. Links stay links.
-fn copy_entry(src: &Path, dst: &Path) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("Could not copy {}: {e}", src.display());
-    let kind = fs::symlink_metadata(src).map_err(failed)?.file_type();
+fn copy_entry(src: &Path, dst: &Path, watch: &mut dyn Watch) -> Result<(), Stop> {
+    let failed = |e: std::io::Error| Stop::Failed(format!("Could not copy {}: {e}", src.display()));
+    check(watch)?;
+    let meta = fs::symlink_metadata(src).map_err(failed)?;
+    let kind = meta.file_type();
     if kind.is_symlink() {
         copy_link(src, dst).map_err(failed)
     } else if kind.is_dir() {
         fs::create_dir(dst).map_err(failed)?;
         for entry in fs::read_dir(src).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            copy_entry(&entry.path(), &dst.join(entry.file_name()))?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()), watch)?;
         }
-        Ok(())
+        // Last, since a new entry changes the time and a read-only folder takes none.
+        keep_folder_meta(dst, &meta).map_err(failed)
     } else if kind.is_file() {
-        fs::copy(src, dst).map(|_| ()).map_err(failed)
+        watch.copying(src);
+        let mut from = fs::File::open(src).map_err(failed)?;
+        let mut to = fs::OpenOptions::new().write(true).create_new(true).open(dst).map_err(failed)?;
+        loop {
+            check(watch)?;
+            // Between two files this stays in the kernel.
+            let n = std::io::copy(&mut (&mut from).take(CHUNK_BYTES), &mut to).map_err(failed)?;
+            if n == 0 {
+                break;
+            }
+            watch.copied(n);
+        }
+        let meta = from.metadata().map_err(failed)?;
+        to.set_modified(meta.modified().map_err(failed)?).map_err(failed)?;
+        to.set_permissions(meta.permissions()).map_err(failed)
     } else {
         // Reading a pipe would wait forever.
-        Err(format!("Could not copy {}: not a file or folder", src.display()))
+        Err(Stop::Failed(format!("Could not copy {}: not a file or folder", src.display())))
     }
+}
+
+#[cfg(unix)]
+fn keep_folder_meta(dir: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    fs::File::open(dir)?.set_modified(meta.modified()?)?;
+    fs::set_permissions(dir, meta.permissions())
+}
+
+/// Windows cannot open a folder as a file, so its time is not kept.
+#[cfg(not(unix))]
+fn keep_folder_meta(dir: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
+    fs::set_permissions(dir, meta.permissions())
 }
 
 #[cfg(unix)]
@@ -235,11 +303,68 @@ fn remove_entry(path: &Path) -> std::io::Result<()> {
     if is_real_dir(path) { fs::remove_dir_all(path) } else { fs::remove_file(path) }
 }
 
-/// Copies to a new path, and takes back what was copied when it fails halfway.
-fn copy_or_undo(src: &Path, target: &Path) -> Result<(), String> {
-    copy_entry(src, target).inspect_err(|_| {
-        let _ = remove_entry(target);
-    })
+/// Lets the owner write everything under `path` again.
+fn unlock(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    if meta.is_symlink() {
+        return;
+    }
+    let mut permissions = meta.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        permissions.set_mode(permissions.mode() | 0o700);
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(false);
+    let _ = fs::set_permissions(path, permissions);
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            unlock(&entry.path());
+        }
+    }
+}
+
+/// Takes back an unfinished copy. It may hold read-only files or folders already.
+fn discard(path: &Path) {
+    if remove_entry(path).is_err() {
+        unlock(path);
+        let _ = remove_entry(path);
+    }
+}
+
+/// The hidden name an item is built under, so that quitting never leaves half of it as itself.
+fn temp_path(dest_dir: &Path, name: &OsStr, tag: &str) -> PathBuf {
+    // A name may be 255 bytes; what is cut off here only tells a leftover apart.
+    let mut short = name.to_string_lossy().into_owned();
+    while short.len() > 180 {
+        short.pop();
+    }
+    dest_dir.join(format!(".{short}.tony-{tag}.tmp"))
+}
+
+/// Held from choosing a free name until it is taken, so two jobs cannot choose the same one.
+static PLACING: Mutex<()> = Mutex::new(());
+
+/// Renames `from` to a free name for `name` in `dest_dir`.
+fn place(from: &Path, dest_dir: &Path, name: &OsStr, is_dir: bool) -> std::io::Result<PathBuf> {
+    let _guard = PLACING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let target = unique_dest_path(dest_dir, name, is_dir);
+    fs::rename(from, &target).map(|()| target)
+}
+
+/// Copies `src` into `dest_dir`, or leaves nothing of it there.
+fn copy_into(src: &Path, dest_dir: &Path, tag: &str, watch: &mut dyn Watch) -> Result<PathBuf, Stop> {
+    let name = file_name(src)?;
+    let temp = temp_path(dest_dir, name, tag);
+    let copied = copy_entry(src, &temp, watch).and_then(|()| {
+        place(&temp, dest_dir, name, is_real_dir(src))
+            .map_err(|e| Stop::Failed(format!("Could not copy {}: {e}", src.display())))
+    });
+    if copied.is_err() {
+        discard(&temp);
+    }
+    copied
 }
 
 fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(), String> {
@@ -259,49 +384,109 @@ fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(),
     Ok(())
 }
 
-fn target_for(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
-    let name = src
-        .file_name()
-        .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
-    Ok(unique_dest_path(dest_dir, name, is_real_dir(src)))
+fn file_name(src: &Path) -> Result<&OsStr, Stop> {
+    src.file_name()
+        .ok_or_else(|| Stop::Failed(format!("Invalid source path: {}", src.display())))
 }
 
-/// Recursively copies files and folders into `dest_dir` with automatic collision renaming.
-pub fn copy_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
-    validate_transfer_sources(sources, dest_dir)?;
-    let mut created = Vec::with_capacity(sources.len());
-    for src in sources {
-        let target = target_for(src, dest_dir)?;
-        copy_or_undo(src, &target)?;
-        created.push(target.to_string_lossy().into_owned());
-    }
-    Ok(created)
-}
-
-/// Moves files and folders into `dest_dir` with automatic collision renaming and cross-device fallback.
-/// What is already in `dest_dir` stays as it is.
-pub fn move_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
-    validate_transfer_sources(sources, dest_dir)?;
-    let dest = fs::canonicalize(dest_dir).map_err(|e| e.to_string())?;
-    let mut moved = Vec::with_capacity(sources.len());
-    for src in sources {
-        if src.parent().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&dest) {
-            moved.push(src.to_string_lossy().into_owned());
-            continue;
+/// Reports the bytes of the files under `path`. What cannot be read is left to the copy to report.
+fn count(path: &Path, watch: &mut dyn Watch) -> Result<(), Stop> {
+    check(watch)?;
+    let Ok(meta) = fs::symlink_metadata(path) else { return Ok(()) };
+    if meta.is_file() {
+        watch.found(meta.len());
+    } else if meta.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            count(&entry.path(), watch)?;
         }
-        let target = target_for(src, dest_dir)?;
-        match fs::rename(src, &target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                copy_or_undo(src, &target)?;
-                remove_entry(src)
-                    .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
+    }
+    Ok(())
+}
+
+/// Whether moving `src` into `dest_dir` is more than a rename.
+#[cfg(unix)]
+fn other_disk(src: &Path, dest_dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let dev = |meta: std::io::Result<fs::Metadata>| meta.ok().map(|m| m.dev());
+    dev(fs::symlink_metadata(src)) != dev(fs::metadata(dest_dir))
+}
+
+#[cfg(windows)]
+fn other_disk(src: &Path, dest_dir: &Path) -> bool {
+    let disk = |path: Option<&Path>| {
+        let path = fs::canonicalize(path?).ok()?;
+        Some(path.components().next()?.as_os_str().to_owned())
+    };
+    disk(src.parent()) != disk(Some(dest_dir))
+}
+
+/// Copies, moves or trashes `sources`, one after the other. Copies and moves go into `dest_dir`
+/// with automatic collision renaming; what is already there stays as it is. Stops at the first
+/// failure or cancel: the item in progress is taken back, the finished ones stay.
+/// `tag` must be new for every call, it names the temporary copies.
+pub fn run(
+    kind: JobKind,
+    sources: &[PathBuf],
+    dest_dir: Option<&Path>,
+    tag: &str,
+    watch: &mut dyn Watch,
+) -> Result<(), Stop> {
+    if kind == JobKind::Trash {
+        for src in sources {
+            check(watch)?;
+            watch.copying(src);
+            trash_paths(std::slice::from_ref(src))
+                .map_err(|e| Stop::Failed(format!("{}: {e}", src.display())))?;
+            watch.item_done();
+        }
+        return Ok(());
+    }
+
+    let dest_dir = dest_dir.ok_or_else(|| Stop::Failed("No destination folder".into()))?;
+    validate_transfer_sources(sources, dest_dir).map_err(Stop::Failed)?;
+    let dest = fs::canonicalize(dest_dir).map_err(|e| Stop::Failed(e.to_string()))?;
+    let stays = |src: &Path| {
+        kind == JobKind::Move
+            && src.parent().and_then(|p| fs::canonicalize(p).ok()).as_ref() == Some(&dest)
+    };
+    let counted: Vec<bool> = sources
+        .iter()
+        .map(|src| kind == JobKind::Copy || (!stays(src) && other_disk(src, dest_dir)))
+        .collect();
+    for (src, _) in sources.iter().zip(&counted).filter(|(_, counted)| **counted) {
+        count(src, watch)?;
+    }
+
+    for (src, counted) in sources.iter().zip(counted) {
+        check(watch)?;
+        watch.copying(src);
+        if kind == JobKind::Copy {
+            let target = copy_into(src, dest_dir, tag, watch)?;
+            watch.landed(&target);
+        } else if stays(src) {
+            watch.landed(src);
+        } else {
+            match place(src, dest_dir, file_name(src)?, is_real_dir(src)) {
+                Ok(target) => watch.landed(&target),
+                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                    // Two mounts of one disk look alike until the rename fails.
+                    if !counted {
+                        count(src, watch)?;
+                    }
+                    let target = copy_into(src, dest_dir, tag, watch)?;
+                    watch.landed(&target);
+                    remove_entry(src).map_err(|e| {
+                        Stop::Failed(format!("Copied but could not remove {}: {e}", src.display()))
+                    })?;
+                }
+                Err(e) => {
+                    return Err(Stop::Failed(format!("Could not move {}: {e}", src.display())));
+                }
             }
-            Err(e) => return Err(format!("Could not move {}: {e}", src.display())),
         }
-        moved.push(target.to_string_lossy().into_owned());
+        watch.item_done();
     }
-    Ok(moved)
+    Ok(())
 }
 
 /// Reads a binary file up to `min(max_bytes, 25 MB)` and returns base64 data + MIME hint.

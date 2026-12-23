@@ -1,5 +1,6 @@
 pub mod cockpit;
 pub mod external_url;
+pub mod file_jobs;
 pub mod file_ops;
 pub mod media_stream;
 pub mod navigation;
@@ -606,21 +607,22 @@ fn rename_path(path: String, new_name: String) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-fn trash_paths(paths: Vec<String>) -> Result<(), String> {
-    let pb: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    file_ops::trash_paths(&pb)
+fn start_file_job(
+    app: tauri::AppHandle,
+    jobs: tauri::State<'_, file_jobs::Jobs>,
+    kind: file_ops::JobKind,
+    sources: Vec<String>,
+    dest_dir: Option<String>,
+) -> Result<String, String> {
+    let sources = sources.into_iter().map(PathBuf::from).collect();
+    jobs.start(kind, sources, dest_dir.map(PathBuf::from), move |event| {
+        let _ = app.emit_to("main", "file-job", event);
+    })
 }
 
-#[tauri::command(async)]
-fn copy_paths(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
-    let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
-    file_ops::copy_paths(&srcs, &PathBuf::from(dest_dir))
-}
-
-#[tauri::command(async)]
-fn move_paths(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
-    let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
-    file_ops::move_paths(&srcs, &PathBuf::from(dest_dir))
+#[tauri::command]
+fn cancel_file_job(jobs: tauri::State<'_, file_jobs::Jobs>, id: String) {
+    jobs.cancel(&id);
 }
 
 #[tauri::command(async)]
@@ -1464,6 +1466,7 @@ pub fn run() {
         .manage(draft_store)
         .manage(startup::StartupNotice(Mutex::new(startup_notice)))
         .manage(media_stream::MediaRegistry::new())
+        .manage(file_jobs::Jobs::default())
         .plugin(navigation::guard())
         .setup(move |app| {
             // Seed the active Workspace so the first switch away records inactive_since.
@@ -1549,9 +1552,8 @@ pub fn run() {
             create_file,
             create_dir,
             rename_path,
-            trash_paths,
-            copy_paths,
-            move_paths,
+            start_file_job,
+            cancel_file_job,
             read_binary_file,
             read_spreadsheet,
             open_path_default,

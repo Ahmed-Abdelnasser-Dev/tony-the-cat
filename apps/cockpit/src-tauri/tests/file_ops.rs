@@ -1,16 +1,35 @@
 use std::fs;
 use std::io::Write as _;
-#[cfg(unix)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use tempfile::tempdir;
 use tony_the_cat_desktop::cockpit::list_directory;
+use tony_the_cat_desktop::file_jobs::{JobState, run_job};
 use tony_the_cat_desktop::file_ops::{
-    MAX_BINARY_FILE_BYTES, cell_text, copy_paths, create_dir, create_file, move_paths, read_binary_file,
-    rename_path,
+    JobKind, MAX_BINARY_FILE_BYTES, cell_text, create_dir, create_file, read_binary_file, rename_path,
 };
 use tony_the_cat_desktop::media_stream::MediaRegistry;
 use tony_the_cat_desktop::navigation::is_app_page;
+
+/// Runs a job to its end: the new paths, or why it failed.
+fn job(kind: JobKind, sources: &[PathBuf], dest: &Path) -> Result<Vec<String>, String> {
+    let mut last = None;
+    run_job("test", kind, sources, Some(dest), &AtomicBool::new(false), &mut |e| last = Some(e));
+    let last = last.unwrap();
+    match last.state {
+        JobState::Done => Ok(last.results),
+        _ => Err(last.error.unwrap_or_default()),
+    }
+}
+
+fn copy_paths(sources: &[PathBuf], dest: &Path) -> Result<Vec<String>, String> {
+    job(JobKind::Copy, sources, dest)
+}
+
+fn move_paths(sources: &[PathBuf], dest: &Path) -> Result<Vec<String>, String> {
+    job(JobKind::Move, sources, dest)
+}
 
 #[test]
 fn list_directory_hides_dotfiles_and_build_dirs_by_default_and_shows_when_included() {

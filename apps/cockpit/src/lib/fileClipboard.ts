@@ -6,6 +6,7 @@ export interface FileClipboardState {
 }
 
 let state: FileClipboardState | null = null;
+let version = 0;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -16,7 +17,13 @@ export function getFileClipboard(): FileClipboardState | null {
   return state;
 }
 
+/** Grows each time something is put in the clipboard, so "newer" can be told. */
+export function getFileClipboardVersion(): number {
+  return version;
+}
+
 export function setFileClipboard(next: FileClipboardState | null) {
+  version += 1;
   state = next && next.paths.length > 0 ? { mode: next.mode, paths: [...next.paths] } : null;
   notify();
 }

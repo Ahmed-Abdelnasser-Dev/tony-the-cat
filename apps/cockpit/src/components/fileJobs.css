@@ -1,0 +1,9 @@
+/* The second row of the frame, which is as low as nothing while no job runs. */
+.file-jobs { display: flex; width: min(360px, 100%); max-height: 232px; grid-area: 2 / 2; flex-direction: column; gap: 6px; justify-self: end; overflow-y: auto; }
+.file-jobs:has(.file-job) { padding: 0 8px 8px 0; }
+.file-job { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 8px 8px 8px 12px; border: 1px solid var(--color-pop-edge); border-radius: 12px; background: var(--color-pop); }
+.file-job-headline { grid-column: 1; font-weight: 600; }
+.file-job > .ui-button { grid-area: 1 / 2 / span 2; }
+.file-job-name { grid-column: 1; min-height: 1.4em; overflow: hidden; color: var(--color-soft); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.file-job > .ui-meter { grid-column: 1 / -1; margin-top: 6px; }
+.file-job-bytes { grid-column: 1 / -1; margin-top: 4px; color: var(--color-faint); font-size: 12px; font-variant-numeric: tabular-nums; }

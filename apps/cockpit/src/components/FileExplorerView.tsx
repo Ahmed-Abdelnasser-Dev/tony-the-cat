@@ -14,12 +14,10 @@ import {
   X,
 } from "lucide-react";
 import { writeClipboardText } from "../lib/clipboard";
-import {
-  clearFileClipboard,
-  setFileClipboard,
-  useFileClipboard,
-} from "../lib/fileClipboard";
+import { setFileClipboard, useFileClipboard } from "../lib/fileClipboard";
 import { fileIconSpec } from "../lib/fileIcons";
+import { onJobEnd, pasteClipboard, startJob } from "../lib/fileJobs";
+import { formatSize } from "../lib/formatSize";
 import { tell } from "../lib/news";
 import { basename, isRoot, joinPath, parentDir, relativePath } from "../lib/paths";
 import { api, type DirEntryItem } from "../types";
@@ -34,12 +32,6 @@ type InlineAction =
   | { kind: "rename"; item: DirEntryItem };
 
 const HISTORY_LIMIT = 50;
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function formatModified(ms: number | null): string {
   if (ms === null) return "";
@@ -200,6 +192,21 @@ export function FileExplorerView({
     const row = listRef.current?.querySelector<HTMLElement>("button.pane-row[data-selected]");
     (row ?? rootRef.current)?.focus();
   }, [loading, shownDir, currentDir, inlineAction, entries]);
+
+  // A copy, move or trash that touched this folder has ended.
+  useEffect(
+    () =>
+      onJobEnd(({ destDir, folders, results }) => {
+        if (!folders.includes(currentDir)) return;
+        if (rootRef.current?.contains(document.activeElement)) refocusRef.current = true;
+        if (destDir === currentDir && results.length > 0) {
+          setSelectedPaths(new Set(results));
+          setAnchorPath(results[0]);
+        }
+        void load(currentDir, includeHidden);
+      }),
+    [currentDir, includeHidden, load]
+  );
 
   const navigate = useCallback((dir: string) => {
     refocusRef.current = true;
@@ -367,39 +374,22 @@ export function FileExplorerView({
       const targets = paths ?? selectedItems.map((i) => i.path);
       if (targets.length === 0) return;
       setFileClipboard({ mode, paths: targets });
-      tell("good", mode === "copy" ? "Copied to clipboard" : "Cut to clipboard");
+      const count = targets.length === 1 ? "1 item" : `${targets.length} items`;
+      tell("good", `Ready to ${mode === "copy" ? "paste" : "move"}: ${count}`);
     },
     [selectedItems]
   );
 
-  const pasteIntoCurrent = useCallback(async () => {
-    if (!clipboard || clipboard.paths.length === 0) return;
-    try {
-      if (clipboard.mode === "copy") {
-        await api.copyPaths(clipboard.paths, currentDir);
-      } else {
-        await api.movePaths(clipboard.paths, currentDir);
-        clearFileClipboard();
-      }
-      await load(currentDir, includeHidden);
-    } catch (e) {
-      tell("bad", String(e));
-    }
-  }, [clipboard, currentDir, includeHidden, load]);
+  const pasteIntoCurrent = useCallback(
+    () => void pasteClipboard(currentDir),
+    [currentDir]
+  );
 
-  const confirmTrash = async () => {
+  const confirmTrash = () => {
     if (!trashPending || trashPending.length === 0) return;
-    const targets = trashPending;
     setTrashPending(null);
     refocusRef.current = true;
-    try {
-      await api.trashPaths(targets);
-      setSelectedPaths(new Set());
-      setAnchorPath(null);
-      await load(currentDir, includeHidden);
-    } catch (e) {
-      tell("bad", String(e));
-    }
+    void startJob("trash", trashPending, null);
   };
 
   const openMenu = (ev: React.MouseEvent, item: DirEntryItem | null) => {
@@ -423,7 +413,7 @@ export function FileExplorerView({
       return [
         { label: "New file", onSelect: () => startCreate("create-file") },
         { label: "New folder", onSelect: () => startCreate("create-dir") },
-        { label: "Paste", disabled: !hasPaste, separated: true, onSelect: () => void pasteIntoCurrent() },
+        { label: "Paste", disabled: !hasPaste, separated: true, onSelect: pasteIntoCurrent },
         { label: "Copy folder path", separated: true, onSelect: copyText(currentDir) },
         {
           label: "Show in file manager",
@@ -453,7 +443,7 @@ export function FileExplorerView({
     items.push(
       { label: "Copy", shortcut: "Ctrl+C", separated: true, onSelect: () => copySelection("copy", activePaths) },
       { label: "Cut", shortcut: "Ctrl+X", onSelect: () => copySelection("cut", activePaths) },
-      { label: "Paste", shortcut: "Ctrl+V", disabled: !hasPaste, onSelect: () => void pasteIntoCurrent() }
+      { label: "Paste", shortcut: "Ctrl+V", disabled: !hasPaste, onSelect: pasteIntoCurrent }
     );
     if (!multi) {
       items.push({
@@ -522,7 +512,7 @@ export function FileExplorerView({
     if (mod && e.key.toLowerCase() === "v") {
       if (clipboard && clipboard.paths.length > 0) {
         e.preventDefault();
-        void pasteIntoCurrent();
+        pasteIntoCurrent();
       }
       return;
     }
@@ -842,7 +832,7 @@ export function FileExplorerView({
         footer={
           <>
             <Button onClick={() => setTrashPending(null)}>Cancel</Button>
-            <Button kind="danger" onClick={() => void confirmTrash()}>
+            <Button kind="danger" onClick={confirmTrash}>
               Move to Trash
             </Button>
           </>

@@ -366,6 +366,23 @@ export interface GraphicsState {
   failed: boolean;
 }
 
+export type FileJobKind = "copy" | "move" | "trash";
+
+/** The `file-job` event. */
+export interface FileJobEvent {
+  id: string;
+  kind: FileJobKind;
+  state: "running" | "done" | "failed" | "cancelled";
+  current: string | null;
+  items_done: number;
+  items_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  /** The created or moved paths, on the final event. */
+  results: string[];
+  error: string | null;
+}
+
 export const api = {
   /** Something the user should know from before the window opened. Returned once. */
   takeStartupNotice: () => invoke<string | null>("take_startup_notice"),
@@ -564,11 +581,11 @@ export const api = {
   createDir: (dir: string, name: string) => invoke<string>("create_dir", { dir, name }),
   renamePath: (path: string, newName: string) =>
     invoke<string>("rename_path", { path, newName }),
-  trashPaths: (paths: string[]) => invoke<void>("trash_paths", { paths }),
-  copyPaths: (sources: string[], destDir: string) =>
-    invoke<string[]>("copy_paths", { sources, destDir }),
-  movePaths: (sources: string[], destDir: string) =>
-    invoke<string[]>("move_paths", { sources, destDir }),
+  startFileJob: (kind: FileJobKind, sources: string[], destDir: string | null) =>
+    invoke<string>("start_file_job", { kind, sources, destDir }),
+  cancelFileJob: (id: string) => invoke<void>("cancel_file_job", { id }),
+  onFileJob: (handler: (event: FileJobEvent) => void): Promise<UnlistenFn> =>
+    listen<FileJobEvent>("file-job", (event) => handler(event.payload)),
   readBinaryFile: (path: string, maxBytes?: number) =>
     invoke<BinaryFileResult>("read_binary_file", { path, maxBytes: maxBytes ?? null }),
   readSpreadsheet: (path: string, maxRows?: number) =>
