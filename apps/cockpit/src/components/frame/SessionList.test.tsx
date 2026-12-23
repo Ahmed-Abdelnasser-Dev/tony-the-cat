@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noteKey, startMotion } from "../../lib/motion";
 import { SessionList, type SessionListProps } from "./SessionList";
 import { DEFAULT_BROWSER_HOME_URL } from "../../lib/browserUrl";
 import { sessionLine } from "./sessionLine";
@@ -142,5 +143,99 @@ describe("new session", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
+  });
+});
+
+describe("the lighter row", () => {
+  let stop: () => void;
+  const rows = () => [...document.querySelectorAll("li.session")];
+  beforeEach(() => {
+    stop = startMotion();
+    Object.defineProperties(HTMLElement.prototype, {
+      offsetTop: { configurable: true, get() { return Math.max(0, rows().indexOf(this)) * 50; } },
+      offsetHeight: { configurable: true, get() { return rows().indexOf(this) === 1 ? 60 : 40; } },
+    });
+  });
+  afterEach(() => {
+    stop();
+    delete (HTMLElement.prototype as { offsetTop?: number }).offsetTop;
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+  });
+
+  const glide = () => document.querySelector<HTMLElement>(".session-glide")!;
+  const at = (focused: string | null, id = "ws-1") =>
+    project(id, "corner-shop", {
+      focused_pane_id: focused,
+      panes: [pane("p1", { title: "one" }), pane("p2", { title: "two" })],
+    });
+  const view = (focused: string | null) => {
+    const r = renderList({ workspace: at(focused) });
+    return {
+      ...r,
+      show: (next: string | null, id?: string) => r.rerender(<SessionList {...r.props} workspace={at(next, id)} />),
+    };
+  };
+  const stands = (top: number, height: number) => {
+    expect(glide().style.transform).toBe(`translateY(${top}px)`);
+    expect(glide().style.height).toBe(`${height}px`);
+  };
+
+  it("is one, behind the rows, and glides to the current one", () => {
+    const { show } = view("p1");
+    expect(document.querySelectorAll(".session-glide")).toHaveLength(1);
+    expect(glide().compareDocumentPosition(rows()[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    stands(0, 40);
+    expect(glide().style.transition).toBe("none");
+    show("p2");
+    stands(50, 60);
+    expect(glide().style.transition).toBe("");
+  });
+
+  it("does not glide to another project", () => {
+    const { show } = view("p1");
+    show("p2", "ws-2");
+    stands(50, 60);
+    expect(glide().style.transition).toBe("none");
+  });
+
+  it("just stands there after a key", () => {
+    const { show } = view("p1");
+    noteKey();
+    show("p2");
+    stands(50, 60);
+    expect(glide().style.transition).toBe("none");
+  });
+
+  it("is gone without a current session, and does not glide back", () => {
+    const { show } = view(null);
+    expect(glide()).not.toBeVisible();
+    show("p2");
+    expect(glide()).toBeVisible();
+    expect(glide().style.transition).toBe("none");
+  });
+});
+
+describe("the list", () => {
+  let stop: () => void;
+  beforeEach(() => void (stop = startMotion()));
+  afterEach(() => {
+    stop();
+    document.body.replaceChildren();
+  });
+
+  it("slides in only when it was shown by hand or by room, not at the start", () => {
+    const first = renderList();
+    expect(screen.getByRole("region", { name: "Sessions" })).not.toHaveAttribute("data-enter");
+    first.unmount();
+    renderList({ slidesIn: true });
+    expect(screen.getByRole("region", { name: "Sessions" })).toHaveAttribute("data-enter");
+  });
+
+  it("leaves a picture that slides out", () => {
+    const { unmount } = renderList();
+    const list = screen.getByRole("region", { name: "Sessions" });
+    const parent = list.parentElement!;
+    unmount();
+    expect(parent.querySelector(".session-list.leaving.leave-slide")).not.toBeNull();
   });
 });

@@ -27,7 +27,7 @@ html[data-pages-under] .app-window { background: transparent; }
 .top-bar-search:hover { background: var(--color-selected); color: var(--color-soft); }
 
 .frame { display: grid; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / 92px minmax(0, 1fr); }
-.frame-body { display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
+.frame-body { position: relative; display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
 
 .rail { display: flex; min-height: 0; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }
 .rail-projects { display: flex; width: 100%; min-height: 0; flex-direction: column; align-items: center; gap: 2px; overflow: hidden auto; padding-top: 2px; scrollbar-width: none; }
@@ -73,9 +73,17 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
 .session-list-head h1 { font-size: 18px; font-weight: 600; line-height: 1.25; }
 .session-list-head h1 button { max-width: 100%; border-radius: 4px; overflow-wrap: anywhere; text-align: left; }
 .session-list-branch { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--color-faint); font-size: 13px; }
+.session-list[data-enter] { animation: list-in var(--t-move) var(--ease); }
+@keyframes list-in { from { transform: translateX(-100%); } }
+/* Its picture slides out over the panes, which have their new width already. */
+.session-list.leaving { z-index: 15; background: var(--color-list); }
+.session-rows { position: relative; flex: none; }
+/* The current row's background, which moves. */
+.session-glide { position: absolute; top: 0; right: 0; left: 0; border-radius: 10px; background: var(--color-selected); transition: transform var(--t-move) var(--ease), height var(--t-move) var(--ease); }
 .session { position: relative; margin-bottom: 2px; border-radius: 10px; transition: background-color 150ms ease; }
 .session:hover { background: var(--color-pane); }
-.session[data-current] { background: var(--color-selected); }
+/* The glide behind is its background. */
+.session[data-current] { background: transparent; }
 .session-open { display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 9px 34px 9px 10px; border-radius: 10px; color: var(--color-soft); text-align: left; }
 .session-open > svg { margin-top: 2px; }
 .session-title { display: block; overflow: hidden; color: var(--color-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }

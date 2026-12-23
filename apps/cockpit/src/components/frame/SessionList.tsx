@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { GitBranch, Plus, X } from "lucide-react";
 import { endedCode, markFor, useQuestions, useSessionMarks } from "../../lib/agentStatus";
+import { leaveCopy, movesNow } from "../../lib/motion";
 import type { DesktopPane, DesktopWorkspace } from "../../types";
 import { PaneKindIcon } from "../PaneKindIcon";
 import { IconButton, StatusMark } from "../ui";
@@ -15,6 +16,40 @@ export interface SessionListProps {
   onClosePane: (pane: DesktopPane) => void;
   onRename: (name: string) => Promise<void>;
   newMenu: NewSessionMenuProps;
+  /** It was not there with the project before, so it comes in from the side. */
+  slidesIn?: boolean;
+}
+
+/**
+ * The lighter row behind the sessions. It glides when another session of the same project
+ * becomes current; every other change of its place is at once.
+ */
+function useGlide(projectId: string, currentId: string | null) {
+  const rows = useRef<HTMLDivElement>(null);
+  const glide = useRef<HTMLSpanElement>(null);
+  const last = useRef<{ projectId: string; currentId: string; top: number; height: number } | null>(null);
+
+  // Every render: rows change height when their second line comes or goes.
+  useLayoutEffect(() => {
+    const el = glide.current!;
+    const row = rows.current!.querySelector<HTMLElement>("[data-current]");
+    el.hidden = !row;
+    if (!row || !currentId) {
+      last.current = null;
+      return;
+    }
+    const { offsetTop: top, offsetHeight: height } = row;
+    const from = last.current;
+    // Left alone when nothing changed, so a glide under way is not cut short.
+    if (from && from.currentId === currentId && from.top === top && from.height === height) return;
+    const glides = from?.projectId === projectId && from.currentId !== currentId && movesNow();
+    el.style.transition = glides ? "" : "none";
+    el.style.transform = `translateY(${top}px)`;
+    el.style.height = `${height}px`;
+    last.current = { projectId, currentId, top, height };
+  });
+
+  return { rows, glide };
 }
 
 /** The open project: its name, branch and sessions. */
@@ -25,15 +60,26 @@ export function SessionList({
   onClosePane,
   onRename,
   newMenu,
+  slidesIn = false,
 }: SessionListProps) {
   // Read here, so a busy agent redraws this list and not the whole window.
   const marks = useSessionMarks();
   const questions = useQuestions();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [entered] = useState(() => slidesIn && movesNow());
+  const listRef = useRef<HTMLElement>(null);
+  const { rows, glide } = useGlide(workspace.id, workspace.focused_pane_id);
+
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    return () => {
+      if (el?.parentElement) leaveCopy(el, "slide", el.parentElement);
+    };
+  }, []);
 
   return (
-    <section aria-label="Sessions" className="session-list">
+    <section ref={listRef} aria-label="Sessions" className="session-list" data-enter={entered || undefined}>
       <div className="session-list-head">
         <div className="min-w-0 flex-1">
           {renaming === workspace.id ? (
@@ -70,6 +116,8 @@ export function SessionList({
           <Plus size={16} aria-hidden="true" />
         </IconButton>
       </div>
+      <div ref={rows} className="session-rows">
+      <span ref={glide} className="session-glide" aria-hidden="true" />
       <ul>
         {workspace.panes.map((pane) => {
           const mark = markFor(pane, marks);
@@ -112,6 +160,7 @@ export function SessionList({
           );
         })}
       </ul>
+      </div>
       {menuAnchor && (
         <NewSessionMenu {...newMenu} anchor={menuAnchor} onClose={() => setMenuAnchor(null)} />
       )}
