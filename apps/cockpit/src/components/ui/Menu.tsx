@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useLeaveCopy } from "./useLeaveCopy";
 
 export interface MenuItem {
   label: string;
@@ -59,7 +60,8 @@ export function Menu({
   onClose,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [pos, setPos] = useState<{ x: number; y: number; origin?: string }>({ x: 0, y: 0 });
+  useLeaveCopy(ref);
   const [active, setActive] = useState(-1);
   const opener = useRef<HTMLElement | null>(null);
   const latest = useRef({ items, active, onClose });
@@ -70,20 +72,27 @@ export function Menu({
   const atY = isElement ? null : anchor.y;
 
   useLayoutEffect(() => {
-    const menu = ref.current?.getBoundingClientRect();
-    if (!menu) return;
+    const el = ref.current;
+    if (!el) return;
+    // The menu is still growing, so its drawn box is smaller than its place.
+    const box = el.getBoundingClientRect();
+    const width = el.offsetWidth || box.width;
+    const height = el.offsetHeight || box.height;
     const area = bounds?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0);
     let x = atX ?? 0;
     let y = atY ?? 0;
+    // Where it grows from: the pointer, or the middle of its button.
+    let from = { x, y };
     if (anchor instanceof HTMLElement) {
       const a = anchor.getBoundingClientRect();
-      x = side === "right" ? a.right + MARGIN : side === "below-end" ? a.right - menu.width : a.left;
+      x = side === "right" ? a.right + MARGIN : side === "below-end" ? a.right - width : a.left;
       y = side === "right" ? a.top : a.bottom + MARGIN;
+      from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
     }
-    setPos({
-      x: place(x, menu.width, area.left, area.right, window.innerWidth),
-      y: place(y, menu.height, area.top, area.bottom, window.innerHeight),
-    });
+    x = place(x, width, area.left, area.right, window.innerWidth);
+    y = place(y, height, area.top, area.bottom, window.innerHeight);
+    const inside = (at: number, size: number) => Math.max(0, Math.min(at, size));
+    setPos({ x, y, origin: `${inside(from.x - x, width)}px ${inside(from.y - y, height)}px` });
     // A menu whose items change keeps its place; only another anchor moves it.
   }, [anchor, atX, atY, side, bounds]);
 
@@ -257,7 +266,7 @@ export function Menu({
         ev.stopPropagation();
       }}
       className="ui-menu menu-enter"
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, transformOrigin: pos.origin }}
     >
       {children}
       {tiles > 0 && <div className="ui-menu-tiles">{items.slice(0, tiles).map(draw)}</div>}

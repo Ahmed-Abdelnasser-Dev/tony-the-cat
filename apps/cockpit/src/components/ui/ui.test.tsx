@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startMotion } from "../../lib/motion";
 import {
   Button,
   Dialog,
@@ -261,5 +262,105 @@ describe("tooltips", () => {
     hover(screen.getByRole("button"));
     expect(screen.queryByRole("tooltip")).toBeNull();
     vi.useRealTimers();
+  });
+});
+
+describe("motion", () => {
+  let stop: () => void;
+  beforeEach(() => {
+    stop = startMotion();
+  });
+  afterEach(() => {
+    stop();
+    document.querySelectorAll(".leaving").forEach((el) => el.remove());
+  });
+
+  const copies = () => document.querySelectorAll(".leaving.leave-gone");
+  const chosen = vi.fn();
+  const items: MenuEntry[] = [{ label: "One", onSelect: chosen }];
+
+  /** Every button is at `button`; a menu is 240 by 300. */
+  function boxes(button: DOMRect) {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.tagName === "BUTTON" ? button : new DOMRect(0, 0, 240, 300);
+    });
+  }
+
+  it("a menu grows from the pointer, also when it was pushed back from the edge", () => {
+    boxes(new DOMRect());
+    render(<Menu label="M" items={items} anchor={{ x: 100, y: 50 }} onClose={vi.fn()} />);
+    expect(screen.getByRole("menu").style.transformOrigin).toBe("0px 0px");
+    const x = innerWidth - 20;
+    const y = innerHeight - 30;
+    render(<Menu label="Edge" items={items} anchor={{ x, y }} onClose={vi.fn()} />);
+    const edge = screen.getByRole("menu", { name: "Edge" });
+    expect(edge.style.transformOrigin).toBe(
+      `${x - parseFloat(edge.style.left)}px ${y - parseFloat(edge.style.top)}px`
+    );
+  });
+
+  it.each([
+    ["under its button", new DOMRect(100, 20, 40, 30), "below" as const, "20px 0px"],
+    ["beside its button", new DOMRect(10, 100, 40, 30), "right" as const, "0px 15px"],
+    ["for a button at the window's edge", new DOMRect(innerWidth - 40, 20, 30, 30), "below" as const, "221px 0px"],
+  ])("a menu grows from the middle of its button: %s", (_, box, side, origin) => {
+    boxes(box);
+    const button = document.body.appendChild(document.createElement("button"));
+    render(<Menu label="M" items={items} anchor={button} side={side} onClose={vi.fn()} />);
+    expect(screen.getByRole("menu").style.transformOrigin).toBe(origin);
+    button.remove();
+  });
+
+  it("leaves one picture of a menu closed by the pointer, and runs the item at once", async () => {
+    const user = userEvent.setup();
+    render(<MenuDemo items={items} />);
+    await user.click(screen.getByText("Open"));
+    expect(copies()).toHaveLength(0);
+    fireEvent.pointerDown(screen.getByRole("menuitem"));
+    fireEvent.click(screen.getByRole("menuitem"));
+    expect(chosen).toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(copies()).toHaveLength(1);
+    expect(screen.getByText("Open")).toHaveFocus();
+  });
+
+  it("leaves none after Esc", async () => {
+    const user = userEvent.setup();
+    render(<MenuDemo items={items} />);
+    await user.click(screen.getByText("Open"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(copies()).toHaveLength(0);
+  });
+
+  it.each([
+    ["the pointer", 1],
+    ["Esc", 0],
+  ])("a window closed by %s leaves %i picture of it and its veil", async (by, count) => {
+    const user = userEvent.setup();
+    function Demo() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Dialog open={open} title="Settings" onClose={() => setOpen(false)}>
+          <p>Look</p>
+        </Dialog>
+      );
+    }
+    render(<Demo />);
+    if (by === "Esc") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(copies()).toHaveLength(count);
+    if (count) expect(copies()[0]).toHaveClass("ui-veil");
+  });
+
+  it("leaves no picture when a menu or window only opens in strict mode", () => {
+    render(
+      <StrictMode>
+        <Menu label="M" items={items} anchor={{ x: 1, y: 1 }} onClose={vi.fn()} />
+        <Dialog open title="Settings" onClose={vi.fn()} />
+      </StrictMode>
+    );
+    expect(copies()).toHaveLength(0);
   });
 });
