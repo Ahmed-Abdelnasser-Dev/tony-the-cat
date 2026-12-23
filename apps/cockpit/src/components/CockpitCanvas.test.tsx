@@ -915,6 +915,18 @@ describe("CockpitCanvas motion", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
+  it("stays static after release while the persisted echo settles, then moves again", () => {
+    const { change } = two();
+    vi.useFakeTimers();
+    fireEvent.pointerDown(screen.getByRole("separator"), { button: 0, clientX: 600, clientY: 200 });
+    fireEvent.pointerUp(window, { clientX: 600, clientY: 200 });
+    change({ layoutTree: columns(700) });
+    expect(animate).not.toHaveBeenCalled();
+    act(() => void vi.advanceTimersByTime(300));
+    change({ layoutTree: columns(800) });
+    expect(animate).toHaveBeenCalledTimes(1);
+  });
+
   it("does not move while the window is resized", () => {
     two();
     resize(1400, 900);
