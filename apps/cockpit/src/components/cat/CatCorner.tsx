@@ -1,12 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { X } from "lucide-react";
 import { markFor, noteSeen, useQuestions, useSessionMarks } from "../../lib/agentStatus";
 import { useCatInCorner } from "../../lib/catPlace";
-import { closeNews, useNews } from "../../lib/news";
+import { closeNews, useNews, type News } from "../../lib/news";
 import type { DesktopWorkspace } from "../../types";
 import { AGENT_BRAND } from "../BrandIcons";
 import { IconButton } from "../ui";
-import { Tony, type Mood } from "./Tony";
+import { catMood } from "./catMood";
+import { LiveCat, useActive } from "./LiveCat";
 
 interface Front {
   windowFocused: boolean;
@@ -26,7 +27,63 @@ export interface CatCornerProps extends Front {
   onGo: (workspaceId: string, paneId: string) => void;
 }
 
-const NEWS_MOOD: Record<"good" | "bad" | "note", Mood> = { good: "done", bad: "wrong", note: "looking" };
+const SLEEP_MS = 5 * 60_000;
+const WAKE_PX = 120;
+const ACTIVITY = ["keydown", "pointermove", "pointerdown", "wheel"] as const;
+
+/**
+ * Whether he has dozed off: no key or mouse in Tony for a while.
+ * A question, news or the mouse coming close to `box` wakes him.
+ * He stays awake while a question or news shows, and the while starts again when it ends.
+ */
+function useSleep(questions: readonly unknown[], news: News | null, box: RefObject<HTMLElement | null>): boolean {
+  const [asleep, setAsleep] = useState(false);
+  const last = useRef(Date.now());
+
+  useEffect(() => {
+    const note = () => {
+      last.current = Date.now();
+    };
+    const how = { capture: true, passive: true };
+    for (const kind of ACTIVITY) window.addEventListener(kind, note, how);
+    return () => {
+      for (const kind of ACTIVITY) window.removeEventListener(kind, note, how);
+    };
+  }, []);
+
+  const called = questions.length > 0 || news !== null;
+  useEffect(() => {
+    if (!called) return;
+    setAsleep(false);
+    return () => {
+      last.current = Date.now();
+    };
+  }, [called]);
+
+  useEffect(() => {
+    if (called) return;
+    if (asleep) {
+      const onMove = (e: PointerEvent) => {
+        const at = box.current?.getBoundingClientRect();
+        if (!at || Math.hypot(e.clientX - at.x - at.width / 2, e.clientY - at.y - at.height / 2) >= WAKE_PX) return;
+        last.current = Date.now();
+        setAsleep(false);
+      };
+      window.addEventListener("pointermove", onMove, { passive: true });
+      return () => window.removeEventListener("pointermove", onMove);
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      const left = last.current + SLEEP_MS - Date.now();
+      if (left <= 0) setAsleep(true);
+      else timer = setTimeout(check, left);
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [asleep, called, box]);
+
+  return asleep;
+}
 
 /** Tony's own place, under the projects. He says who needs you, and what just happened. */
 export function CatCorner({
@@ -41,6 +98,9 @@ export function CatCorner({
   const asked = useQuestions();
   const news = useNews();
   const here = useCatInCorner();
+  const active = useActive(windowFocused);
+  const box = useRef<HTMLDivElement>(null);
+  const asleep = useSleep(asked, news, box);
 
   useEffect(() => {
     for (const id of visiblePaneIds) {
@@ -62,10 +122,13 @@ export function CatCorner({
     .find((w) => w.id === activeWorkspaceId)
     ?.panes.some((p) => markFor(p, marks) === "failed");
 
-  let mood: Mood = "calm";
-  if (questions.length > 0) mood = "needs-you";
-  else if (news) mood = NEWS_MOOD[news.kind];
-  else if (failedHere) mood = "wrong";
+  const mood = catMood({
+    asks: questions.length > 0,
+    news: news?.kind ?? null,
+    failedHere: failedHere ?? false,
+    asleep,
+    working: workspaces.some((w) => w.panes.some((p) => markFor(p, marks) === "working")),
+  });
 
   const bubble = room && first !== undefined;
   // An error is never lost: without room it covers a page for as long as it is shown.
@@ -73,6 +136,7 @@ export function CatCorner({
 
   return (
     <div
+      ref={box}
       className="cat-corner"
       data-up={wide || undefined}
       data-cockpit-overlay={(wide && !room) || undefined}
@@ -80,7 +144,7 @@ export function CatCorner({
       <div className="sr-only" aria-live="polite">
         {first && `${who} has a question in ${first.workspace.name}`}
       </div>
-      {here && <Tony mood={mood} width={wide ? 104 : 76} paws={wide} />}
+      {here && <LiveCat mood={mood} width={wide ? 104 : 76} paws={wide} active={active} />}
       {news && (
         <div
           role={news.kind === "bad" ? "alert" : "status"}

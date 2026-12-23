@@ -69,7 +69,7 @@ it("says who asks and where, and goes there", async () => {
   expect(props.onGo).toHaveBeenCalledWith("ws-2", "b");
   say("b", { state: "working" });
   expect(bubble()).toBeNull();
-  expect(mood()).toBe("calm");
+  expect(mood()).toBe("working");
 });
 
 it("shows the oldest of several, and how many more", () => {
@@ -184,4 +184,103 @@ it("leaves his corner while a scene shows him, but still speaks", () => {
   say("b", asks("Run the tests?"));
   expect(document.querySelectorAll("[data-cat]")).toHaveLength(1);
   expect(bubble()).not.toBeNull();
+});
+
+const MINUTE = 60_000;
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+const mouse = (clientX: number) => fireEvent.pointerMove(window, { clientX, clientY: 0 });
+
+it("sleeps after 5 minutes without a key or the mouse, also while an agent works", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  say("b", { state: "working" });
+  pass(4 * MINUTE);
+  fireEvent.keyDown(document.body, { key: "a" });
+  pass(4 * MINUTE);
+  expect(mood()).toBe("working");
+  mouse(500);
+  pass(4 * MINUTE);
+  expect(mood()).toBe("working");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("counts the time in the background", () => {
+  vi.useFakeTimers();
+  const { rerender, props } = renderCorner();
+  rerender(<CatCorner {...props} windowFocused={false} />);
+  pass(5 * MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("is woken by the mouse coming close, not by other moves or keys", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  mouse(121);
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(mood()).toBe("asleep");
+  mouse(119);
+  expect(mood()).toBe("calm");
+  pass(5 * MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("is woken by a question, and stays awake after it", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  say("b", asks("Run the tests?"));
+  expect(mood()).toBe("needs-you");
+  say("b", { state: "working" });
+  expect(mood()).toBe("working");
+});
+
+it("is woken by news, and stays awake after it", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  act(() => tell("good", "Copied"));
+  expect(mood()).toBe("done");
+  pass(4000);
+  expect(mood()).toBe("calm");
+});
+
+it("is awake while any session in any project works", () => {
+  renderCorner();
+  say("c", { state: "working" });
+  expect(mood()).toBe("working");
+  say("c", null);
+  expect(mood()).toBe("calm");
+});
+
+it("does not doze off while a question waits, and starts counting when it is answered", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  say("b", asks("Run the tests?"));
+  pass(5 * MINUTE);
+  fireEvent.keyDown(document.body, { key: "y" });
+  say("b", { state: "working" });
+  expect(mood()).toBe("working");
+  say("b", asks("And now?"));
+  pass(6 * MINUTE);
+  say("b", null);
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("does not doze off while bad news shows, and starts counting when it is dismissed", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => tell("bad", "Disk full"));
+  pass(6 * MINUTE);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
 });
