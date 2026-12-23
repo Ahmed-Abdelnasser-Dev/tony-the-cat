@@ -290,7 +290,8 @@ function expandChord(c: Chord): Chord[] {
 }
 
 function sameChord(a: Chord, b: Chord): boolean {
-  if (a.ctrl !== b.ctrl || a.alt !== b.alt || a.shift !== b.shift || a.meta !== b.meta) return false;
+  const shift = a.shift === b.shift || (a.key === "+" && b.key === "+");
+  if (a.ctrl !== b.ctrl || a.alt !== b.alt || !shift || a.meta !== b.meta) return false;
   if (isAsciiLetter(a.key) || isAsciiLetter(b.key)) return a.key === b.key;
   return a.key === b.key || (a.code !== "" && a.code === b.code);
 }

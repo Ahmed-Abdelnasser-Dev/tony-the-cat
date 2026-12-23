@@ -1167,6 +1167,10 @@ export function WebpageView({
       }
 
       if (currentTabs.length === 1) {
+        const hadFocus =
+          focusedRef.current ||
+          (inputRef.current !== null &&
+            document.activeElement?.closest("[data-pane-id]") === inputRef.current.closest("[data-pane-id]"));
         // The session stays open, on the start page.
         void enqueueNative(() => api.browserHide?.(paneId, tabId, false));
         void enqueueNative(() => api.browserCloseTab?.(paneId, tabId));
@@ -1182,6 +1186,7 @@ export function WebpageView({
         setFindResult(null);
         setUrlInput("");
         persistPaneState(nextTabs, resetTab.id);
+        if (hadFocus) wantsKeyboardRef.current = true;
         return;
       }
 

@@ -1204,6 +1204,9 @@ fn tell_agent_status(app: &AppHandle, pane_id: &str) {
 
 /// The session in `pane_id` ended, was closed or went to sleep.
 pub(crate) fn forget_agent_status<R: tauri::Runtime>(app: &AppHandle<R>, pane_id: &str) {
+    if let Some(mem) = app.try_state::<memory::MemoryManager>() {
+        mem.note_agent_active(pane_id, false);
+    }
     let Some(state) = app.try_state::<AppState>() else { return };
     let had = state
         .agent_status

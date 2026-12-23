@@ -118,3 +118,19 @@ it("picks the most urgent mark", () => {
   }
   expect(store.mostUrgent([])).toBeNull();
 });
+
+it("forgets exit marks and statuses of closed panes while keeping open ones", () => {
+  exit("closed", 1);
+  exit("open", 2);
+  say("closed", { state: "blocked", message: "help?" });
+  expect(store.endedCode("closed")).toBe(1);
+  expect(store.endedCode("open")).toBe(2);
+
+  act(() => store.keepSessionMarks(["open"]));
+  expect(store.endedCode("closed")).toBeNull();
+  expect(store.endedCode("open")).toBe(2);
+  expect(store.useQuestions).toBeDefined();
+  const { result: marks } = renderHook(() => store.useSessionMarks());
+  expect(marks.current["closed"]).toBeUndefined();
+  expect(marks.current["open"]).toBe("failed");
+});

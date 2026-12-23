@@ -40,7 +40,7 @@ import { Settings } from "./components/dialogs/Settings";
 import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
-import { startAgentStatus } from "./lib/agentStatus";
+import { keepSessionMarks, startAgentStatus } from "./lib/agentStatus";
 import { changeTextSize, keepTextSizes } from "./lib/textSize";
 import { keepPages } from "./lib/pageLayer";
 import { TooltipHost } from "./components/ui";
@@ -853,6 +853,7 @@ export function App() {
     const open = snap.workspaces.flatMap((w) => w.panes.map((p) => p.id));
     keepTextSizes(open);
     keepPages(open);
+    keepSessionMarks(open);
   }, [snap]);
 
   const commitWorkspaceSwitcher = useCallback(

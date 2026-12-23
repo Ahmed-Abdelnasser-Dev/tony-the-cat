@@ -39,6 +39,11 @@ const SAYS: Record<Mood, string> = {
   wrong: ", something went wrong",
 };
 
+/** Spoken mood suffix for the cat's accessible name. */
+export function moodLabel(mood: Mood): string {
+  return SAYS[mood];
+}
+
 function Pair({ d, className, part }: { d: string; className: string; part?: string }) {
   return (
     <>

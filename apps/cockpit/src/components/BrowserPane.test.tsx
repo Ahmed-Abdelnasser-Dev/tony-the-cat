@@ -1192,6 +1192,7 @@ describe("BrowserPane", () => {
       expect(api.focusCockpit).toHaveBeenCalledTimes(1);
       await user.click(screen.getAllByRole("button", { name: /close tab/i })[0]);
       await waitFor(() => expect(api.focusCockpit).toHaveBeenCalledTimes(2));
+      expect(address()).toHaveFocus();
     });
   });
 });

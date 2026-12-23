@@ -847,4 +847,18 @@ describe("TerminalPane text size", () => {
     act(() => changeTextSize("up", 1));
     expect(inst.scrollCount).toBe(0);
   });
+
+  it("scrolls to the bottom only after the text size actually changed", async () => {
+    const inst = await started("only-on-change");
+    Object.assign(inst.buffer, { viewportY: 40, baseY: 40 });
+    expect(inst.scrollCount).toBe(0);
+    // Normal -> Normal is a no-op, so scrollToBottom is not called.
+    act(() => changeTextSize("only-on-change", 0));
+    expect(inst.scrollCount).toBe(0);
+    // Changing to 14 px calls fit before scrollToBottom.
+    act(() => changeTextSize("only-on-change", 1));
+    expect(inst.options.fontSize).toBe(14);
+    expect(fitSpy).toHaveBeenCalledTimes(1);
+    expect(inst.scrollCount).toBe(1);
+  });
 });

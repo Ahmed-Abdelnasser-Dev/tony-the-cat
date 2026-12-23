@@ -45,6 +45,27 @@ export function movesNow(): boolean {
   return !isStill() && !document.documentElement.hasAttribute("data-by-key");
 }
 
+function parseCssMs(value: string, fallback: number): number {
+  const trimmed = value.trim();
+  if (trimmed.endsWith("ms")) {
+    const n = Number.parseFloat(trimmed);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  }
+  if (trimmed.endsWith("s")) {
+    const n = Number.parseFloat(trimmed);
+    return Number.isFinite(n) && n >= 0 ? n * 1000 : fallback;
+  }
+  return fallback;
+}
+
+/** Reads `--t-move` and `--ease` from the root styles for Web Animations API calls. */
+export function moveTiming(): { duration: number; easing: string } {
+  const style = typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement) : null;
+  const duration = style ? parseCssMs(style.getPropertyValue("--t-move"), 200) : 200;
+  const easing = style?.getPropertyValue("--ease").trim() || "cubic-bezier(0.22, 1, 0.36, 1)";
+  return { duration, easing };
+}
+
 export function startMotion(): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (!MODIFIERS.has(e.key)) noteKey();

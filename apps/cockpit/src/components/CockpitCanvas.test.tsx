@@ -895,12 +895,42 @@ describe("CockpitCanvas motion", () => {
     // Only the one that grew.
     expect(animate).toHaveBeenCalledTimes(1);
     expect(animate.mock.contexts[0]).toBe(pane("p1"));
-    expect(animate.mock.calls[0][1]).toEqual({ duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    expect(animate.mock.calls[0][1]).toEqual({ duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
     change({ layoutTree: columns(700) });
     expect(cancel).not.toHaveBeenCalled();
     change({ layoutTree: columns(800) });
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(animate).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads --t-move and --ease from root styles for pane motion", () => {
+    document.documentElement.style.setProperty("--t-move", "150ms");
+    document.documentElement.style.setProperty("--ease", "cubic-bezier(0.1, 0.2, 0.3, 1)");
+    try {
+      const { change } = two();
+      change({ layoutTree: columns(700) });
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate.mock.calls[0][1]).toEqual({
+        duration: 150,
+        easing: "cubic-bezier(0.1, 0.2, 0.3, 1)",
+      });
+    } finally {
+      document.documentElement.style.removeProperty("--t-move");
+      document.documentElement.style.removeProperty("--ease");
+    }
+  });
+
+  it("does not animate on the first measurement of the canvas", () => {
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === "cockpit-viewport") return new DOMRect(0, 0, 900, 600);
+      return new DOMRect(0, 0, 1200, 800);
+    });
+    try {
+      two();
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("keeps a pane on its way in from bringing scrollbars", () => {
@@ -922,7 +952,11 @@ describe("CockpitCanvas motion", () => {
     fireEvent.pointerUp(window, { clientX: 600, clientY: 200 });
     change({ layoutTree: columns(700) });
     expect(animate).not.toHaveBeenCalled();
-    act(() => void vi.advanceTimersByTime(300));
+    // Still static late inside the 300 ms settle window.
+    act(() => void vi.advanceTimersByTime(250));
+    change({ layoutTree: columns(750) });
+    expect(animate).not.toHaveBeenCalled();
+    act(() => void vi.advanceTimersByTime(50));
     change({ layoutTree: columns(800) });
     expect(animate).toHaveBeenCalledTimes(1);
   });

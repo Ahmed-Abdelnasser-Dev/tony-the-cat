@@ -258,6 +258,32 @@ describe("renaming", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
     expect(screen.getByRole("textbox")).toHaveValue("x");
   });
+
+  it("keeps an in-progress rename open when switching to another app", async () => {
+    const user = userEvent.setup();
+    renderRail();
+    tile("tony-the-cat").focus();
+    await user.keyboard("{F2}");
+    const input = screen.getByRole("textbox", { name: "Project name" });
+    await user.clear(input);
+    await user.type(input, "new-name");
+    fireEvent(window, new Event("blur"));
+    expect(screen.getByRole("textbox", { name: "Project name" })).toHaveValue("new-name");
+  });
+});
+
+describe("duplicate names", () => {
+  it("distinguishes two workspaces with the same name using their parent folder", () => {
+    const dupes = [
+      { ...projects()[0], id: "ws-a", name: "app", root_dir: "/home/me/work/app" },
+      { ...projects()[1], id: "ws-b", name: "app", root_dir: "/home/me/personal/app" },
+    ];
+    renderRail({ workspaces: dupes, activeWorkspaceId: "ws-a" });
+    expect(tile("app (work)")).toBeInTheDocument();
+    expect(tile("app (personal)")).toBeInTheDocument();
+    expect(tile("app (work)")).toHaveTextContent("work");
+    expect(tile("app (personal)")).toHaveTextContent("personal");
+  });
 });
 
 describe("order", () => {

@@ -31,6 +31,8 @@ export interface MenuProps {
   bounds?: Element | null;
   /** Leaves the focus where it is, so a field or terminal behind it keeps its selection. */
   keepFocus?: boolean;
+  /** Stays open when the window loses focus (e.g. while renaming in another app). */
+  keepOnBlur?: boolean;
   /** Shown above the items. */
   children?: ReactNode;
   hint?: string;
@@ -56,6 +58,7 @@ export function Menu({
   side = "below",
   bounds,
   keepFocus = false,
+  keepOnBlur = false,
   children,
   hint,
   onClose,
@@ -75,35 +78,43 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // The menu is still growing, so its drawn box is smaller than its place.
-    const box = el.getBoundingClientRect();
-    const width = el.offsetWidth || box.width;
-    const height = el.offsetHeight || box.height;
-    const area = bounds?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0);
-    let x = atX ?? 0;
-    let y = atY ?? 0;
-    // Where it grows from: the pointer, or the middle of its button.
-    let from = { x, y };
-    if (anchor instanceof HTMLElement) {
-      const a = anchor.getBoundingClientRect();
-      x = side === "right" ? a.right + MARGIN : side === "below-end" ? a.right - width : a.left;
-      y = side === "right" ? a.top : a.bottom + MARGIN;
-      from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
-      if (side === "above") {
-        const top = Math.min(a.top, ...Array.from(anchor.children, (c) => c.getBoundingClientRect().top));
-        if (top - MARGIN - height >= MARGIN) {
-          y = top - MARGIN - height;
-          from.y = top;
-        } else if (y + height + MARGIN > window.innerHeight) {
-          x = a.right + MARGIN;
-          y = a.top;
+    const position = () => {
+      // The menu is still growing, so its drawn box is smaller than its place.
+      const box = el.getBoundingClientRect();
+      const width = el.offsetWidth || box.width;
+      const height = el.offsetHeight || box.height;
+      const area = bounds?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0);
+      let x = atX ?? 0;
+      let y = atY ?? 0;
+      // Where it grows from: the pointer, or the middle of its button.
+      let from = { x, y };
+      if (anchor instanceof HTMLElement) {
+        const a = anchor.getBoundingClientRect();
+        x = side === "right" ? a.right + MARGIN : side === "below-end" ? a.right - width : a.left;
+        y = side === "right" ? a.top : a.bottom + MARGIN;
+        from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+        if (side === "above") {
+          const top = Math.min(a.top, ...Array.from(anchor.children, (c) => c.getBoundingClientRect().top));
+          if (top - MARGIN - height >= MARGIN) {
+            y = top - MARGIN - height;
+            from.y = top;
+          } else if (y + height + MARGIN > window.innerHeight) {
+            x = a.right + MARGIN;
+            y = a.top;
+          }
         }
       }
-    }
-    x = place(x, width, area.left, area.right, window.innerWidth);
-    y = place(y, height, area.top, area.bottom, window.innerHeight);
-    const inside = (at: number, size: number) => Math.max(0, Math.min(at, size));
-    setPos({ x, y, origin: `${inside(from.x - x, width)}px ${inside(from.y - y, height)}px` });
+      x = place(x, width, area.left, area.right, window.innerWidth);
+      y = place(y, height, area.top, area.bottom, window.innerHeight);
+      const inside = (at: number, size: number) => Math.max(0, Math.min(at, size));
+      setPos({ x, y, origin: `${inside(from.x - x, width)}px ${inside(from.y - y, height)}px` });
+    };
+    position();
+    if (side !== "above" || !(anchor instanceof HTMLElement) || typeof MutationObserver === "undefined") return;
+    // Stay clear of elements that appear above the anchor while the menu is open (e.g. cat words).
+    const observer = new MutationObserver(position);
+    observer.observe(anchor, { childList: true });
+    return () => observer.disconnect();
     // A menu whose items change keeps its place; only another anchor moves it.
   }, [anchor, atX, atY, side, bounds]);
 
@@ -198,13 +209,13 @@ export function Menu({
     };
     window.addEventListener("mousedown", onMouseDown, true);
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", close);
+    if (!keepOnBlur) window.addEventListener("blur", close);
     window.addEventListener("resize", close);
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => {
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", close);
+      if (!keepOnBlur) window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
       window.removeEventListener("wheel", onWheel, true);
     };

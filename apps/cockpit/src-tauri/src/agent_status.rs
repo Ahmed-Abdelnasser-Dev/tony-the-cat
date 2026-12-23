@@ -11,6 +11,8 @@ pub const ANSWER: &[u8] = b"\x1b]7501;?;v=1\x07";
 pub const MAX_SIGNAL_BYTES: usize = 4096;
 /// A question is cut to this length.
 pub const MAX_MESSAGE_CHARS: usize = 200;
+/// A signal id is cut to this length.
+pub const MAX_ID_CHARS: usize = 128;
 /// Things one program can report side by side.
 const MAX_IDS: usize = 16;
 const START: &[u8] = b"\x1b]7501;";
@@ -163,23 +165,23 @@ fn apply(open: &mut Vec<(String, AgentStatus)>, body: &[u8]) {
         body.split(':')
             .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
     };
-    let id = field("id").unwrap_or_default();
+    let id: String = field("id").unwrap_or_default().chars().take(MAX_ID_CHARS).collect();
     let status = match field("state") {
         Some("working") => AgentStatus::Working,
         Some("blocked") => AgentStatus::Blocked { message: field("msg").and_then(readable) },
         Some("done") => AgentStatus::Done,
         Some("idle") => AgentStatus::Idle,
         Some("clear") => {
-            open.retain(|(open_id, _)| !id.is_empty() && open_id != id);
+            open.retain(|(open_id, _)| !id.is_empty() && open_id != &id);
             return;
         }
         _ => return,
     };
-    open.retain(|(open_id, _)| open_id != id);
+    open.retain(|(open_id, _)| open_id != &id);
     if open.len() == MAX_IDS {
         open.remove(0);
     }
-    open.push((id.to_string(), status));
+    open.push((id, status));
 }
 
 /// The question as one short line of plain text.
@@ -390,5 +392,18 @@ mod tests {
         assert!(b.forget("p"));
         assert!(!b.forget("p"));
         assert!(b.all().is_empty());
+    }
+
+    #[test]
+    fn long_signal_ids_are_capped_and_still_clear() {
+        let mut b = StatusBook::default();
+        let long_id = "x".repeat(500);
+        let working = format!("\x1b]7501;state=working:id={long_id}\x07");
+        let clear = format!("\x1b]7501;state=clear:id={long_id}\x07");
+        b.read("p", 1, working.as_bytes());
+        assert_eq!(b.panes["p"].open[0].0.chars().count(), MAX_ID_CHARS);
+        assert_eq!(b.status("p"), Some(Working));
+        b.read("p", 1, clear.as_bytes());
+        assert_eq!(b.status("p"), None);
     }
 }

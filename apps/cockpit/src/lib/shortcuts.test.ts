@@ -289,4 +289,13 @@ describe("text size keys", () => {
       })
     ).toEqual({ id: "text-smaller", slot: "everywhere" });
   });
+
+  it("reports a conflict when binding another action to Ctrl+Shift+Plus", () => {
+    expect(
+      findConflict(DEFAULT_SHORTCUTS, chord({ ctrl: true, shift: true, key: "+", code: "Equal" }), {
+        id: "usage",
+        slot: "everywhere",
+      })
+    ).toEqual({ id: "text-larger", slot: "everywhere" });
+  });
 });

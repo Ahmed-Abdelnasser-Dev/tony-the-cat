@@ -391,3 +391,25 @@ it.each([
   wake();
   expect(mood()).toBe("calm");
 });
+
+it("keeps an opened error open when clicking in the cat's menu, and returns focus on Escape", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  const openBtn = screen.getByRole("button", { name: /Disk full/ });
+  fireEvent.click(openBtn);
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+
+  // Clicking inside the cat's portaled menu does not fold the opened error.
+  fireEvent.contextMenu(cat());
+  const menuItem = screen.getByRole("menuitem", { name: "Pet him" });
+  fireEvent.pointerDown(menuItem);
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: "Escape" }); // closes menu first
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+
+  // Next Escape folds the error and returns focus to the Error button.
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Disk full/ })).toHaveFocus();
+});

@@ -53,6 +53,8 @@ export function useDialogFocus(
       // Settings is waiting for a new key, which may be Tab or an arrow; Esc cancels only that.
       if (isShortcutRecording()) return;
       if (e.key === "Escape") {
+        // A menu opened over the dialog closes first.
+        if (document.querySelector('[role="menu"]')) return;
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();

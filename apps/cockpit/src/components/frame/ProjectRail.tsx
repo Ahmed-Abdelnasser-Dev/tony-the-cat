@@ -35,6 +35,12 @@ export interface ProjectRailProps {
 
 const CARD_DELAY_MS = 350;
 
+/** The parent folder name of `rootDir`, used when two Workspaces share a name. */
+function parentFolder(rootDir: string): string | null {
+  const parts = rootDir.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 2] : null;
+}
+
 interface Opened {
   what: "menu" | "rename" | "add" | "card";
   id: string;
@@ -66,6 +72,8 @@ export function ProjectRail({
   const lastMarks = useRef(new Map<string, { mark: SessionMark; isNew: boolean }>());
 
   const ids = workspaces.map((w) => w.id);
+  const nameCounts = new Map<string, number>();
+  for (const ws of workspaces) nameCounts.set(ws.name, (nameCounts.get(ws.name) ?? 0) + 1);
   for (const id of lastMarks.current.keys()) if (!ids.includes(id)) lastMarks.current.delete(id);
   const subject = workspaces.find((w) => w.id === opened?.id);
 
@@ -109,6 +117,10 @@ export function ProjectRail({
           lastMarks.current.set(ws.id, seen);
           const mark = active ? null : own;
           const says = markName(mark)?.toLowerCase() ?? (asleep ? "asleep" : null);
+          const duplicate = (nameCounts.get(ws.name) ?? 0) > 1;
+          const hint = duplicate ? parentFolder(ws.root_dir) : null;
+          const labelName = hint ? `${ws.name} (${hint})` : ws.name;
+          const lines = hint ? [shortName(ws.name)[0], shortName(hint)[0]] : shortName(ws.name);
           const Icon = getWorkspaceIconComponent(ws.icon);
           const swatch = getWorkspaceColorSwatch(ws.color);
           const colors = swatch
@@ -145,10 +157,10 @@ export function ProjectRail({
                 disabled={pendingWorkspaceId === ws.id}
                 draggable={canMove}
                 aria-current={active || undefined}
-                aria-label={says ? `${ws.name}, ${says}` : ws.name}
+                aria-label={says ? `${labelName}, ${says}` : labelName}
                 data-asleep={asleep || undefined}
                 data-dragging={dragId === ws.id || undefined}
-                data-tip={listOpen ? undefined : ws.name}
+                data-tip={listOpen ? undefined : labelName}
                 className="rail-project"
                 style={colors}
                 onClick={() => {
@@ -214,8 +226,10 @@ export function ProjectRail({
                   )}
                 </span>
                 <span className="rail-name">
-                  {shortName(ws.name).map((line, i) => (
-                    <span key={i}>{line}</span>
+                  {lines.map((line, i) => (
+                    <span key={i} className={hint && i === 1 ? "text-[var(--color-faint)]" : undefined}>
+                      {line}
+                    </span>
                   ))}
                 </span>
               </button>
@@ -266,7 +280,14 @@ export function ProjectRail({
         />
       )}
       {opened?.what === "rename" && subject && (
-        <Menu label={`Rename ${subject.name}`} anchor={opened.anchor} side="right" items={[]} onClose={() => open(null)}>
+        <Menu
+          label={`Rename ${subject.name}`}
+          anchor={opened.anchor}
+          side="right"
+          keepOnBlur
+          items={[]}
+          onClose={() => open(null)}
+        >
           <RenameForm
             name={subject.name}
             onRename={async (name) => {
@@ -285,6 +306,7 @@ export function ProjectRail({
           workspace={subject}
           anchor={opened.anchor}
           asleep={asleepWorkspaceIds.has(subject.id)}
+          hint={(nameCounts.get(subject.name) ?? 0) > 1 ? parentFolder(subject.root_dir) : null}
         />
       )}
       <div className="sr-only" aria-live="polite">
@@ -298,10 +320,12 @@ function ProjectCard({
   workspace,
   anchor,
   asleep,
+  hint,
 }: {
   workspace: DesktopWorkspace;
   anchor: HTMLElement;
   asleep: boolean;
+  hint: string | null;
 }) {
   const marks = useSessionMarks();
   const box = anchor.getBoundingClientRect();
@@ -310,7 +334,7 @@ function ProjectCard({
     box.top < window.innerHeight / 2 ? { top: box.top } : { bottom: window.innerHeight - box.bottom };
   return createPortal(
     <div role="tooltip" className="project-card" style={{ left: box.right + 6, ...place }}>
-      <strong>{workspace.name}</strong>
+      <strong>{hint ? `${workspace.name} (${hint})` : workspace.name}</strong>
       {asleep ? (
         <p>Asleep. Click to wake it.</p>
       ) : (

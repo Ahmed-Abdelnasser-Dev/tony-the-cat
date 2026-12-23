@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TriangleAlert, X } from "lucide-react";
 import { markFor, noteSeen, useQuestions, useSessionMarks } from "../../lib/agentStatus";
 import { useCatInCorner } from "../../lib/catPlace";
@@ -101,19 +101,23 @@ function useSleep(
 function useOpened(error: News | null, room: boolean, box: RefObject<HTMLElement | null>) {
   /** The error that was opened, so the next one starts small, and whether a key did it. */
   const [opened, setOpened] = useState<{ error: News; byKey: boolean } | null>(null);
+  const returnFocus = useRef(false);
   const isOpened = !room && error !== null && opened?.error === error;
 
   useEffect(() => {
     if (room) return setOpened(null);
     if (!isOpened) return;
     const onPress = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpened(null);
+      const target = e.target as Element | null;
+      if (box.current?.contains(target) || target?.closest?.('[role="menu"]')) return;
+      setOpened(null);
     };
     const onKey = (e: KeyboardEvent) => {
       // A menu or dialog over it closes first.
       if (e.key !== "Escape" || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      returnFocus.current = true;
       setOpened(null);
     };
     window.addEventListener("pointerdown", onPress, true);
@@ -123,6 +127,12 @@ function useOpened(error: News | null, room: boolean, box: RefObject<HTMLElement
       window.removeEventListener("keydown", onKey, true);
     };
   }, [room, isOpened, box]);
+
+  useLayoutEffect(() => {
+    if (isOpened || !returnFocus.current) return;
+    returnFocus.current = false;
+    box.current?.querySelector<HTMLElement>(".cat-news-open")?.focus({ preventScroll: true });
+  }, [isOpened, box]);
 
   return {
     isOpened,

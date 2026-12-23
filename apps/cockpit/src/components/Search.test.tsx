@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { noteEnded, noteStarted } from "../lib/agentStatus";
@@ -83,5 +83,17 @@ describe("Search", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     view.rerender(<Search open {...props} onClose={onClose} />);
     expect(screen.getByRole("combobox")).toHaveValue("");
+  });
+
+  it("Escape closes the cat's menu first without closing an empty Search", async () => {
+    const { user, input, onClose } = start();
+    await user.type(input, "zebra");
+    const cat = screen.getByRole("button", { name: "Pet Tony" });
+    fireEvent.contextMenu(cat);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

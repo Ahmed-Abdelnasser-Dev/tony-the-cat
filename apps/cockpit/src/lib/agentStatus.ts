@@ -109,6 +109,33 @@ export function noteStarted(paneId: string) {
   if (ended.delete(paneId)) update(paneId);
 }
 
+/** Forgets marks and exit codes of every Pane that is no longer open. */
+export function keepSessionMarks(openPaneIds: readonly string[]) {
+  const open = new Set(openPaneIds);
+  const gone = new Set<string>();
+  for (const id of ended.keys()) if (!open.has(id)) gone.add(id);
+  for (const id of statuses.keys()) if (!open.has(id)) gone.add(id);
+  for (const id of seen) if (!open.has(id)) gone.add(id);
+  for (const id of asking.keys()) if (!open.has(id)) gone.add(id);
+  if (gone.size === 0) return;
+  for (const id of gone) {
+    ended.delete(id);
+    statuses.delete(id);
+    seen.delete(id);
+    asking.delete(id);
+    if (id in marks) {
+      const { [id]: _, ...rest } = marks;
+      marks = rest;
+    }
+  }
+  const list = [...asking].map(([id, message]) => ({ paneId: id, message }));
+  const same =
+    list.length === questions.length &&
+    list.every((q, i) => q.paneId === questions[i].paneId && q.message === questions[i].message);
+  if (!same) questions = list;
+  for (const listener of [...listeners]) listener();
+}
+
 export function endedCode(paneId: string): number | null {
   return ended.get(paneId) ?? null;
 }

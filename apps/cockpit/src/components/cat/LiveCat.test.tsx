@@ -434,3 +434,35 @@ it.each([
   open();
   expect([menu().style.left, menu().style.top]).toEqual(["8px", "384px"]);
 });
+
+it("describes the cat's mood for screen readers when not calm", () => {
+  const { to } = cat("calm");
+  expect(button()).not.toHaveAttribute("aria-describedby");
+  to("asleep");
+  expect(button()).toHaveAccessibleDescription("Tony, asleep");
+  to("working");
+  expect(button()).toHaveAccessibleDescription("Tony, awake");
+  to("wrong");
+  expect(button()).toHaveAccessibleDescription("Tony, something went wrong");
+});
+
+it("moves an open cat menu up when he finishes eating and says Purr", async () => {
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this.matches(".cat-puff")) return new DOMRect(20, 470, 50, 22);
+    if (this.matches("[role=menu]")) return new DOMRect(0, 0, 240, 80);
+    return new DOMRect(8, 500, 76, 36);
+  });
+  cat("calm");
+  treat();
+  wait(520);
+  expect(doing()).toBe("eat");
+  fireEvent.contextMenu(button(), { clientX: 40, clientY: 520 });
+  const menu = () => screen.getByRole("menu");
+  expect(menu().style.top).toBe("414px");
+  wait(1300);
+  expect(said()).toBe("Purr…");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(menu().style.top).toBe("384px");
+});

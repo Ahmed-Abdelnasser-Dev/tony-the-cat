@@ -20,7 +20,7 @@ import {
 import { shortcutLabel } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { useMark } from "../lib/agentStatus";
-import { leaveCopy, movesNow } from "../lib/motion";
+import { leaveCopy, movesNow, moveTiming } from "../lib/motion";
 import { paneMove } from "../lib/paneMotion";
 import { TEXT_MAX, TEXT_MIN, TEXT_NORMAL, changeTextSize, useTextSize } from "../lib/textSize";
 import { IconButton, StatusMark } from "./ui";
@@ -829,7 +829,7 @@ function usePaneMotion(
     if (!from || !box || quiet || !movesNow()) return;
     const frames = paneMove(from, box);
     if (frames) {
-      playing.current = ref.current?.animate?.(frames, { duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+      playing.current = ref.current?.animate?.(frames, moveTiming());
     }
   }, [box?.x, box?.y, box?.width, box?.height]);
 
