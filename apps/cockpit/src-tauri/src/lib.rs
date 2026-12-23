@@ -1591,6 +1591,7 @@ pub fn run() {
             rename_path,
             file_watch::watch_path,
             file_watch::unwatch_path,
+            file_watch::check_watches,
             start_file_job,
             cancel_file_job,
             read_binary_file,

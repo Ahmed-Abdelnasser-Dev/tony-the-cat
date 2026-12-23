@@ -113,6 +113,8 @@ export function FileExplorerView({
   const listedRef = useRef<string | null>(null);
   /** The row with the keyboard over a listing that was not asked for. */
   const heldRowRef = useRef<string | null>(null);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   const onRemovedRef = useRef<(dir: string, now: string) => void>(() => {});
   const load = useCallback(
     /** `quiet`: the folder changed on disk, so it is listed again without a word. */
@@ -124,7 +126,8 @@ export function FileExplorerView({
         const list = await api.listDirEntries(dir, includeHidden);
         if (!isLatest()) return;
         const row = document.activeElement?.closest<HTMLElement>(".explorer-row");
-        if (quiet && row && rootRef.current?.contains(row)) {
+        const changes = !sameEntries(entriesRef.current, list);
+        if (quiet && changes && row && rootRef.current?.contains(row)) {
           // A row that moves or goes drops the keyboard. The list holds it when the file is gone.
           if (list.some((item) => item.path === row.title)) heldRowRef.current = row.title;
           else rootRef.current.focus();
@@ -170,10 +173,14 @@ export function FileExplorerView({
   // A name being typed over a row would lose the keyboard if the row moved, so this waits for it.
   const staleRef = useRef(false);
   const renaming = inlineAction?.kind === "rename";
-  useWatchedPath(currentDir, () => {
-    if (!renaming) return load(currentDir, hidden, true);
-    staleRef.current = true;
-  });
+  useWatchedPath(
+    currentDir,
+    () => {
+      if (!renaming) return load(currentDir, hidden, true);
+      staleRef.current = true;
+    },
+    { catchUp: true },
+  );
   useEffect(() => {
     if (renaming || !staleRef.current) return;
     staleRef.current = false;

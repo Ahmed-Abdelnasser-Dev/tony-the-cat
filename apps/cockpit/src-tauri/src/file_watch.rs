@@ -26,6 +26,8 @@ struct Folder {
     /// The paths asked for that need this folder, each with the one file it is about, or none for
     /// everything in the folder.
     watchers: Vec<(String, Option<PathBuf>)>,
+    /// Which folder is watched: another may have taken its path.
+    identity: Option<Identity>,
     /// Not live: it is not there, and is looked for.
     live: bool,
     changed: HashSet<String>,
@@ -62,6 +64,10 @@ struct State {
     /// How often each path was asked for, and in which folders that is watched.
     asked: HashMap<String, (usize, Vec<PathBuf>)>,
     folders: HashMap<PathBuf, Folder>,
+    /// Folders a clear gave up, still to be unwatched.
+    dropped: Vec<PathBuf>,
+    /// Counts the clears: what was asked before one is not kept.
+    clears: u64,
     closed: bool,
 }
 
@@ -74,6 +80,38 @@ struct Shared {
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn live(&self, folder: &Path, identity: Option<Identity>) {
+        if let Some(folder) = self.state().folders.get_mut(folder) {
+            folder.live = true;
+            folder.identity = identity;
+        }
+    }
+
+    /// Gives up the folders that are no longer where they were watched. Renaming or removing a
+    /// parent folder says nothing to the watch of a folder inside it.
+    fn verify(&self) {
+        let live: Vec<(PathBuf, Option<Identity>)> = {
+            let state = self.state();
+            let live = state.folders.iter().filter(|(_, f)| f.live);
+            live.map(|(name, f)| (name.clone(), f.identity)).collect()
+        };
+        let gone: Vec<_> =
+            live.into_iter().filter(|(name, known)| identity(name) != *known).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let mut state = self.state();
+        for (name, known) in gone {
+            let folder = state.folders.get_mut(&name).filter(|f| f.live && f.identity == known);
+            if let Some(folder) = folder {
+                folder.live = false;
+                folder.mark(None, now);
+            }
+        }
+        self.wake.notify_one();
     }
 
     fn heard(&self, event: &notify::Result<Event>) {
@@ -148,9 +186,18 @@ impl FileWatches {
     /// Watches `path`, once more if it is watched already. `Ok(false)`: it is not there yet and
     /// is looked for. An error: it is not watched, and there is nothing to unwatch.
     pub fn watch(&self, path: &str) -> Result<bool, String> {
+        let (clears, known) = {
+            let state = self.shared.state();
+            (state.clears, state.asked.contains_key(path))
+        };
+        // Looked at before the lock: the file system may be slow to answer.
+        let found = (!known).then(|| targets(Path::new(path)));
         let mut watcher = hold(&self.watcher);
         let native = watcher.as_mut().ok_or("Folders cannot be watched")?;
         let mut state = self.shared.state();
+        if state.clears != clears {
+            return Err("The window was reloaded".into());
+        }
         if let Some((count, folders)) = state.asked.get_mut(path) {
             *count += 1;
             let folders = folders.clone();
@@ -158,8 +205,12 @@ impl FileWatches {
         }
         drop(state);
 
-        let targets = targets(Path::new(path));
+        let targets = found.unwrap_or_else(|| targets(Path::new(path)));
         state = self.shared.state();
+        // A clear while the file system was asked.
+        if state.clears != clears {
+            return Err("The window was reloaded".into());
+        }
         let new: Vec<PathBuf> = targets
             .iter()
             .map(|(folder, _)| folder)
@@ -177,12 +228,9 @@ impl FileWatches {
         drop(state);
 
         for folder in &new {
+            let identity = identity(folder);
             match native.watch(folder, RecursiveMode::NonRecursive) {
-                Ok(()) => {
-                    if let Some(folder) = self.shared.state().folders.get_mut(folder) {
-                        folder.live = true;
-                    }
-                }
+                Ok(()) => self.shared.live(folder, identity),
                 Err(e) if folder.is_dir() => {
                     forget(native, &self.shared, path);
                     return Err(e.to_string());
@@ -208,19 +256,20 @@ impl FileWatches {
         forget(native, &self.shared, path);
     }
 
-    /// Drops every watch, for a window that starts over.
+    /// Looks whether the watched folders are still where they were.
+    pub fn check(&self) {
+        self.shared.verify();
+    }
+
+    /// Drops every watch, for a window that starts over. It waits for no file system call: the
+    /// reporting thread unwatches the folders.
     pub fn clear(&self) {
-        let mut watcher = hold(&self.watcher);
-        let folders: Vec<PathBuf> = {
-            let mut state = self.shared.state();
-            state.asked.clear();
-            state.folders.drain().map(|(folder, _)| folder).collect()
-        };
-        if let Some(native) = watcher.as_mut() {
-            for folder in folders {
-                let _ = native.unwatch(&folder);
-            }
-        }
+        let mut state = self.shared.state();
+        state.clears += 1;
+        state.asked.clear();
+        let folders: Vec<PathBuf> = state.folders.drain().map(|(folder, _)| folder).collect();
+        state.dropped.extend(folders);
+        self.shared.wake.notify_one();
     }
 }
 
@@ -228,6 +277,23 @@ impl Drop for FileWatches {
     fn drop(&mut self) {
         self.shared.state().closed = true;
         self.shared.wake.notify_one();
+    }
+}
+
+/// What tells a folder from another one at the same path; none if there is no folder.
+type Identity = (u64, u64);
+
+fn identity(folder: &Path) -> Option<Identity> {
+    let meta = std::fs::metadata(folder).ok().filter(std::fs::Metadata::is_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Some((0, 0))
     }
 }
 
@@ -284,6 +350,11 @@ fn report(shared: &Shared, watcher: &Native, emit: &dyn Fn(Vec<String>)) {
         let next = state.folders.values().filter_map(Folder::due).chain(lost.then_some(retry)).min();
         state = match next {
             _ if state.closed => return,
+            _ if !state.dropped.is_empty() => {
+                drop(state);
+                unwatch_dropped(shared, watcher);
+                continue;
+            }
             None => shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner),
             Some(at) => {
                 let wait = at.saturating_duration_since(Instant::now());
@@ -291,6 +362,12 @@ fn report(shared: &Shared, watcher: &Native, emit: &dyn Fn(Vec<String>)) {
             }
         };
         let now = Instant::now();
+        // With any change, look whether the other folders are still there.
+        if state.folders.values().any(|f| f.due().is_some_and(|due| due <= now)) {
+            drop(state);
+            shared.verify();
+            state = shared.state();
+        }
         let mut paths = HashSet::new();
         for folder in state.folders.values_mut() {
             if folder.due().is_some_and(|due| due <= now) {
@@ -311,6 +388,20 @@ fn report(shared: &Shared, watcher: &Native, emit: &dyn Fn(Vec<String>)) {
     }
 }
 
+fn unwatch_dropped(shared: &Shared, watcher: &Native) {
+    let mut watcher = hold(watcher);
+    let mut state = shared.state();
+    let mut dropped = std::mem::take(&mut state.dropped);
+    // Some may have been asked for again since.
+    dropped.retain(|folder| !state.folders.contains_key(folder));
+    drop(state);
+    if let Some(native) = watcher.as_mut() {
+        for folder in dropped {
+            let _ = native.unwatch(&folder);
+        }
+    }
+}
+
 fn look_for_lost(shared: &Shared, watcher: &Native) {
     let mut watcher = hold(watcher);
     let Some(native) = watcher.as_mut() else { return };
@@ -321,11 +412,12 @@ fn look_for_lost(shared: &Shared, watcher: &Native) {
     for name in lost.iter().filter(|name| name.is_dir()) {
         // A renamed folder is still watched where it went.
         let _ = native.unwatch(name);
-        if native.watch(name, RecursiveMode::NonRecursive).is_ok()
-            && let Some(folder) = shared.state().folders.get_mut(name)
-        {
-            folder.live = true;
-            folder.mark(None, Instant::now());
+        let identity = identity(name);
+        if native.watch(name, RecursiveMode::NonRecursive).is_ok() {
+            shared.live(name, identity);
+            if let Some(folder) = shared.state().folders.get_mut(name) {
+                folder.mark(None, Instant::now());
+            }
         }
     }
 }
@@ -338,4 +430,42 @@ pub fn watch_path(path: String, watches: tauri::State<'_, FileWatches>) -> Resul
 #[tauri::command(async)]
 pub fn unwatch_path(path: String, watches: tauri::State<'_, FileWatches>) {
     watches.unwatch(&path);
+}
+
+#[tauri::command(async)]
+pub fn check_watches(watches: tauri::State<'_, FileWatches>) {
+    watches.check();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn a_clear_does_not_wait_for_a_watch_that_is_being_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let watches = Arc::new(FileWatches::new(|_| {}));
+        let busy = hold(&watches.watcher);
+        let (done, cleared) = channel();
+        let asking = {
+            let (watches, path) = (Arc::clone(&watches), path.clone());
+            std::thread::spawn(move || watches.watch(&path))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        let clearing = Arc::clone(&watches);
+        std::thread::spawn(move || {
+            clearing.clear();
+            let _ = done.send(());
+        });
+
+        assert!(cleared.recv_timeout(Duration::from_secs(1)).is_ok());
+
+        drop(busy);
+        // What was asked before the clear is not kept: nothing would ever unwatch it.
+        assert!(asking.join().unwrap().is_err());
+        assert!(watches.shared.state().folders.is_empty());
+    }
 }

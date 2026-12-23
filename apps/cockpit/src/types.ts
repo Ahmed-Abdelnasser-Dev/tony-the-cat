@@ -590,6 +590,8 @@ export const api = {
   /** `false`: the path is not there yet. An error: it is not watched. Used by `lib/fileWatch`. */
   watchPath: (path: string) => invoke<boolean>("watch_path", { path }),
   unwatchPath: (path: string) => invoke<void>("unwatch_path", { path }),
+  /** Looks whether the watched folders are still where they were. */
+  checkWatches: () => invoke<void>("check_watches"),
   onPathsChanged: (handler: (payload: { paths: string[] }) => void): Promise<UnlistenFn> =>
     listen<{ paths: string[] }>("paths-changed", (event) => handler(event.payload)),
   onFileJob: (handler: (event: FileJobEvent) => void): Promise<UnlistenFn> =>

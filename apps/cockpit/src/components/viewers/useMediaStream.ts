@@ -2,19 +2,41 @@ import { useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { recallPosition, rememberPosition } from "../../lib/mediaPositions";
 import { api } from "../../types";
 
+/** How long a changed file must stay as it is before it is opened again. */
+const QUIET_MS = 1000;
+
 /**
  * Streams an audio or video file to a media element. It goes on where the file was, and tells the
  * memory manager while it plays, so the Pane is not put to sleep.
  */
-export function useMediaStream(paneId: string, filePath: string, playError: string, version: number) {
+export function useMediaStream(
+  paneId: string,
+  filePath: string,
+  playError: string,
+  version: number,
+  onRead?: (version: number) => void,
+) {
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const playing = useRef(false);
-  // A new version is opened only while nothing plays: it would stop the sound.
+  // A new version is opened only while nothing plays, which it would stop, and only once the
+  // file is left alone: a file still being written would be opened over and over.
   const [shown, setShown] = useState(version);
+  const latest = useRef(version);
+  latest.current = version;
   useEffect(() => {
-    if (!playing.current) setShown(version);
+    // Heard. Opening it waits, and must not hold back the next report.
+    onRead?.(version);
+    const timer = setTimeout(() => {
+      if (!playing.current) setShown(version);
+    }, QUIET_MS);
+    return () => clearTimeout(timer);
   }, [version]);
+  /** What changed while it played, such as the file going away, shows once it stops. */
+  const stopped = () => {
+    report(false);
+    setShown(latest.current);
+  };
 
   const report = (now: boolean) => {
     if (playing.current === now) return;
@@ -53,10 +75,10 @@ export function useMediaStream(paneId: string, filePath: string, playError: stri
   type Media = SyntheticEvent<HTMLMediaElement>;
   const events = {
     onPlay: () => report(true),
-    onPause: () => report(false),
-    onEnded: () => report(false),
+    onPause: stopped,
+    onEnded: stopped,
     onError: () => {
-      report(false);
+      stopped();
       setError(playError);
     },
     onLoadedMetadata: (e: Media) => {

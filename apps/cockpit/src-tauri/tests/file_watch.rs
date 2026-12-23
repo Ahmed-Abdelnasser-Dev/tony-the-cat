@@ -193,3 +193,46 @@ fn clearing_stops_every_watch() {
 
     quiet(&rx);
 }
+
+#[test]
+fn a_folder_whose_parent_was_renamed_is_found_out_on_a_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("parent");
+    let out = parent.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let (watches, rx) = watches();
+    watches.watch(&text(&out)).unwrap();
+
+    fs::rename(&parent, dir.path().join("moved")).unwrap();
+    quiet(&rx);
+    watches.check();
+    assert_eq!(next(&rx), vec![text(&out)]);
+
+    // And followed again once something is there.
+    fs::create_dir_all(&out).unwrap();
+    assert_eq!(next(&rx), vec![text(&out)]);
+    fs::write(out.join("a"), "x").unwrap();
+    assert_eq!(next(&rx), vec![text(&out)]);
+}
+
+#[test]
+fn any_change_also_finds_out_a_folder_that_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("parent");
+    let out = parent.join("out");
+    let other = dir.path().join("other");
+    fs::create_dir_all(&out).unwrap();
+    fs::create_dir(&other).unwrap();
+    let (watches, rx) = watches();
+    watches.watch(&text(&out)).unwrap();
+    watches.watch(&text(&other)).unwrap();
+
+    fs::rename(&parent, dir.path().join("moved")).unwrap();
+    fs::write(other.join("a"), "x").unwrap();
+
+    let mut seen = next(&rx);
+    if !seen.contains(&text(&out)) {
+        seen.extend(next(&rx));
+    }
+    assert!(seen.contains(&text(&out)), "got {seen:?}");
+}

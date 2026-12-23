@@ -7,6 +7,7 @@ import {
 } from "react";
 import { ExternalLink, Grid2x2, ZoomIn, ZoomOut } from "lucide-react";
 import { imageMime } from "../../lib/fileKind";
+import { readingAgain } from "../../lib/fileWatch";
 import { formatBytes } from "../../lib/formatBytes";
 import { tell } from "../../lib/news";
 import { basename } from "../../lib/paths";
@@ -21,7 +22,16 @@ const ZOOM_STEP = 1.25;
 
 type Anchor = { x: number; y: number; fx: number; fy: number };
 
-export default function ImageViewer({ filePath, version = 0 }: { filePath: string; version?: number }) {
+export default function ImageViewer({
+  filePath,
+  version = 0,
+  onRead,
+}: {
+  filePath: string;
+  version?: number;
+  /** Told once this version is shown, or cannot be. */
+  onRead?: (version: number) => void;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
@@ -37,8 +47,7 @@ export default function ImageViewer({ filePath, version = 0 }: { filePath: strin
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .readBinaryFile(filePath)
+    readingAgain(version > 0, () => api.readBinaryFile(filePath))
       .then((bytes) => {
         if (cancelled) return;
         setUrl(URL.createObjectURL(new Blob([bytes], { type: imageMime(filePath) })));
@@ -47,6 +56,9 @@ export default function ImageViewer({ filePath, version = 0 }: { filePath: strin
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) onRead?.(version);
       });
     return () => {
       cancelled = true;

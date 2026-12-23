@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { strFromU8, unzipSync } from "fflate";
 import { imageMime } from "../../lib/fileKind";
+import { readingAgain } from "../../lib/fileWatch";
 import { recallView, rememberView } from "../../lib/mediaPositions";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
@@ -89,11 +90,14 @@ export default function PptxViewer({
   paneId,
   filePath,
   version = 0,
+  onRead,
 }: {
   /** The Pane whose slide is remembered. */
   paneId?: string;
   filePath: string;
   version?: number;
+  /** Told once this version is shown, or cannot be. */
+  onRead?: (version: number) => void;
 }) {
   const [file, setFile] = useState<{ bytes: Uint8Array; slides: SlideData[] } | null>(null);
   const [activeIdx, setActiveIdx] = useState(() => recallView<number>(paneId, filePath) ?? 0);
@@ -110,34 +114,40 @@ export default function PptxViewer({
   useEffect(() => {
     let cancelled = false;
 
-    api
-      .readBinaryFile(filePath)
-      .then((bytes) => {
+    const read = async () => {
+      const bytes = await api.readBinaryFile(filePath);
+      let total = 0;
+      const archive = unzipSync(bytes, {
+        filter: (part) => {
+          if (!TEXT_PARTS.test(part.name) || part.originalSize > MAX_PART_BYTES) return false;
+          total += part.originalSize;
+          return total <= MAX_TOTAL_BYTES;
+        },
+      });
+      if (total > MAX_TOTAL_BYTES) throw new Error("Presentation text exceeds 100 MB limit");
+      const parsed: SlideData[] = slideNames(archive).map((name, at) => {
+        const rels = archive[name.replace(/([^/]+)$/, "_rels/$1.rels")];
+        return {
+          number: at + 1,
+          paragraphs: extractSlideParagraphs(strFromU8(archive[name])),
+          media: rels ? extractSlideMediaPaths(strFromU8(rels)) : [],
+        };
+      });
+      return { bytes, slides: parsed };
+    };
+    readingAgain(version > 0, read)
+      .then((next) => {
         if (cancelled) return;
-        let total = 0;
-        const archive = unzipSync(bytes, {
-          filter: (part) => {
-            if (!TEXT_PARTS.test(part.name) || part.originalSize > MAX_PART_BYTES) return false;
-            total += part.originalSize;
-            return total <= MAX_TOTAL_BYTES;
-          },
-        });
-        if (total > MAX_TOTAL_BYTES) throw new Error("Presentation text exceeds 100 MB limit");
-        const parsed: SlideData[] = slideNames(archive).map((name, at) => {
-          const rels = archive[name.replace(/([^/]+)$/, "_rels/$1.rels")];
-          return {
-            number: at + 1,
-            paragraphs: extractSlideParagraphs(strFromU8(archive[name])),
-            media: rels ? extractSlideMediaPaths(strFromU8(rels)) : [],
-          };
-        });
         // The file stays packed; pictures come out of it a slide at a time.
-        setFile({ bytes, slides: parsed });
-        setActiveIdx((i) => Math.max(0, Math.min(i, parsed.length - 1)));
+        setFile(next);
+        setActiveIdx((i) => Math.max(0, Math.min(i, next.slides.length - 1)));
         setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) onRead?.(version);
       });
 
     return () => {

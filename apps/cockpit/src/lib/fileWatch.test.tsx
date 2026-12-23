@@ -5,7 +5,7 @@ import { resetFileWatch, useWatchedPath } from "./fileWatch";
 
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
-  return { ...mod, api: { ...mod.api, watchPath: vi.fn(), unwatchPath: vi.fn(), onPathsChanged: vi.fn() } };
+  return { ...mod, api: { ...mod.api, watchPath: vi.fn(), unwatchPath: vi.fn(), onPathsChanged: vi.fn(), checkWatches: vi.fn() } };
 });
 
 let emit: (paths: string[]) => void;
@@ -15,6 +15,7 @@ beforeEach(() => {
   resetFileWatch();
   vi.mocked(api.watchPath).mockResolvedValue(true);
   vi.mocked(api.unwatchPath).mockResolvedValue(undefined);
+  vi.mocked(api.checkWatches).mockResolvedValue(undefined);
   vi.mocked(api.onPathsChanged).mockImplementation(async (handler) => {
     emit = (paths) => handler({ paths });
     return () => {};
@@ -78,6 +79,12 @@ describe("useWatchedPath", () => {
     });
     hook.unmount();
     await waitFor(() => expect(api.unwatchPath).toHaveBeenCalledWith("/a"));
+  });
+
+  it("has the watched folders looked for when the window gets the focus", async () => {
+    await watching("/a", vi.fn());
+    window.dispatchEvent(new Event("focus"));
+    expect(api.checkWatches).toHaveBeenCalledTimes(1);
   });
 
   it("runs one look at a time, rests as long as looking takes, and then looks once more", async () => {

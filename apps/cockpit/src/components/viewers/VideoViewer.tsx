@@ -10,16 +10,20 @@ export default function VideoViewer({
   paneId,
   filePath,
   version = 0,
+  onRead,
 }: {
   paneId: string;
   filePath: string;
   version?: number;
+  /** Told that this version was heard of. */
+  onRead?: (version: number) => void;
 }) {
   const { url, error, events } = useMediaStream(
     paneId,
     filePath,
     "Could not decode or stream this video in the built-in player.",
-    version
+    version,
+    onRead
   );
 
   if (error) {

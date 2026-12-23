@@ -35,7 +35,7 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
   const [editMode, setEditMode] = useState(false);
   // The editor watches its own file.
   const editable = !filePath || kind === "text" || kind === "svg" || kind === "csv" || kind === "markdown";
-  const version = useFileVersion(editable || kind === "binary" ? null : filePath);
+  const { version, read, ready } = useFileVersion(editable || kind === "binary" ? null : filePath);
 
   useEffect(() => {
     setEditMode(false);
@@ -72,9 +72,11 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
   }
 
   // Another file starts a viewer afresh; a new version of the same one is read in place.
-  const viewed = { filePath: filePath!, version };
+  const viewed = { filePath: filePath!, version, onRead: read };
+  const loading = <div className="pane-empty">Loading preview...</div>;
+  if (!ready) return loading;
   return (
-    <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
+    <Suspense fallback={loading}>
       {kind === "image" && <ImageViewer key={filePath} {...viewed} />}
       {kind === "video" && <VideoViewer key={filePath} {...viewed} paneId={paneId} />}
       {kind === "audio" && <AudioViewer key={filePath} {...viewed} paneId={paneId} />}

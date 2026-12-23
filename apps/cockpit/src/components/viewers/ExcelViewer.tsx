@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
+import { readingAgain } from "../../lib/fileWatch";
 import { tell } from "../../lib/news";
 import { api, type SpreadsheetData } from "../../types";
 import { IconButton } from "../ui";
@@ -10,11 +11,18 @@ import { ScrollArea } from "./ScrollArea";
 /** The header and 2,000 rows. */
 const MAX_SHEET_ROWS = 2001;
 
-export default function ExcelViewer({ filePath, version = 0 }: { filePath: string; version?: number }) {
-  return <Workbook key={filePath} filePath={filePath} version={version} />;
+interface Props {
+  filePath: string;
+  version?: number;
+  /** Told once this version is shown, or cannot be. */
+  onRead?: (version: number) => void;
 }
 
-function Workbook({ filePath, version }: { filePath: string; version: number }) {
+export default function ExcelViewer({ filePath, version = 0, onRead }: Props) {
+  return <Workbook key={filePath} filePath={filePath} version={version} onRead={onRead} />;
+}
+
+function Workbook({ filePath, version, onRead }: Props & { version: number }) {
   // The sheet of the last answer stays while the chosen one loads, for its tabs.
   const [data, setData] = useState<SpreadsheetData | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -25,13 +33,20 @@ function Workbook({ filePath, version }: { filePath: string; version: number }) 
   useEffect(() => {
     let cancelled = false;
     setFailed(null);
-    api
-      .readSpreadsheet(filePath, chosen, MAX_SHEET_ROWS)
+    readingAgain(version > 0, () => api.readSpreadsheet(filePath, chosen, MAX_SHEET_ROWS))
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        // The chosen sheet is gone from the file: the first one is shown, which reads again.
+        if (chosen !== null && !res.sheets.includes(chosen)) setChosen(null);
+        else {
+          setData(res);
+          onRead?.(version);
+        }
       })
       .catch((e) => {
-        if (!cancelled) setFailed({ sheet: chosen, reason: String(e) });
+        if (cancelled) return;
+        setFailed({ sheet: chosen, reason: String(e) });
+        onRead?.(version);
       });
     return () => {
       cancelled = true;

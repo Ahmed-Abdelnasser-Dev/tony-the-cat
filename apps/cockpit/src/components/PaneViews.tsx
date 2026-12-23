@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Activity, WrapText } from "lucide-react";
 import {
   api,
@@ -7,7 +8,7 @@ import {
   type LineEnding,
   type TextFile,
 } from "../types";
-import { useWatchedPath } from "../lib/fileWatch";
+import { settle, useWatchedPath } from "../lib/fileWatch";
 import { useTelemetry } from "../lib/telemetryStore";
 import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
@@ -140,6 +141,7 @@ export function TextEditorView({
     let cancelled = false;
     loadedRef.current = false;
     failedRef.current = false;
+    lookAgainRef.current = false;
     goneRef.current = false;
     setLoaded(false);
     setError(null);
@@ -271,12 +273,15 @@ export function TextEditorView({
     }
   };
 
-  // The file or its folder changed: by another program, or by the save just made.
-  const lookAtDisk = async () => {
+  // The file or its folder changed: by another program, or by the save just made. `settled`:
+  // it was given a moment already, in case it was being written.
+  const lookAtDisk = async (settled = false): Promise<void> => {
     lookAgainRef.current = savingRef.current;
     if (!filePath || savingRef.current) return;
     if (!loadedRef.current) {
-      if (failedRef.current) setAttempt((n) => n + 1);
+      // Still loading: look once that is done.
+      if (!failedRef.current) lookAgainRef.current = true;
+      else if (await api.readTextFile(filePath).then(() => true, () => false)) setAttempt((n) => n + 1);
       return;
     }
     const base = baseVersionRef.current;
@@ -287,6 +292,12 @@ export function TextEditorView({
       lookAgainRef.current = true;
       if (!savingRef.current) return lookAtDisk();
       return;
+    }
+    // Gone, or much shorter with nothing typed: it may be half written.
+    const shorter = file && !dirtyRef.current && file.content.length < currentText().length / 2;
+    if (!settled && (!file || shorter)) {
+      await settle();
+      return lookAtDisk(true);
     }
     if (!file) {
       goneRef.current = true;
@@ -307,12 +318,20 @@ export function TextEditorView({
       setConflict(true);
       markDirty(true);
     } else {
-      applyFile(file, null);
-      setStatus(null);
+      // In one step: a key pressed before the editor has the new text would be lost.
+      flushSync(() => {
+        applyFile(file, null);
+        setStatus(null);
+      });
     }
     syncDraft();
   };
-  useWatchedPath(filePath, lookAtDisk);
+  useWatchedPath(filePath, () => lookAtDisk(), { catchUp: true });
+
+  // What was asked while the file was loading.
+  useEffect(() => {
+    if (lookAgainRef.current && (loadedRef.current || failedRef.current)) void lookAtDisk();
+  }, [loaded, error]);
 
   // Replaces the text with the file on disk. The text stays if the file cannot be read.
   const reload = async () => {

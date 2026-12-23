@@ -21,7 +21,15 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
+import {
+  getSearchQuery,
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+  searchPanelOpen,
+  setSearchQuery,
+} from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { fileExtension } from "../../lib/fileKind";
 
@@ -430,6 +438,7 @@ export default function CodeMirrorEditor({
     // another. One that starts over draws only what is in view.
     if (view.dom.clientHeight === 0) {
       const doc = view.state.toText(source.text);
+      const finding = searchPanelOpen(view.state) ? getSearchQuery(view.state) : null;
       view.setState(
         EditorState.create({
           doc,
@@ -444,6 +453,13 @@ export default function CodeMirrorEditor({
           readOnlyCompRef.current.reconfigure(readOnlyExtension(readOnly)),
         ],
       });
+      if (finding) {
+        // Opening the panel takes the keyboard, which stays where it was.
+        const held = document.activeElement as HTMLElement | null;
+        openSearchPanel(view);
+        view.dispatch({ effects: setSearchQuery.of(finding) });
+        held?.focus({ preventScroll: true });
+      }
       setLarge(doc.length > HIGHLIGHT_LIMIT);
       return;
     }

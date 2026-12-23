@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import mammoth from "mammoth";
+import { readingAgain } from "../../lib/fileWatch";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { IconButton } from "../ui";
@@ -11,10 +12,13 @@ import { UnsupportedFileView } from "./UnsupportedFileView";
 export default function DocxViewer({
   filePath,
   version = 0,
+  onRead,
   onOpenFile,
 }: {
   filePath: string;
   version?: number;
+  /** Told once this version is shown, or cannot be. */
+  onRead?: (version: number) => void;
   onOpenFile?: (path: string) => void;
 }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -23,17 +27,20 @@ export default function DocxViewer({
   useEffect(() => {
     let cancelled = false;
 
-    api
-      .readBinaryFile(filePath)
-      .then(async (bytes) => {
-        if (cancelled) return;
-        const result = await mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
+    readingAgain(version > 0, async () => {
+      const bytes = await api.readBinaryFile(filePath);
+      return mammoth.convertToHtml({ arrayBuffer: bytes.buffer });
+    })
+      .then((result) => {
         if (cancelled) return;
         setHtml(result.value);
         setError(null);
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) onRead?.(version);
       });
 
     return () => {

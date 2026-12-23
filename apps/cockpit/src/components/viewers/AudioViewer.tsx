@@ -21,12 +21,15 @@ export default function AudioViewer({
   paneId,
   filePath,
   version = 0,
+  onRead,
 }: {
   paneId: string;
   filePath: string;
   version?: number;
+  /** Told that this version was heard of. */
+  onRead?: (version: number) => void;
 }) {
-  const { url, error, events } = useMediaStream(paneId, filePath, "Could not play this audio file.", version);
+  const { url, error, events } = useMediaStream(paneId, filePath, "Could not play this audio file.", version, onRead);
   const audioRef = useRef<HTMLAudioElement>(null);
   const playRef = useRef<HTMLButtonElement>(null);
   const [playing, setPlaying] = useState(false);

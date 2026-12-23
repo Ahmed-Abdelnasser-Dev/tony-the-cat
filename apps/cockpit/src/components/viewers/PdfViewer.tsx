@@ -12,6 +12,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getDocument, GlobalWorkerOptions, PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist";
+import { readingAgain } from "../../lib/fileWatch";
 import { recallView, rememberView } from "../../lib/mediaPositions";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
@@ -50,11 +51,14 @@ export default function PdfViewer({
   paneId,
   filePath,
   version = 0,
+  onRead,
 }: {
   /** The Pane whose page and zoom are remembered. */
   paneId?: string;
   filePath: string;
   version?: number;
+  /** Told once this version is shown, or cannot be. */
+  onRead?: (version: number) => void;
 }) {
   const [was] = useState(() => recallView<Place>(paneId, filePath));
   const [opened, setOpened] = useState<{ doc: PDFDocumentProxy; task: ReturnType<typeof getDocument> } | null>(null);
@@ -87,33 +91,39 @@ export default function PdfViewer({
     /** Whether the document is on screen, which then owns it. */
     let shown = false;
 
-    api
-      .readBinaryFile(filePath)
-      .then(async (data) => {
-        if (cancelled) return;
-        task = getDocument({
-          data,
-          cMapUrl: assets("cmaps"),
-          cMapPacked: true,
-          standardFontDataUrl: assets("standard_fonts"),
-          wasmUrl: assets("wasm"),
+    const open = async () => {
+      const data = await api.readBinaryFile(filePath);
+      if (cancelled) return null;
+      // A document from a try before this one, which failed.
+      void task?.destroy();
+      task = getDocument({
+        data,
+        cMapUrl: assets("cmaps"),
+        cMapPacked: true,
+        standardFontDataUrl: assets("standard_fonts"),
+        wasmUrl: assets("wasm"),
+      });
+      task.onPassword = (give: (value: string) => void, reason: number) => {
+        if (reason === PasswordResponses.NEED_PASSWORD && knownPassword.current !== null) {
+          give(knownPassword.current);
+          return;
+        }
+        setPassword({
+          wrong: reason === PasswordResponses.INCORRECT_PASSWORD,
+          give: (value) => {
+            knownPassword.current = value;
+            give(value);
+          },
         });
-        task.onPassword = (give: (value: string) => void, reason: number) => {
-          if (reason === PasswordResponses.NEED_PASSWORD && knownPassword.current !== null) {
-            give(knownPassword.current);
-            return;
-          }
-          setPassword({
-            wrong: reason === PasswordResponses.INCORRECT_PASSWORD,
-            give: (value) => {
-              knownPassword.current = value;
-              give(value);
-            },
-          });
-        };
-        const next = await task.promise;
-        const { width, height } = (await next.getPage(1)).getViewport({ scale: 1 });
-        if (cancelled) return;
+      };
+      const next = await task.promise;
+      const size = (await next.getPage(1)).getViewport({ scale: 1 });
+      return { next, size };
+    };
+    readingAgain(version > 0, open)
+      .then((read) => {
+        if (cancelled || !read) return;
+        const { next, size } = read;
         shown = true;
         // It may have fewer pages than before.
         for (const number of sizes.current.keys()) if (number > next.numPages) sizes.current.delete(number);
@@ -121,11 +131,14 @@ export default function PdfViewer({
         setPage((p) => Math.min(p, next.numPages));
         setPassword(null);
         setError(null);
-        setFirst({ width, height });
-        setOpened({ doc: next, task });
+        setFirst({ width: size.width, height: size.height });
+        setOpened({ doc: next, task: task! });
+        onRead?.(version);
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (cancelled) return;
+        setError(String(e));
+        onRead?.(version);
       });
 
     return () => {
