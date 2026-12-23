@@ -40,6 +40,7 @@ import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
 import { startAgentStatus } from "./lib/agentStatus";
+import { keepTextSizes } from "./lib/textSize";
 import { TooltipHost } from "./components/ui";
 import { ProjectRail } from "./components/frame/ProjectRail";
 import { SessionList } from "./components/frame/SessionList";
@@ -843,6 +844,11 @@ export function App() {
       reconcileWorkspaceMru(prev, snap.workspaces, activeWs?.id ?? null)
     );
   }, [snap, activeWs?.id]);
+
+  // A closed Pane takes its text size with it.
+  useEffect(() => {
+    if (snap) keepTextSizes(snap.workspaces.flatMap((w) => w.panes.map((p) => p.id)));
+  }, [snap]);
 
   const commitWorkspaceSwitcher = useCallback(
     (workspaceId: string) => {
