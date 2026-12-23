@@ -324,6 +324,17 @@ function readOnlyExtension(readOnly: boolean): Extension {
   ];
 }
 
+/**
+ * New text can leave the page's selection on a wrapper of an editor that has no keyboard, where
+ * the next key freezes WebKit.
+ */
+function dropStraySelection(view: EditorView) {
+  const selection = getSelection();
+  if (!view.hasFocus && selection?.anchorNode && view.dom.contains(selection.anchorNode)) {
+    selection.removeAllRanges();
+  }
+}
+
 export default function CodeMirrorEditor({
   source,
   resume,
@@ -461,6 +472,7 @@ export default function CodeMirrorEditor({
         held?.focus({ preventScroll: true });
       }
       setLarge(doc.length > HIGHLIGHT_LIMIT);
+      dropStraySelection(view);
       return;
     }
     const change = changedSpan(current, source.text);
@@ -482,6 +494,7 @@ export default function CodeMirrorEditor({
       const at = inside(topBlock.from) ? samePlace(before, topBlock.from, view.state.doc) : moved;
       view.scrollDOM.scrollTop = view.lineBlockAt(at).top + top - topBlock.top;
     }
+    dropStraySelection(view);
   }, [source]);
 
   // After a save or a load. Declared after the one above, so it compares the new document.

@@ -443,6 +443,20 @@ describe("live refresh in the editor", () => {
     expect(getSearchQuery(view.state).search).toBe("two");
   });
 
+  // Left inside an editor without the keyboard, the next key froze WebKit.
+  it("leaves no selection behind in an editor that is loaded without the keyboard", async () => {
+    const view = await open("one");
+    await settled();
+    view.contentDOM.blur();
+    getSelection()!.collapse(view.scrollDOM, 0);
+
+    disk.set("/proj/a.txt", "two");
+    await changed("/proj/a.txt");
+    await shown("two");
+
+    expect(view.dom.contains(getSelection()!.anchorNode)).toBe(false);
+  });
+
   it("opens a file that was not there once it is", async () => {
     render(pane("/proj/a.txt"));
     await screen.findByText("File moved or removed");
