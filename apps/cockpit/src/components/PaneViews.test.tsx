@@ -500,7 +500,8 @@ describe("PaneViews", () => {
       const note = "Large file: plain text";
       const { editor } = await open({ filePath: "/tmp/n.ts" });
       expect(screen.queryByText(note)).toBeNull();
-      type(editor, "x\n".repeat(500_000));
+      // One line: without a layout the editor takes itself for hidden and would draw every line.
+      type(editor, "x".repeat(1_000_000));
       expect(await screen.findByText(note)).toBeInTheDocument();
       const view = EditorView.findFromDOM(editor)!;
       await waitFor(() => expect(view.state.facet(language)).toBeNull());
