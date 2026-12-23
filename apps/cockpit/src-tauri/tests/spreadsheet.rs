@@ -465,6 +465,71 @@ fn an_ordinary_full_sheet_is_never_cut() {
     assert!(data.rows.iter().flatten().all(|cell| cell == text));
 }
 
+/// An `.ods` whose tables have these names.
+fn ods_named(path: &std::path::Path, names: &[String]) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let tables: String = names.iter().map(|name| format!(r#"<table:table table:name="{name}"/>"#)).collect();
+    ods_content(&mut zip, &format!("<office:spreadsheet>{tables}</office:spreadsheet>"));
+    zip.finish().unwrap();
+}
+
+#[test]
+fn sheet_names_longer_than_255_characters_or_too_many_of_them_are_refused() {
+    let dir = tempdir().unwrap();
+    let too_large = "This workbook is too large to preview.";
+    let longest = "é".repeat(254);
+    let allowed = [format!("{longest}1"), format!("{longest}2")];
+    // Together over 256 KiB.
+    let many: Vec<String> = (0..1_100).map(|i| format!("{i:0>255}")).collect();
+
+    let path = dir.path().join("names.ods");
+    ods_named(&path, &allowed);
+    let data = read_spreadsheet(&path, Some(&allowed[1]), 10).unwrap();
+    assert_eq!((&data.sheets[..], &data.sheet), (&allowed[..], &allowed[1]));
+    for names in [vec!["a".repeat(256)], many.clone()] {
+        ods_named(&path, &names);
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), too_large);
+    }
+
+    let path = dir.path().join("names.xlsx");
+    workbook(&path, &[(&allowed[0], "worksheet", numbers(1, 1, 1))]);
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().sheets, [allowed[0].clone()]);
+    let long = "a".repeat(256);
+    for names in [vec![long], many] {
+        let sheets: Vec<_> = names.iter().map(|name| (name.as_str(), "worksheet", numbers(1, 1, 1))).collect();
+        workbook(&path, &sheets);
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), too_large);
+    }
+}
+
+#[test]
+fn an_ods_with_a_tag_no_real_file_has_is_refused() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("tags.ods");
+    let long_name = "a".repeat(1_025);
+    for (what, rows) in [
+        ("element name", format!("<{long_name}/>")),
+        ("tag", format!(r#"<table:table-row table:style-name="{}"/>"#, "a".repeat(256 * 1024))),
+    ] {
+        ods(&path, &rows);
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.", "{what}");
+    }
+    // The longest string Excel allows, written as an attribute with every character escaped.
+    let value = "&quot;".repeat(32_767);
+    ods(&path, &format!(r#"<table:table-row><table:table-cell office:string-value="{value}"/></table:table-row>"#));
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().total_rows, 1);
+}
+
+#[test]
+fn many_long_runs_of_spaces_give_one_cut_cell() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("spaces.ods");
+    let spaces = r#"<text:s text:c="99999"/>"#.repeat(200_000);
+    ods(&path, &format!(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>a{spaces}b</text:p></table:table-cell></table:table-row>"#));
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!(data.rows, [[format!("a{}…", " ".repeat(9_998))]]);
+}
+
 /// A BIFF8 `.xls` with one sheet holding the number 1 in these cells.
 fn xls(path: &std::path::Path, cells: &[(u16, u16)]) {
     use std::io::Write as _;

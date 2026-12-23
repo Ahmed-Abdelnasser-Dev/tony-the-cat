@@ -29,6 +29,10 @@ const MAX_CELL_CHARS: usize = 10_000;
 const FULL_TEXT_BYTES: usize = 32 * 1024 * 1024;
 const SHORT_CELL_CHARS: usize = 100;
 const TOO_LARGE: &str = "This workbook is too large to preview.";
+/// Names are all sent to the page, so their number, length and size together are limited.
+const MAX_SHEETS: usize = 10_000;
+const MAX_SHEET_NAME_CHARS: usize = 255;
+const MAX_SHEET_NAMES_BYTES: usize = 256 * 1024;
 
 /// The names of all sheets, and the rows of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,6 +72,28 @@ impl SpreadsheetData {
         self.total_rows = cells.total_rows;
         self.total_columns = cells.total_columns;
         self.text_cut = cells.text_cut;
+    }
+}
+
+/// The sheet names of a workbook, refused when no real file has such names. A name is never cut:
+/// it is what a sheet is asked for by.
+#[derive(Default)]
+struct SheetNames {
+    list: Vec<String>,
+    bytes: usize,
+}
+
+impl SheetNames {
+    fn push(&mut self, name: String) -> Result<(), String> {
+        self.bytes += name.len();
+        if self.list.len() == MAX_SHEETS
+            || self.bytes > MAX_SHEET_NAMES_BYTES
+            || name.chars().nth(MAX_SHEET_NAME_CHARS).is_some()
+        {
+            return Err(TOO_LARGE.into());
+        }
+        self.list.push(name);
+        Ok(())
     }
 }
 
@@ -114,21 +140,21 @@ pub fn read_spreadsheet(
         // These two are read cell by cell: a few cells far apart would be gigabytes as a rectangle.
         Some("xlsx" | "xlsm" | "xlam") => {
             let mut book: Xlsx<_> = open_workbook(path).map_err(|e: XlsxError| e.to_string())?;
-            Ok(read_sheet(&mut book, sheet, |book, name| {
+            read_sheet(&mut book, sheet, |book, name| {
                 match book.worksheet_cells_reader(name) {
                     Ok(mut cells) => used_cells(max_rows, || cells.next_cell()).ok(),
                     Err(XlsxError::NotAWorksheet(_)) => Some(SheetCells::default()),
                     Err(_) => None,
                 }
-            }))
+            })
         }
         Some("xlsb") => {
             let mut book: Xlsb<_> =
                 open_workbook(path).map_err(|e: calamine::XlsbError| e.to_string())?;
-            Ok(read_sheet(&mut book, sheet, |book, name| {
+            read_sheet(&mut book, sheet, |book, name| {
                 let mut cells = book.worksheet_cells_reader(name).ok()?;
                 used_cells(max_rows, || cells.next_cell()).ok()
-            }))
+            })
         }
         Some("xls" | "xla") => {
             let file = BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
@@ -138,9 +164,9 @@ pub fn read_spreadsheet(
                 XlsError::CellLimitExceeded { .. } => TOO_LARGE.to_string(),
                 e => e.to_string(),
             })?;
-            Ok(read_sheet(&mut book, sheet, |book, name| {
+            read_sheet(&mut book, sheet, |book, name| {
                 book.worksheet_range(name).ok().map(|range| range_cells(&range, max_rows))
-            }))
+            })
         }
         // Not through calamine, which unfolds every repeated cell of every sheet as it opens one.
         Some("ods") => ods::read(path, sheet, max_rows),
@@ -162,11 +188,14 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
     book: &mut R,
     sheet: Option<&str>,
     read: impl FnOnce(&mut R, &str) -> Option<SheetCells>,
-) -> SpreadsheetData {
-    let sheets = book.sheet_names();
-    let mut data = SpreadsheetData::new(sheets, sheet);
+) -> Result<SpreadsheetData, String> {
+    let mut names = SheetNames::default();
+    for name in book.sheet_names() {
+        names.push(name)?;
+    }
+    let mut data = SpreadsheetData::new(names.list, sheet);
     if data.sheets.is_empty() {
-        return data;
+        return Ok(data);
     }
     let is_chart = book
         .sheets_metadata()
@@ -178,7 +207,7 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
         let cells = read(book, &data.sheet);
         data.show(cells);
     }
-    data
+    Ok(data)
 }
 
 /// Copies the text of cells that are sent, cutting the long ones.

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use quick_xml::events::{BytesStart, Event};
 
-use super::{MAX_CELL_CHARS, SpreadsheetData, TOO_LARGE, Window};
+use super::{MAX_CELL_CHARS, SheetNames, SpreadsheetData, TOO_LARGE, Window};
 
 const UNREADABLE: &str = "This workbook could not be read.";
 const PROTECTED: &str = "This workbook is password protected.";
@@ -19,9 +19,11 @@ const SHEET_COLUMNS: u64 = 16_384;
 const MAX_CONTENT_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_EVENT_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-/// How deeply elements may be nested, and how many sheets there may be.
+/// How deeply elements may be nested. The XML reader keeps the name of every open element, and a
+/// tag of a real file holds at most a cell's text as an attribute.
 const MAX_DEPTH: usize = 1000;
-const MAX_SHEETS: usize = 10_000;
+const MAX_NAME_BYTES: usize = 1024;
+const MAX_TAG_BYTES: usize = 256 * 1024;
 
 /// Reads the sheet named `wanted`, or the first one, and the names of all of them.
 pub(super) fn read(
@@ -41,7 +43,7 @@ pub(super) fn read(
     let content = zip.by_name("content.xml").map_err(|_| UNREADABLE)?;
     let mut xml = Xml::new(content);
 
-    let mut sheets = Vec::new();
+    let mut sheets = SheetNames::default();
     let mut window = None;
     while let Some(element) = xml.start(0)? {
         if element.name().as_ref() != "table:table" {
@@ -52,17 +54,14 @@ pub(super) fn read(
         };
         let name = decode(name)?;
         let chosen = window.is_none() && wanted.is_none_or(|wanted| wanted == name);
-        sheets.push(name);
-        if sheets.len() > MAX_SHEETS {
-            return Err(TOO_LARGE.into());
-        }
+        sheets.push(name)?;
         if chosen {
             window = Some(read_table(&mut xml, Window::new(max_rows))?);
         } else {
             xml.skip()?;
         }
     }
-    let mut data = SpreadsheetData::new(sheets, wanted);
+    let mut data = SpreadsheetData::new(sheets.list, wanted);
     if !data.sheets.is_empty() {
         data.show(window.map(Window::finish));
     }
@@ -194,8 +193,8 @@ fn read_text<R: Read>(xml: &mut Xml<R>) -> Result<String, String> {
                     paragraphs += 1;
                     paragraph = paragraph.or(Some(xml.depth));
                 }
-                "text:s" => {
-                    let spaces = count(&element, "text:c")?.min(MAX_CELL_CHARS as u64 + 1);
+                "text:s" if text.room() > 0 => {
+                    let spaces = count(&element, "text:c")?.min(text.room() as u64);
                     text.push(&" ".repeat(spaces as usize));
                 }
                 "text:tab" => text.push("\t"),
@@ -230,8 +229,13 @@ struct Text {
 }
 
 impl Text {
+    /// How many more characters are of use.
+    fn room(&self) -> usize {
+        MAX_CELL_CHARS + 1 - self.characters
+    }
+
     fn push(&mut self, more: &str) {
-        for character in more.chars().take((MAX_CELL_CHARS + 1) - self.characters) {
+        for character in more.chars().take(self.room()) {
             self.text.push(character);
             self.characters += 1;
         }
@@ -265,7 +269,12 @@ impl<R: Read> Xml<R> {
             return Err(TOO_LARGE.into());
         }
         let event = event.map_err(|_| UNREADABLE)?;
-        match event {
+        match &event {
+            Event::Start(tag)
+                if tag.name().as_ref().len() > MAX_NAME_BYTES || tag.len() > MAX_TAG_BYTES =>
+            {
+                return Err(TOO_LARGE.into());
+            }
             Event::Start(_) => self.depth += 1,
             Event::End(_) => self.depth = self.depth.saturating_sub(1),
             Event::Eof if self.depth > 0 => return Err(UNREADABLE.into()),
