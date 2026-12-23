@@ -36,7 +36,7 @@ const between = (from: EarPose, to: EarPose, t: number): EarPose => ({
  * Without `windowFocused` the page itself is asked.
  */
 export function useActive(windowFocused?: boolean): boolean {
-  const [page, setPage] = useState(() => ({ visible: !document.hidden, focused: true }));
+  const [page, setPage] = useState(() => ({ visible: !document.hidden, focused: document.hasFocus() }));
   useEffect(() => {
     const visibility = () => setPage((p) => ({ ...p, visible: !document.hidden }));
     const focus = () => setPage((p) => ({ ...p, focused: true }));
@@ -101,14 +101,17 @@ export function LiveCat({
   useLayoutEffect(() => {
     const before = was.current;
     was.current = mood;
-    if (!live) return settle();
-    if (before === mood) return;
+    const changed = before !== mood;
+    // In a window that is only behind, a question or news still gets its one hop.
+    const calls = changed && (mood === "needs-you" || mood === "done") && !still && !document.hidden;
+    if (!live && !calls) return settle();
+    if (!changed) return;
     settle();
     if (mood === "needs-you") play("hop", HOP_MS);
     else if (mood === "done") play("hop", SLOW_BLINK_MS, "slow");
     else if (before === "asleep" && (mood === "calm" || mood === "working")) play("hop", HOP_MS, "slow");
     else if (mood === "working") knead();
-  }, [mood, live, play, settle, knead]);
+  }, [mood, live, still, play, settle, knead]);
   useEffect(() => () => clearTimeout(actTimer.current), []);
 
   // Ears are moved on the drawing itself, so a move is not a render per frame.

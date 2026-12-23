@@ -253,3 +253,34 @@ it("is awake while any session in any project works", () => {
   say("c", null);
   expect(mood()).toBe("calm");
 });
+
+it("does not doze off while a question waits, and starts counting when it is answered", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  say("b", asks("Run the tests?"));
+  pass(5 * MINUTE);
+  fireEvent.keyDown(document.body, { key: "y" });
+  say("b", { state: "working" });
+  expect(mood()).toBe("working");
+  say("b", asks("And now?"));
+  pass(6 * MINUTE);
+  say("b", null);
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("does not doze off while bad news shows, and starts counting when it is dismissed", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => tell("bad", "Disk full"));
+  pass(6 * MINUTE);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
