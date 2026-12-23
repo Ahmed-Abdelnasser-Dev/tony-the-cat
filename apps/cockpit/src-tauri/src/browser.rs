@@ -1861,12 +1861,12 @@ mod gtk_layer {
         /// Overlay that holds the main webview, filling it, and every browser webview at its
         /// place. All are overlay children, so their order can change. Main thread only.
         static OVERLAY: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
+        /// Whether the main webview is above the browser webviews.
+        static COVERED: Cell<bool> = const { Cell::new(false) };
         /// Exact overlay allocation rectangles keyed by widget pointer.
         /// Using `connect_get_child_position` avoids `set_size_request` (which
         /// locks GTKApplicationWindow's minimum size on Wayland/X11) and avoids
         /// RTL flipping from `set_margin_start`.
-        /// Whether the main webview is above the browser webviews.
-        static COVERED: Cell<bool> = const { Cell::new(false) };
         static CHILD_BOUNDS: RefCell<HashMap<usize, gtk::Rectangle>> = RefCell::new(HashMap::new());
     }
 

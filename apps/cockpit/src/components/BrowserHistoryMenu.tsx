@@ -31,7 +31,7 @@ export function filterHistoryEntries(
 
 /**
  * Workspace-scoped browser history suggestion menu.
- * Uses `role="menu"` so `BrowserPane` automatically hides native webviews while open.
+ * Uses `role="menu"`, so it is not drawn under the native webviews: see `lib/pageLayer.ts`.
  */
 export function BrowserHistoryMenu({
   entries,

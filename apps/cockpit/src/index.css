@@ -204,8 +204,10 @@ select:focus-visible {
   }
 }
 
+/* What says that something is at work keeps turning, or it would look hung: the working ring,
+   spinners and the page loading line. :where() adds no weight to the rules. */
 @media (prefers-reduced-motion: reduce) {
-  *,
+  *:not(:where(.animate-spin, .browser-progress-indeterminate, .ui-status[data-status="working"])),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
@@ -215,7 +217,7 @@ select:focus-visible {
 }
 
 /* Animations off, or less motion asked: the same as above. */
-html[data-still] *,
+html[data-still] *:not(:where(.animate-spin, .browser-progress-indeterminate, .ui-status[data-status="working"])),
 html[data-still] *::before,
 html[data-still] *::after {
   animation-duration: 0.01ms !important;

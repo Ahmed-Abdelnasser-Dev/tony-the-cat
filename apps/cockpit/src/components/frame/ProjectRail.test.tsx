@@ -150,6 +150,18 @@ describe("a new mark", () => {
     expect(mark()).not.toHaveAttribute("data-new");
   });
 
+  it("forgets the mark of a project that is gone", () => {
+    const { rerender, props } = renderRail();
+    act(() => noteEnded("p3", 1));
+    const without = props.workspaces.filter((w) => !w.panes.some((p) => p.id === "p3"));
+    rerender(<ProjectRail {...props} workspaces={without} />);
+    // Back with the same id, it is seen for the first time: nothing changed, so nothing pops.
+    act(() => noteStarted("p3"));
+    act(() => noteEnded("p3", 1));
+    rerender(<ProjectRail {...props} />);
+    expect(mark()).not.toHaveAttribute("data-new");
+  });
+
   it("pops again when it changes", async () => {
     let say!: Parameters<typeof api.onAgentStatus>[0];
     vi.spyOn(api, "onAgentStatus").mockImplementation(async (handler) => {
