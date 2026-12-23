@@ -60,11 +60,12 @@ One small state machine decides what he does; the drawing only follows it. All t
 | News | done: a hop and a slow blink. Failed: ears flat |
 | A session here failed | ears flat, looks aside |
 | No mouse or key in Tony for 5 minutes | sleeps, also while agents work. The mouse coming close wakes him |
-| An agent works | awake, and kneads for about 3 s, at most every 10 s |
+| An agent works | awake, and kneads for about 3 s, at most every 20 s |
 | Otherwise | calm: blinks and flicks an ear now and then |
 
 - **Mouse within 330 px:** his eyes follow it.
 - **Click:** first a meow, further clicks a purr. More than 5 in 2.5 s: ears flat, "Enough.", and he ignores clicks for 1.4 s. Clicking him never answers or closes a question.
+- **An error while the sessions list is hidden** shows small in the rail and opens on a click, so a web page beside it stays usable.
 - **Right-click, or the menu key:** "Give a treat", "Pet him". A fish drops, he eats, then purrs. Treats are unlimited and nothing is counted.
 - **Keyboard and screen readers:** he is a button named "Pet Tony" (or the chosen cat's name). His words are not read aloud, so they do not cover real messages.
 - **Sound:** only after a click or a treat. Made by the app at first; if the user records the real Tony, that file replaces the meow. The sound device is let go after each sound.
@@ -86,7 +87,7 @@ Under "Look": **Animations** (on) and **Cat sounds** (on). With Animations off, 
 
 ## 5. Finishing the black page fix
 
-The page now stays visible on Linux. Still to do: menus over a page keep their round corners, and the extra processor use goes down. Measured beside a very busy terminal: about 29% of one core, 25% before. Goal: at most 27%. If that cannot be reached without black frames, the visible page wins and the user is told. Windows keeps hiding the page.
+The page now stays visible on Linux. Still to do: menus over a page keep their round corners, and the extra processor use goes down. Measured beside a very busy terminal: about 29% of one core, 25% before. Goal: at most 27%. Result: 31%, against 27% for part 2 in the same measurement; the faster ways showed black frames. If that cannot be reached without black frames, the visible page wins and the user is told. Windows keeps hiding the page.
 
 ## 6. Limits and checks
 
