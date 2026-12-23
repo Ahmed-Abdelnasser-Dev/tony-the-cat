@@ -6,7 +6,8 @@ export type KeyboardOwner = "pane" | "cockpit";
 
 /**
  * Menus and dialogs: they borrow the keyboard and give it back when they close.
- * Native webviews draw above all HTML, so web pages are hidden while one is open.
+ * Native webviews draw above all HTML. While one is open, Linux raises the interface above the
+ * web pages, with a hole where each shows; elsewhere the pages are hidden (lib/pageLayer.ts).
  */
 export const OVERLAY_SELECTOR =
   '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';

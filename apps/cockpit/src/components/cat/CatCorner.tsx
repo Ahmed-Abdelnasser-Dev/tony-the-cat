@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { X } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
 import { markFor, noteSeen, useQuestions, useSessionMarks } from "../../lib/agentStatus";
 import { useCatInCorner } from "../../lib/catPlace";
 import { closeNews, useNews, type News } from "../../lib/news";
@@ -93,6 +93,44 @@ function useSleep(
   return [asleep, wake];
 }
 
+/**
+ * Whether the error is opened wide without room. A notice over a web page stops its mouse and
+ * wheel, so an error waits small in the rail until the user opens it, and goes small again on a
+ * press outside `box` or Escape.
+ */
+function useOpened(error: News | null, room: boolean, box: RefObject<HTMLElement | null>) {
+  /** The error that was opened, so the next one starts small, and whether a key did it. */
+  const [opened, setOpened] = useState<{ error: News; byKey: boolean } | null>(null);
+  const isOpened = !room && error !== null && opened?.error === error;
+
+  useEffect(() => {
+    if (room) return setOpened(null);
+    if (!isOpened) return;
+    const onPress = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpened(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // A menu or dialog over it closes first.
+      if (e.key !== "Escape" || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setOpened(null);
+    };
+    window.addEventListener("pointerdown", onPress, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPress, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [room, isOpened, box]);
+
+  return {
+    isOpened,
+    byKey: opened?.byKey ?? false,
+    open: (byKey: boolean) => error && setOpened({ error, byKey }),
+  };
+}
+
 /** Tony's own place, under the projects. He says who needs you, and what just happened. */
 export function CatCorner({
   workspaces,
@@ -139,15 +177,18 @@ export function CatCorner({
   });
 
   const bubble = room && first !== undefined;
-  // An error is never lost: without room it covers a page for as long as it is shown.
-  const wide = bubble || (news !== null && (room || news.kind === "bad"));
+  const error = news?.kind === "bad" ? news : null;
+  const notice = useOpened(error, room, box);
+  const wide = room ? bubble || news !== null : notice.isOpened;
+  /** An error that waits, small, to be opened. */
+  const folded = !room && error !== null && !notice.isOpened;
 
   return (
     <div
       ref={box}
       className="cat-corner"
       data-up={wide || undefined}
-      data-cockpit-overlay={(wide && !room) || undefined}
+      data-cockpit-overlay={notice.isOpened || undefined}
     >
       <div className="sr-only" aria-live="polite">
         {first && `${who} has a question in ${first.workspace.name}`}
@@ -159,11 +200,22 @@ export function CatCorner({
           className="cat-bubble cat-news"
           data-small={!wide || undefined}
         >
-          <span className="min-w-0 flex-1">{news.text}</span>
-          {news.kind === "bad" && (
-            <IconButton small label="Dismiss" onClick={closeNews}>
-              <X size={14} aria-hidden="true" />
-            </IconButton>
+          {folded ? (
+            // A click without a pointer comes from a key.
+            <button type="button" className="cat-news-open" onClick={(e) => notice.open(e.detail === 0)}>
+              <TriangleAlert size={14} aria-hidden="true" />
+              <span aria-hidden="true">Error</span>
+              <span className="sr-only">{news.text}</span>
+            </button>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1">{news.text}</span>
+              {error && (
+                <IconButton small label="Dismiss" autoFocus={notice.isOpened && notice.byKey} onClick={closeNews}>
+                  <X size={14} aria-hidden="true" />
+                </IconButton>
+              )}
+            </>
           )}
         </div>
       )}

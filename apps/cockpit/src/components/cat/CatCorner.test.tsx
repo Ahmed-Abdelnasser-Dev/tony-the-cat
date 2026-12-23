@@ -137,10 +137,88 @@ it("good news goes by itself; bad news waits to be closed", async () => {
   expect(mood()).toBe("calm");
 });
 
-it("bad news is shown even without room, above any page", () => {
+const notice = () => screen.getByRole("alert");
+const small = (text = "Disk full") => screen.queryByRole("button", { name: text });
+const overPages = () => document.querySelector('[data-cockpit-overlay="true"]');
+const raised = () => document.querySelector(".cat-corner[data-up]");
+const dismiss = () => screen.queryByRole("button", { name: "Dismiss" });
+
+it("without room, bad news is first small in the rail and covers nothing", () => {
   renderCorner({ room: false });
   act(() => tell("bad", "Disk full"));
+  expect(notice()).toContainElement(small());
+  expect(notice()).toHaveTextContent("Disk full");
+  expect(overPages()).toBeNull();
+  expect(raised()).toBeNull();
+  expect(dismiss()).toBeNull();
+  expect(mood()).toBe("wrong");
+});
+
+it("a click opens it wide above any page, with Dismiss", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
   expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
+  expect(raised()).not.toBeNull();
+  fireEvent.click(dismiss()!);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(overPages()).toBeNull();
+});
+
+it.each([
+  ["a press outside it", () => fireEvent.pointerDown(document.body)],
+  ["Escape", () => fireEvent.keyDown(document.body, { key: "Escape" })],
+])("opened without room, it goes small again on %s", (_how, leave) => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  fireEvent.pointerDown(notice());
+  fireEvent.keyDown(notice(), { key: "a" });
+  expect(overPages()).not.toBeNull();
+  leave();
+  expect(overPages()).toBeNull();
+  expect(small()).not.toBeNull();
+  expect(mood()).toBe("wrong");
+});
+
+it("Escape that closes it reaches nothing else, and is left alone otherwise", () => {
+  const behind = vi.fn();
+  window.addEventListener("keydown", behind);
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(behind).toHaveBeenCalledTimes(1);
+  fireEvent.click(small()!);
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+  expect(behind).toHaveBeenCalledTimes(1);
+  window.removeEventListener("keydown", behind);
+});
+
+it("Escape closes a menu or dialog over the opened error first", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  fireEvent.contextMenu(cat());
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(overPages()).not.toBeNull();
+});
+
+it("a new error starts small again", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  act(() => tell("bad", "No network"));
+  expect(overPages()).toBeNull();
+  expect(small("No network")).not.toBeNull();
+});
+
+it("opened by keyboard, the keys are on Dismiss", async () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  small()!.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(dismiss()).toHaveFocus();
 });
 
 it("news is shown beside a question, never held back", () => {
@@ -161,6 +239,7 @@ it("without room, news is shown while a question waits", () => {
   act(() => tell("good", "Copied"));
   expect(screen.getByRole("status")).toHaveTextContent("Copied");
   act(() => tell("bad", "Disk full"));
+  fireEvent.click(screen.getByRole("button", { name: "Disk full" }));
   expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
   expect(bubble()).toBeNull();
 });

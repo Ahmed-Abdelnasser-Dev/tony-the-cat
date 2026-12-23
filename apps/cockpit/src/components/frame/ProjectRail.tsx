@@ -66,6 +66,7 @@ export function ProjectRail({
   const lastMarks = useRef(new Map<string, { mark: SessionMark; isNew: boolean }>());
 
   const ids = workspaces.map((w) => w.id);
+  for (const id of lastMarks.current.keys()) if (!ids.includes(id)) lastMarks.current.delete(id);
   const subject = workspaces.find((w) => w.id === opened?.id);
 
   const open = (next: Opened | null) => {

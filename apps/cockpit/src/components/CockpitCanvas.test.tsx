@@ -956,6 +956,21 @@ describe("CockpitCanvas motion", () => {
     expect(pane("w")).toHaveAttribute("data-enter", "fade");
   });
 
+  it("forgets how a pane came in once it has, so a moved pane does not replay it", () => {
+    const { change, panes } = two();
+    const more = [...panes, files("p3")];
+    change({ workspace: makeWorkspace(more), visiblePanes: more, layoutTree: undefined });
+    // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+    const ended = (el: Element) => fireEvent(el, new Event("webkitAnimationEnd", { bubbles: true }));
+    // Something inside it that ends is not the pane coming in.
+    ended(pane("p3").firstElementChild!);
+    expect(pane("p3")).toHaveAttribute("data-enter", "new");
+    ended(pane("p3"));
+    expect(pane("p3")).not.toHaveAttribute("data-enter");
+    change({ workspace: makeWorkspace(more), visiblePanes: more });
+    expect(pane("p3")).not.toHaveAttribute("data-enter");
+  });
+
   it("another project arrives from the side of the rail it is on", () => {
     const project = (id: string, ids: string[]) => ({
       ...makeWorkspace([...ids.map(files), web(`${id}-web`)]),

@@ -9,16 +9,28 @@ function letGo() {
   void context?.close().catch(() => {});
 }
 
-/** Plays what `make` builds. It gives back the node whose end is the end of the sound. */
-function sound(make: (context: AudioContext) => AudioScheduledSourceNode) {
+/** How late after its sound a device that never ran is given up. */
+const LATE_MS = 500;
+
+/**
+ * Plays what `make` builds. It gives back the node whose end is the end of the sound.
+ * A device can start suspended, as after a treat, when the click is long past: its sound never
+ * ends, so it is let go after `ms`.
+ */
+function sound(ms: number, make: (context: AudioContext) => AudioScheduledSourceNode) {
   if (!catSoundsOn() || document.hidden) return;
   letGo();
   try {
     const context = new AudioContext();
     open = context;
-    make(context).onended = () => {
+    const done = () => {
       if (open === context) letGo();
     };
+    make(context).onended = done;
+    void context.resume().catch(() => {});
+    setTimeout(() => {
+      if (context.state !== "running") done();
+    }, ms + LATE_MS);
   } catch {
     // No sound device: he is silent.
     letGo();
@@ -26,7 +38,7 @@ function sound(make: (context: AudioContext) => AudioScheduledSourceNode) {
 }
 
 export function meow() {
-  sound((c) => {
+  sound(660, (c) => {
     const t = c.currentTime;
     const voice = c.createOscillator();
     voice.type = "sawtooth";
@@ -69,7 +81,7 @@ export function meow() {
 }
 
 export function purr() {
-  sound((c) => {
+  sound(1300, (c) => {
     const t = c.currentTime;
     const noise = c.createBufferSource();
     const buffer = c.createBuffer(1, Math.round(c.sampleRate * 1.3), c.sampleRate);

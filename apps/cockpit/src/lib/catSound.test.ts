@@ -24,6 +24,8 @@ class FakeContext {
   sampleRate = 8000;
   destination = {};
   closed = false;
+  state = "running";
+  resume = vi.fn(() => Promise.resolve());
   sources: ReturnType<typeof node>[] = [];
   constructor() {
     made.push(this);
@@ -71,6 +73,44 @@ it.each([
   expect(made[0].closed).toBe(false);
   made[0].end();
   expect(made[0].closed).toBe(true);
+});
+
+it.each([
+  ["a meow", meow],
+  ["a purr", purr],
+])("asks for the device to run for %s", (_name, sound) => {
+  sound();
+  expect(made[0].resume).toHaveBeenCalled();
+  made[0].end();
+});
+
+it.each([
+  ["a meow", meow, 660],
+  ["a purr", purr, 1300],
+])("lets a device that never runs go after the length of %s", (_name, sound, length) => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "AudioContext",
+    class extends FakeContext {
+      state = "suspended";
+    }
+  );
+  sound();
+  vi.advanceTimersByTime(length);
+  expect(made[0].closed).toBe(false);
+  vi.advanceTimersByTime(500);
+  expect(made[0].closed).toBe(true);
+  vi.useRealTimers();
+});
+
+it("leaves a running device to the end of its sound", () => {
+  vi.useFakeTimers();
+  purr();
+  vi.advanceTimersByTime(5000);
+  expect(made[0].closed).toBe(false);
+  made[0].end();
+  expect(made[0].closed).toBe(true);
+  vi.useRealTimers();
 });
 
 it("makes nothing when Cat sounds is off", () => {

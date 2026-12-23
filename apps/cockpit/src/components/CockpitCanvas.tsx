@@ -925,6 +925,10 @@ function PaneContainer({
     <section
       ref={sectionRef}
       data-enter={entered && (isWebpage ? "fade" : entered.name)}
+      // Once in, a pane that is moved must not come in again.
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget) e.currentTarget.removeAttribute("data-enter");
+      }}
       aria-label={pane.title}
       data-pane-id={pane.id}
       data-active={focused}
