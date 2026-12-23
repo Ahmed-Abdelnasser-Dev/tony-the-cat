@@ -53,7 +53,10 @@ button.pane-row:hover, .explorer-row:hover { background: var(--color-selected); 
 .pane-list { min-height: 0; flex: 1; padding: 2px 10px 10px; overflow-y: auto; }
 .pane-empty { display: grid; height: 100%; flex: 1; place-items: center; padding: 24px; color: var(--color-soft); text-align: center; }
 
-.explorer-bar { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; }
+.explorer-bar { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; container-type: inline-size; }
+/* A narrow Pane trades the less used buttons for one menu, so the path keeps its room. */
+@container (max-width: 459.98px) { .explorer-bar .explorer-wide { display: none; } }
+@container (min-width: 460px) { .explorer-bar .explorer-narrow { display: none; } }
 .explorer-nav-group, .explorer-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .explorer-breadcrumbs { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; overflow: hidden; white-space: nowrap; }
 .explorer-crumb-wrap { display: inline-flex; min-width: 0; align-items: center; gap: 2px; }

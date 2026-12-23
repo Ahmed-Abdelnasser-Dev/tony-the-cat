@@ -31,26 +31,28 @@ export function useDrawnRows(
       ),
   });
 
-  /** A row to give the keyboard once it is drawn. */
-  const wantedRef = useRef<number | null>(null);
-  const focusWanted = () => {
-    const index = wantedRef.current;
-    if (index === null) return;
-    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
+  /** A row to bring into view, and maybe give the keyboard, once it is drawn. */
+  const wantedRef = useRef<{ index: number; focus: boolean } | null>(null);
+  const settleWanted = () => {
+    const wanted = wantedRef.current;
+    if (!wanted) return;
+    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-index="${wanted.index}"]`);
     if (!row) return;
     wantedRef.current = null;
-    virtual.scrollToIndex(index);
-    row.focus({ preventScroll: true });
+    virtual.scrollToIndex(wanted.index);
+    if (wanted.focus) row.focus({ preventScroll: true });
   };
-  useLayoutEffect(focusWanted);
+  useLayoutEffect(settleWanted);
+
+  const want = (index: number, focus: boolean) => {
+    wantedRef.current = { index, focus };
+    virtual.scrollToIndex(index);
+    settleWanted();
+  };
 
   useImperativeHandle(ref, () => ({
-    focus(index) {
-      wantedRef.current = index;
-      virtual.scrollToIndex(index);
-      focusWanted();
-    },
-    reveal: (index) => virtual.scrollToIndex(index),
+    focus: (index) => want(index, true),
+    reveal: (index) => want(index, false),
     pageSize: () => {
       const height = (scrollRef.current?.clientHeight ?? 0) - headerHeight;
       return Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);

@@ -42,7 +42,7 @@ export function FileExplorerView({
 }) {
   const { view, sort, descending, hidden } = useExplorerSettings();
   const folder = useFolderHistory(paneId, rootDir);
-  const { currentDir, restored, giveUp } = folder;
+  const { currentDir, settle } = folder;
   const [entries, setEntries] = useState<DirEntryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +77,13 @@ export function FileExplorerView({
   const pressedRef = useRef(false);
   const press = () => {
     pressedRef.current = true;
-    window.addEventListener("pointerup", () => (pressedRef.current = false), { capture: true, once: true });
+    typedRef.current.text = "";
+    const ends = ["pointerup", "pointercancel"] as const;
+    const end = () => {
+      pressedRef.current = false;
+      for (const type of ends) window.removeEventListener(type, end, true);
+    };
+    for (const type of ends) window.addEventListener(type, end, true);
   };
 
   useEffect(() => {
@@ -100,10 +106,10 @@ export function FileExplorerView({
         if (!isLatest()) return;
         setEntries(list);
         setError(null);
+        settle(true);
       } catch (e) {
         if (!isLatest()) return;
-        if (restored) giveUp(dir);
-        else setError(String(e));
+        if (!settle(false)) setError(String(e));
       } finally {
         if (isLatest()) {
           setLoading(false);
@@ -111,8 +117,20 @@ export function FileExplorerView({
         }
       }
     },
-    [restored, giveUp]
+    [settle]
   );
+
+  useEffect(() => {
+    typedRef.current.text = "";
+  }, [currentDir]);
+
+  // The other view starts at the top: bring the cursor back into it.
+  const viewShownRef = useRef(view);
+  useEffect(() => {
+    if (viewShownRef.current === view) return;
+    viewShownRef.current = view;
+    viewRef.current?.reveal(cursorIndex);
+  }, [view]);
 
   useEffect(() => {
     void load(currentDir, hidden);
@@ -124,8 +142,10 @@ export function FileExplorerView({
   useEffect(() => {
     if (!refocusRef.current || loading || shownDir !== currentDir || inlineAction) return;
     refocusRef.current = false;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const index = visibleEntries.findIndex((item) => selected.has(item.path));
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== rootRef.current) return;
+    const atCursor = selected.has(visibleEntries[cursorIndex]?.path);
+    const index = atCursor ? cursorIndex : visibleEntries.findIndex((item) => selected.has(item.path));
     if (index >= 0) viewRef.current?.focus(index);
     else rootRef.current?.focus();
   }, [loading, shownDir, currentDir, inlineAction, entries]);
@@ -136,8 +156,15 @@ export function FileExplorerView({
       onJobEnd(({ destDir, folders, results, removed }) => {
         if (!folders.includes(currentDir)) return;
         if (rootRef.current?.contains(document.activeElement)) refocusRef.current = true;
+        const pasted = destDir === currentDir && results.length > 0;
+        // The row with the keyboard may not be drawn once the choice moves off it. The list
+        // holds the keyboard until the new listing is here.
+        const row = document.activeElement?.closest<HTMLElement>(".explorer-row");
+        if (row && rootRef.current?.contains(row) && (pasted || removed.includes(row.title))) {
+          rootRef.current.focus();
+        }
         drop(new Set(removed));
-        if (destDir === currentDir && results.length > 0) only(...results);
+        if (pasted) only(...results);
         void load(currentDir, hidden);
       }),
     [currentDir, hidden, load, drop, only]
@@ -376,8 +403,9 @@ export function FileExplorerView({
     }
     if (visibleEntries.length === 0) return;
     const next = moveTarget(e.key, at);
-    if (next !== null) {
+    if (next !== null && onList) {
       e.preventDefault();
+      typedRef.current.text = "";
       goTo(next, e.shiftKey);
       return;
     }

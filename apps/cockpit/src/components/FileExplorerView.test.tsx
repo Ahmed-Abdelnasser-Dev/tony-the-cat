@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileExplorerView } from "./FileExplorerView";
 import { clearFileClipboard } from "../lib/fileClipboard";
-import { rememberFolder, resetExplorerSettings } from "../lib/explorerSettings";
+import { recallFolder, rememberFolder, resetExplorerSettings } from "../lib/explorerSettings";
 import { resetFileJobs, startJob } from "../lib/fileJobs";
 import { closeNews, getNews } from "../lib/news";
 import { api, type DirEntryItem, type FileJobEvent } from "../types";
@@ -74,6 +74,7 @@ describe("FileExplorerView", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
   it("selects on single-click and opens on double-click", async () => {
@@ -468,6 +469,12 @@ describe("FileExplorerView", () => {
       expect(page).toBeLessThan(20);
       await user.keyboard("{PageUp}");
       expect(option(/f0000/)).toHaveFocus();
+      await user.keyboard("{Shift>}{PageDown}{/Shift}");
+      expect(option(new RegExp(`f00${page}`))).toHaveFocus();
+      expect(selected()).toHaveLength(page + 1);
+      await user.keyboard("{Shift>}{PageUp}{/Shift}");
+      expect(option(/f0000/)).toHaveFocus();
+      expect(selected()).toEqual(["f0000.txt"]);
 
       await user.keyboard("{Shift>}{End}{/Shift}");
       expect(option(/f4999/)).toHaveFocus();
@@ -503,7 +510,6 @@ describe("FileExplorerView", () => {
     now += 701;
     await user.keyboard("my f");
     expect(option(/my file/)).toHaveFocus();
-    vi.mocked(Date.now).mockRestore();
   });
 
   it("leaves the keyboard to the press that makes its Pane the active one", async () => {
@@ -671,6 +677,30 @@ describe("FileExplorerView", () => {
       expect(await screen.findByRole("option", { name: /src/ })).toBeInTheDocument();
       expect(screen.queryByRole("alert")).toBeNull();
     });
+
+    it("keeps the folder it could not open until the user goes somewhere", async () => {
+      const user = userEvent.setup();
+      tree();
+      rememberFolder("pane-1", "/proj", "/proj/old");
+      open("pane-1");
+      const src = await screen.findByRole("option", { name: /src/ });
+      expect(recallFolder("pane-1", "/proj")).toBe("/proj/old");
+      await user.dblClick(src);
+      expect(recallFolder("pane-1", "/proj")).toBe("/proj/src");
+    });
+
+    it("stays in its folder when a later listing fails", async () => {
+      const user = userEvent.setup();
+      tree();
+      rememberFolder("pane-1", "/proj", "/proj/src");
+      open("pane-1");
+      await screen.findByRole("option", { name: /app\.tsx/ });
+      vi.mocked(api.listDirEntries).mockRejectedValue(new Error("busy"));
+      await user.click(screen.getByRole("button", { name: "Refresh folder" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("busy");
+      expect(screen.getByRole("navigation", { name: "Folder path" })).toHaveAttribute("title", "/proj/src");
+      expect(recallFolder("pane-1", "/proj")).toBe("/proj/src");
+    });
   });
 
   it.each([
@@ -693,5 +723,115 @@ describe("FileExplorerView", () => {
     await waitFor(() => expect(row).toHaveFocus());
     expect(screen.getByRole("button", { name: "Hide hidden files" })).toBeInTheDocument();
     expect(getNews()).toEqual({ kind: "note", text: "Hidden files are shown now" });
+  });
+
+  it("moves only from the list, not from a button or a column header", async () => {
+    const user = userEvent.setup();
+    await show([entry("a.ts"), entry("b.ts")]);
+    await user.click(option(/a\.ts/));
+    const button = screen.getByRole("button", { name: "New folder" });
+    const crumb = within(screen.getByRole("navigation", { name: "Folder path" })).getByRole("button");
+    for (const control of [button, crumb]) {
+      control.focus();
+      await user.keyboard("{ArrowDown}{End}{PageDown}");
+      expect(control).toHaveFocus();
+      expect(selected()).toEqual(["a.ts"]);
+    }
+  });
+
+  it("forgets what was typed after an arrow, a click and a new folder", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Date, "now").mockReturnValue(1000);
+    vi.mocked(api.listDirEntries).mockImplementation(async (dir) =>
+      dir === "/proj"
+        ? [entry("bin", { is_dir: true }), entry("alpha"), entry("beta"), entry("ink"), entry("rho")]
+        : [entry("apple", { dir }), entry("nut", { dir })]
+    );
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await user.click(await screen.findByRole("option", { name: /alpha/ }));
+    await user.keyboard("b{ArrowDown}r");
+    expect(option(/rho/)).toHaveFocus();
+    await user.click(option(/alpha/));
+    await user.keyboard("b");
+    await user.click(option(/alpha/));
+    await user.keyboard("i");
+    expect(option(/ink/)).toHaveFocus();
+    await user.dblClick(option(/bin/));
+    await screen.findByRole("option", { name: /apple/ });
+    await user.keyboard("n");
+    expect(option(/nut/)).toHaveFocus();
+  });
+
+  it("listens to focus requests again after a press that was cancelled", async () => {
+    const view = (seq: number) => (
+      <FileExplorerView rootDir="/proj" focused focusRequestSeq={seq} onOpenFile={vi.fn()} />
+    );
+    vi.mocked(api.listDirEntries).mockResolvedValue([entry("a.ts")]);
+    const { rerender } = render(view(1));
+    const row = await screen.findByRole("option", { name: /a\.ts/ });
+    fireEvent.pointerDown(row);
+    fireEvent.pointerCancel(row);
+    rerender(view(2));
+    expect(row).toHaveFocus();
+  });
+
+  it.each([
+    ["out of view", 3000],
+    ["still in view", 0],
+  ])("takes the keyboard from a row %s to what was pasted, and never drops it", async (_, scrolled) => {
+    const user = userEvent.setup();
+    let listed!: (items: DirEntryItem[]) => void;
+    await show(many(200));
+    await user.click(option(/f0005/));
+    const list = screen.getByRole("listbox");
+    list.scrollTop = scrolled;
+    fireEvent.scroll(list);
+    await act(() => startJob("copy", ["/else/x"], "/proj"));
+    vi.mocked(api.listDirEntries).mockImplementation(
+      () => new Promise((resolve) => (listed = resolve))
+    );
+    act(() => emit(ended({ results: ["/proj/pasted"] })));
+    expect(document.body).not.toHaveFocus();
+    await act(async () => listed([...many(200), entry("pasted")]));
+    expect(option(/pasted/)).toHaveFocus();
+  });
+
+  it("keeps the chosen file in view when the view changes", async () => {
+    const user = userEvent.setup();
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo;
+    // Without a height to scroll, every offset is cut to zero.
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(20_000);
+    try {
+      await show(many(200));
+      await user.click(option(/f0000/));
+      await user.keyboard("{End}");
+      scrollTo.mockClear();
+      await user.click(screen.getByRole("button", { name: "Change view" }));
+      await user.click(screen.getByRole("menuitemcheckbox", { name: /Details/ }));
+      expect(scrollTo.mock.calls.at(-1)?.[0].top).toBeGreaterThan(5000);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollTo;
+    }
+  });
+
+  it("has the less used buttons in one menu for a narrow Pane", async () => {
+    const user = userEvent.setup();
+    await show([entry("a.ts")]);
+    const more = async (name: RegExp) => {
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      await user.click(screen.getByRole("menuitem" + (name.source === "Show hidden files" ? "checkbox" : ""), { name }));
+    };
+    await more(/New file/);
+    expect(screen.getByRole("textbox", { name: "New file name" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await more(/New folder/);
+    expect(screen.getByRole("textbox", { name: "New folder name" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await more(/Show hidden files/);
+    await waitFor(() => expect(api.listDirEntries).toHaveBeenLastCalledWith("/proj", true));
+    vi.mocked(api.listDirEntries).mockClear();
+    await more(/Refresh folder/);
+    expect(api.listDirEntries).toHaveBeenCalled();
   });
 });
