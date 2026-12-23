@@ -235,10 +235,13 @@ fn check(watch: &dyn Watch) -> Result<(), Stop> {
 
 /// A new folder only its owner can look into.
 fn private_dir(path: &Path) -> std::io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(path)
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)
 }
 
 /// A new file only its owner can read.
@@ -394,13 +397,37 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// An absolute Windows path in the form that may be longer than 260 characters. It must be
+/// normalized already, since nothing in this form is.
+#[cfg(any(windows, test))]
+fn extended_length(path: &[u16]) -> Vec<u16> {
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    let starts = |text: &str| path.starts_with(&wide(text));
+    let (prefix, rest) = if starts(r"\\?\") || starts(r"\\.\") {
+        ("", path)
+    } else if starts(r"\\") {
+        (r"\\?\UNC\", &path[2..])
+    } else if path.get(1) == Some(&u16::from(b':')) {
+        (r"\\?\", path)
+    } else {
+        ("", path)
+    };
+    let mut out = wide(prefix);
+    out.extend_from_slice(rest);
+    out
+}
+
 #[cfg(windows)]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
     use windows::core::PCWSTR;
-    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (old, new) = (wide(from), wide(to));
+    // std does this for its own calls; a direct one has to do it itself.
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let full: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+        Ok(extended_length(&full).into_iter().chain([0]).collect())
+    };
+    let (old, new) = (wide(from)?, wide(to)?);
     // Without flags it neither replaces nor copies to another disk.
     // SAFETY: both are NUL-terminated and live through the call.
     unsafe { MoveFileExW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr()), MOVE_FILE_FLAGS(0)) }
@@ -429,6 +456,16 @@ fn place(from: &Path, dest_dir: &Path, name: &OsStr, is_dir: bool) -> std::io::R
     rename_to_free(from, || unique_dest_path(dest_dir, name, is_dir))
 }
 
+/// Takes back the temporary copy when dropped, so that a panic does not leave it either. A
+/// finished one is gone from this name by then.
+struct Unfinished<'a>(&'a Path);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        discard(self.0);
+    }
+}
+
 /// Copies `src` into `dest_dir`, or leaves nothing of it there.
 fn copy_into(
     src: &Path,
@@ -439,14 +476,11 @@ fn copy_into(
 ) -> Result<PathBuf, Stop> {
     let name = file_name(src)?;
     let temp = temp_path(dest_dir, name, tag);
-    let copied = copy_entry(src, &temp, sync, watch).and_then(|()| {
+    let _unfinished = Unfinished(&temp);
+    copy_entry(src, &temp, sync, watch).and_then(|()| {
         place(&temp, dest_dir, name, is_real_dir(src))
             .map_err(|e| Stop::Failed(format!("Could not copy {}: {e}", src.display())))
-    });
-    if copied.is_err() {
-        discard(&temp);
-    }
-    copied
+    })
 }
 
 fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(), String> {
@@ -669,6 +703,41 @@ pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<Spreadsh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_in_the_middle_of_a_copy_leaves_no_part_of_it() {
+        struct Panics;
+        impl Watch for Panics {
+            fn copied(&mut self, _bytes: u64) {
+                panic!("boom");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (file, dest) = (dir.path().join("file"), dir.path().join("dest"));
+        fs::write(&file, "something").unwrap();
+        fs::create_dir(&dest).unwrap();
+
+        let ended = std::panic::catch_unwind(|| {
+            run(JobKind::Copy, std::slice::from_ref(&file), Some(&dest), "t", &mut Panics)
+        });
+
+        assert!(ended.is_err());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn long_windows_paths_take_the_extended_form() {
+        for (plain, extended) in [
+            (r"C:\dir\file", r"\\?\C:\dir\file"),
+            (r"\\server\share\file", r"\\?\UNC\server\share\file"),
+            (r"\\?\C:\dir", r"\\?\C:\dir"),
+            (r"\\.\pipe\x", r"\\.\pipe\x"),
+            (r"dir\file", r"dir\file"),
+        ] {
+            let wide: Vec<u16> = plain.encode_utf16().collect();
+            assert_eq!(String::from_utf16(&extended_length(&wide)).unwrap(), extended, "{plain}");
+        }
+    }
 
     #[test]
     fn a_rename_never_replaces_what_is_there() {

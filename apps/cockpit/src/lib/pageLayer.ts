@@ -87,13 +87,31 @@ function outline(b: Box, whole: Box, origin: Box): string {
   );
 }
 
+/** A box, or a part of the box `whole`, whose corners alone are round. */
+type Part = Box & { whole?: Box };
+
+/** What of `a` lies outside `b`. */
+function without(a: Part, b: Box): Part[] {
+  const cut = common(a, b);
+  if (!cut) return [a];
+  const whole = a.whole ?? a;
+  return [
+    { x: a.x, y: a.y, width: a.width, height: cut.y - a.y },
+    { x: a.x, y: bottom(cut), width: a.width, height: bottom(a) - bottom(cut) },
+    { x: a.x, y: cut.y, width: cut.x - a.x, height: cut.height },
+    { x: right(cut), y: cut.y, width: right(a) - right(cut), height: cut.height },
+  ]
+    .filter((part) => part.width > 0 && part.height > 0)
+    .map((part) => ({ ...part, radius: whole.radius, whole }));
+}
+
 /** Everything of `frame` but the pages; what lies over a page inside the frame stays. */
-export function holePath(frame: Box, holes: Box[], over: Box[]): string {
+export function holePath(frame: Box, holes: Box[], over: Part[]): string {
   const lines = [frame, ...holes].map((b) => outline(b, b, frame));
   for (const hole of holes) {
     for (const o of over) {
       const part = common(hole, o);
-      if (part) lines.push(outline(part, o, frame));
+      if (part) lines.push(outline(part, o.whole ?? o, frame));
     }
   }
   return `path(evenodd, "${lines.join("")}")`;
@@ -108,18 +126,19 @@ function apply() {
   const frame = document.querySelector<HTMLElement>(".frame");
   if (!frame) return;
   const overlays = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map(boxOf);
-  // Under an overlay a card needs no hole of its own, and a second cut would open the overlay.
-  const cards = [...frame.querySelectorAll(PAGE_CARD_SELECTOR)]
-    .map(boxOf)
-    .filter((card) => !overlays.some((o) => common(card, o)));
+  // Where an overlay lies on a card it is cut out already, and a second cut would open it again.
+  const cards = [...frame.querySelectorAll(PAGE_CARD_SELECTOR)].flatMap((card) =>
+    overlays.reduce<Part[]>((parts, o) => parts.flatMap((part) => without(part, o)), [boxOf(card)]),
+  );
   const lifted = cards.some((card) => [...pages.values()].some((p) => common(p.box, card)));
   const raised = covered || lifted;
-  if (raised) {
+  // Only a card does not show an undrawn tab: its hole would open on the window behind.
+  if (covered) {
     for (const p of pages.values()) if (p.tab && !p.closed) hasDrawn(p.tab);
   }
   // The hole is there whenever a drawn page is, so swapping the layers never shows what is
   // behind both.
-  const holes = [...pages.values()].filter((p) => raised || !p.tab || drawn.has(p.tab)).map((p) => p.box);
+  const holes = [...pages.values()].filter((p) => covered || !p.tab || drawn.has(p.tab)).map((p) => p.box);
   if (holes.length > 0) {
     const path = holePath(frame.getBoundingClientRect(), holes, [...overlays, ...cards]);
     if (path !== shownPath) frame.style.clipPath = shownPath = path;

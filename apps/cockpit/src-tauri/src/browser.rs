@@ -1879,6 +1879,9 @@ mod gtk_layer {
         static OVERLAY: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
         /// Whether the main webview is above the browser webviews.
         static COVERED: Cell<bool> = const { Cell::new(false) };
+        /// The main webview and where it last let the pointer through, kept for a first page
+        /// that arrives when the interface is raised already.
+        static RAISED: RefCell<Option<(WebView, Option<super::PassThrough>)>> = const { RefCell::new(None) };
         /// Exact overlay allocation rectangles keyed by widget pointer.
         /// Using `connect_get_child_position` avoids `set_size_request` (which
         /// locks GTKApplicationWindow's minimum size on Wayland/X11) and avoids
@@ -1969,6 +1972,12 @@ mod gtk_layer {
         }
         overlay.queue_allocate();
         child.show_all();
+        // Before the first page there were no windows to shape.
+        RAISED.with(|slot| {
+            if let Some((main, through)) = slot.borrow().as_ref() {
+                shape_input(main, through.as_ref());
+            }
+        });
     }
 
     /// The input shape of the main webview's windows: all of it, but for `through.pages` beside
@@ -1996,6 +2005,7 @@ mod gtk_layer {
 
     pub fn cover(main: &WebView, covered: bool, through: Option<&super::PassThrough>) {
         COVERED.set(covered);
+        RAISED.with(|slot| *slot.borrow_mut() = Some((main.clone(), through.cloned())));
         OVERLAY.with(|slot| {
             let slot = slot.borrow();
             // Without a page there is nothing to swap.

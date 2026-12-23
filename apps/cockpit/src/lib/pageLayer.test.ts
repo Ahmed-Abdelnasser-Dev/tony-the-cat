@@ -244,3 +244,28 @@ it("takes all input back while a dialog is open, and keeps the card's place cove
   coverPages(false);
   await vi.waitFor(() => expect(vi.mocked(api.browserCover).mock.calls.at(-1)).toHaveLength(2));
 });
+
+it("keeps the part of a card that a small overlay leaves free", async () => {
+  placePage("a", box(100, 146, 400, 300));
+  card(new DOMRect(300, 300, 200, 100));
+  // A menu over the card's right half.
+  card(new DOMRect(400, 250, 300, 200), "data-cockpit-overlay");
+  coverPages(true);
+  await vi.waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
+  expect(frame.style.clipPath).toContain("M 300 254 h 100 v 100 h -100 Z");
+});
+
+it("leaves a tab that has not drawn its cover while only a card raises the interface", async () => {
+  placePage("a", box(100, 146, 400, 300), "new-tab");
+  card(new DOMRect(300, 400, 100, 40));
+  layPages();
+  await vi.waitFor(() =>
+    expect(api.browserCover).toHaveBeenLastCalledWith(true, { pages: [], cards: [box(300, 400, 100, 40)] }),
+  );
+  expect(frame.style.clipPath).toBe("");
+  loaded("a", "new-tab");
+  await vi.waitFor(() =>
+    expect(vi.mocked(api.browserCover).mock.calls.at(-1)![1]).toMatchObject({ pages: [box(100, 146, 400, 300)] }),
+  );
+  expect(frame.style.clipPath).not.toBe("");
+});
