@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { noteEnded, noteStarted } from "../lib/agentStatus";
 import { changeTextSize, keepTextSizes, textSize } from "../lib/textSize";
+import { noteKey, startMotion } from "../lib/motion";
 import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import {
   api,
@@ -349,8 +350,6 @@ describe("CockpitCanvas", () => {
 
     onUpdateSplitRatio.mockClear();
     const canvasRoot = screen.getByLabelText("Open sessions");
-    const p1Region = screen.getByRole("region", { name: "Pane 1" });
-    await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
 
     const colBar = colDivider.firstElementChild as HTMLElement;
     expect(colDivider.className).not.toContain("focus-visible:outline-none");
@@ -362,15 +361,11 @@ describe("CockpitCanvas", () => {
 
     fireEvent.pointerDown(colDivider, { button: 0, clientX: 596, clientY: 200 });
     expect(canvasRoot).toHaveAttribute("data-layout-interacting", "true");
-    expect(p1Region.className).not.toContain("pane-rect-animated");
     expect(colBar.style.background).toBe("var(--color-accent)");
     fireEvent.pointerMove(window, { clientX: 716, clientY: 200 });
     fireEvent.pointerUp(window, { clientX: 716, clientY: 200 });
     expect(onUpdateSplitRatio).toHaveBeenCalledWith("root", expect.any(Number));
     expect(canvasRoot).not.toHaveAttribute("data-layout-interacting");
-    // Transitions stay off while the post-drag persist echo settles, then return.
-    expect(p1Region.className).not.toContain("pane-rect-animated");
-    await waitFor(() => expect(p1Region.className).toContain("pane-rect-animated"));
     expect(colBar.style.background).toBe("");
   });
 
@@ -836,5 +831,158 @@ describe("CockpitCanvas text size", () => {
     openMenu("Shell");
     await user.click(item(/Normal text size/));
     expect(textSize("t1")).toBe(13);
+  });
+});
+
+describe("CockpitCanvas motion", () => {
+  const animate = vi.fn();
+  const cancel = vi.fn();
+  let stop: () => void;
+  let resize: (width: number, height: number) => void;
+  const originalRO = globalThis.ResizeObserver;
+
+  beforeEach(() => {
+    animate.mockReset().mockImplementation(() => ({ cancel }));
+    cancel.mockReset();
+    Element.prototype.animate = animate;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        resize = (width, height) =>
+          act(() => cb([{ contentRect: { width, height } } as ResizeObserverEntry], this as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as typeof ResizeObserver;
+    stop = startMotion();
+  });
+  afterEach(() => {
+    stop();
+    delete (Element.prototype as Partial<Element>).animate;
+    globalThis.ResizeObserver = originalRO;
+    vi.useRealTimers();
+  });
+
+  const files = (id: string) => makePane(id, id, { type: "files" });
+  const web = (id: string) => makePane(id, id, { type: "webpage", url: "http://localhost:5173/" });
+  const columns = (ratio_bp: number, a = "p1", b = "p2"): LayoutNode => ({
+    type: "split",
+    axis: "col",
+    ratio_bp,
+    first: { type: "leaf", pane_id: a },
+    second: { type: "leaf", pane_id: b },
+  });
+  const pane = (name: string) => screen.getByRole("region", { name });
+  const two = (panes = [files("p1"), files("p2")]) => {
+    const view = renderCanvas({
+      workspace: makeWorkspace(panes),
+      visiblePanes: panes,
+      layoutTree: columns(500),
+      onUpdateSplitRatio: vi.fn(),
+      onDropPane: vi.fn(),
+    });
+    const change = (over: Partial<CockpitCanvasProps>) =>
+      view.rerender(<CockpitCanvas {...view.props} {...over} />);
+    return { ...view, panes, change };
+  };
+
+  it("puts a pane in its final box at once and only uncovers it", () => {
+    const { change } = two();
+    const before = parseFloat(pane("p1").style.width);
+    expect(animate).not.toHaveBeenCalled();
+    change({ layoutTree: columns(700) });
+    expect(parseFloat(pane("p1").style.width)).toBeGreaterThan(before);
+    // Only the one that grew.
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate.mock.contexts[0]).toBe(pane("p1"));
+    expect(animate.mock.calls[0][1]).toEqual({ duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    change({ layoutTree: columns(700) });
+    expect(cancel).not.toHaveBeenCalled();
+    change({ layoutTree: columns(800) });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a pane on its way in from bringing scrollbars", () => {
+    two();
+    expect(screen.getByTestId("cockpit-stage")).toHaveClass("overflow-clip");
+  });
+
+  it("does not move while a divider is dragged", () => {
+    const { change } = two();
+    fireEvent.pointerDown(screen.getByRole("separator"), { button: 0, clientX: 600, clientY: 200 });
+    change({ layoutTree: columns(700) });
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("does not move while the window is resized", () => {
+    two();
+    resize(1400, 900);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("does not move after a key", () => {
+    const { change } = two();
+    noteKey();
+    change({ layoutTree: columns(700) });
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("never clips a web page pane, which may only fade", () => {
+    const { change } = two([web("p1"), files("p2")]);
+    change({ layoutTree: columns(700) });
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("marks a new pane, and none of the project shown at start", () => {
+    const { change, panes } = two();
+    expect(pane("p1")).not.toHaveAttribute("data-enter");
+    const more = [...panes, files("p3"), web("w")];
+    change({ workspace: makeWorkspace(more), visiblePanes: more, layoutTree: undefined });
+    expect(pane("p1")).not.toHaveAttribute("data-enter");
+    expect(pane("p3")).toHaveAttribute("data-enter", "new");
+    expect(pane("w")).toHaveAttribute("data-enter", "fade");
+  });
+
+  it("another project arrives from the side of the rail it is on", () => {
+    const project = (id: string, ids: string[]) => ({
+      ...makeWorkspace([...ids.map(files), web(`${id}-web`)]),
+      id,
+    });
+    const [upper, lower] = [project("upper", ["a"]), project("lower", ["b"])];
+    const show = (ws: DesktopWorkspace) => ({
+      workspace: ws,
+      workspaces: [upper, lower],
+      visiblePanes: ws.panes,
+      layoutTree: undefined,
+    });
+    const { rerender, props } = renderCanvas(show(upper));
+    rerender(<CockpitCanvas {...props} {...show(lower)} />);
+    expect(pane("b")).toHaveAttribute("data-enter", "arrive");
+    expect(pane("b").style.getPropertyValue("--way")).toBe("10px");
+    expect(pane("lower-web")).toHaveAttribute("data-enter", "fade");
+    rerender(<CockpitCanvas {...props} {...show(upper)} />);
+    expect(pane("a")).toHaveAttribute("data-enter", "arrive");
+    expect(pane("a").style.getPropertyValue("--way")).toBe("-10px");
+  });
+
+  describe("a pane that goes", () => {
+    const copies = () => document.querySelectorAll('[data-testid="cockpit-stage"] > .leaving');
+
+    it("leaves a picture of its header when closed or hidden by Expand", () => {
+      const { change, panes } = two();
+      change({ visiblePanes: [panes[0]], layoutTree: undefined });
+      expect(copies()).toHaveLength(1);
+      expect(copies()[0]).toHaveClass("pane", "leave-fade");
+      expect(copies()[0]).toHaveTextContent("p2");
+      expect(copies()[0].children).toHaveLength(1);
+    });
+
+    it("leaves none when the whole project is left", () => {
+      const { change } = two();
+      const other = [files("x"), files("y")];
+      change({ workspace: { ...makeWorkspace(other), id: "ws-2" }, visiblePanes: other, layoutTree: undefined });
+      expect(copies()).toHaveLength(0);
+    });
   });
 });

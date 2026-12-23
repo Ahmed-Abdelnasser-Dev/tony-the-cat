@@ -1431,6 +1431,12 @@ export function App() {
   }, [activeWs]);
   const visiblePaneIds = useMemo(() => visiblePanes.map((p) => p.id), [visiblePanes]);
 
+  // The sessions list slides in when it is shown, not when the first project appears with it.
+  const projectShownRef = useRef(false);
+  useEffect(() => {
+    if (activeWs) projectShownRef.current = true;
+  });
+
   // Only a project that sleeps takes time to open.
   const wakingName =
     pendingWorkspaceId !== null && asleepWorkspaceIds.has(pendingWorkspaceId)
@@ -1528,6 +1534,7 @@ export function App() {
         <div className="frame-body">
         {listShown && activeWs && (
           <SessionList
+            slidesIn={projectShownRef.current}
             workspace={activeWs}
             dirtyPanes={dirtyPanes}
             onFocusPane={(paneId) => void handleFocusPane(activeWs.id, paneId, true)}
