@@ -401,6 +401,15 @@ describe("App keyboard owner", () => {
       await waitFor(() => expect(api.browserFocus).toHaveBeenCalledTimes(1));
     });
 
+    it("a shortcut from a web page is instant too", async () => {
+      await startOnPage();
+      document.documentElement.removeAttribute("data-by-key");
+      // A chord that opens and toggles nothing, so nothing is left behind.
+      await forward("keydown", { key: "q", code: "KeyQ" });
+      expect(document.documentElement).toHaveAttribute("data-by-key");
+      document.documentElement.removeAttribute("data-by-key");
+    });
+
     it("leaves it with a dialog that the shortcut opened", async () => {
       await startOnPage();
       await forward("keydown", { key: "k", code: "KeyK" });

@@ -32,6 +32,7 @@ import {
   ownerForPointer,
   type KeyboardOwner,
 } from "./lib/keyboardOwner";
+import { noteKey } from "./lib/motion";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import { NewProject } from "./components/dialogs/NewProject";
 import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialogs/Questions";
@@ -1148,6 +1149,7 @@ export function App() {
       if (p.event_type === "keyup") {
         handleKeyUp(synthetic);
       } else {
+        noteKey();
         lastForwardedAt = Date.now();
         // The page has the keyboard, whatever the DOM still says is focused.
         handleKeyDown(synthetic, false);

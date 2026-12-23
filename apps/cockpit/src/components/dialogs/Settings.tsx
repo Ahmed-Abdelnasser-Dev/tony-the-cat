@@ -2,7 +2,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import pkg from "../../../package.json";
 import { setCopyOnSelect, useCopyOnSelect } from "../../lib/clipboardSettings";
-import { CATS, setCat, useCat, type Cat } from "../../lib/lookSettings";
+import {
+  CATS,
+  setAnimations,
+  setCat,
+  setCatSounds,
+  useAnimations,
+  useCat,
+  useCatSounds,
+  type Cat,
+} from "../../lib/lookSettings";
 import { api, type GraphicsState } from "../../types";
 import { Tony } from "../cat/Tony";
 import { ShortcutSettings } from "../ShortcutSettings";
@@ -37,6 +46,22 @@ function CopySetting() {
   return (
     <Row name={label}>
       <Switch label={label} checked={useCopyOnSelect()} onChange={setCopyOnSelect} />
+    </Row>
+  );
+}
+
+function AnimationsSetting() {
+  return (
+    <Row name="Animations">
+      <Switch label="Animations" checked={useAnimations()} onChange={setAnimations} />
+    </Row>
+  );
+}
+
+function CatSoundsSetting() {
+  return (
+    <Row name="Cat sounds">
+      <Switch label="Cat sounds" checked={useCatSounds()} onChange={setCatSounds} />
     </Row>
   );
 }
@@ -134,6 +159,8 @@ export function Settings({ open, theme, onTheme, onClose, onFallbackFocus }: Set
         />
       </Row>
       <CatSetting />
+      <AnimationsSetting />
+      <CatSoundsSetting />
       <CopySetting />
       <GraphicsSetting />
       <ShortcutSettings />

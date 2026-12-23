@@ -10,7 +10,7 @@
 .pane[data-active="true"] > .pane-header { color: var(--color-ink); }
 .pane-grip { display: grid; width: 24px; height: 24px; flex: none; place-items: center; border-radius: 6px; cursor: inherit; }
 /* Hidden without taking room, but not removed: the keyboard still reaches them. */
-.pane-actions { display: flex; width: 0; flex: none; gap: 2px; margin-left: auto; overflow: hidden; opacity: 0; transition: opacity 120ms ease; }
+.pane-actions { display: flex; width: 0; flex: none; gap: 2px; margin-left: auto; overflow: hidden; opacity: 0; transition: opacity var(--t-menu) var(--ease); }
 .pane[data-active="true"] > .pane-header .pane-actions,
 .pane:hover > .pane-header .pane-actions,
 .pane-actions:focus-within { width: auto; overflow: visible; opacity: 1; }

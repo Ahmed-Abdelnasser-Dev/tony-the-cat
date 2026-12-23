@@ -51,7 +51,7 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
   border-radius: 13px;
   background: var(--color-list);
   color: var(--own);
-  transition: background-color 150ms ease, border-radius 200ms ease;
+  transition: background-color 150ms ease, border-radius var(--t-move) var(--ease);
 }
 .rail-project:hover .rail-tile { background: var(--color-selected); }
 .rail-project[aria-current] { color: var(--color-ink); font-weight: 500; }

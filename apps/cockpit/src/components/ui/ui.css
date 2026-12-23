@@ -65,7 +65,7 @@ html.light .ui-button:hover { filter: brightness(0.95); }
   flex: none;
   border-radius: 11px;
   background: var(--color-line-strong);
-  transition: background-color 180ms ease;
+  transition: background-color var(--t-menu) ease;
 }
 .ui-switch::after {
   position: absolute;
@@ -76,7 +76,7 @@ html.light .ui-button:hover { filter: brightness(0.95); }
   border-radius: 50%;
   background: var(--color-knob);
   content: "";
-  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform var(--t-menu) var(--ease);
 }
 .ui-switch[aria-checked="true"] { background: var(--color-accent); }
 .ui-switch[aria-checked="true"]::after { background: var(--color-on-accent); transform: translateX(14px); }

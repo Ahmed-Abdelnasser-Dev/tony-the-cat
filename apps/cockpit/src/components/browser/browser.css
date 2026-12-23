@@ -1,13 +1,13 @@
 .browser { display: flex; height: 100%; flex-direction: column; overflow: hidden; }
 
 .browser-tabs { display: flex; min-width: 0; align-items: center; gap: 2px; }
-.browser-tabs [role="tablist"] { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.browser-tabs :is([role="tablist"], [data-role="tablist"]) { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .browser-tab { display: flex; min-width: 92px; max-width: 190px; height: 30px; flex: 0 1 auto; align-items: center; padding-right: 4px; border-radius: 8px; color: var(--color-soft); font-weight: 400; }
 .browser-tab:hover,
 .browser-tab[data-active] { background: var(--color-selected); }
 .browser-tab[data-active] { color: var(--color-ink); font-weight: 500; }
 .browser-tab[data-asleep] { opacity: 0.6; }
-.browser-tab [role="tab"] { display: flex; min-width: 0; height: 100%; flex: 1; align-items: center; gap: 8px; padding: 0 4px 0 10px; border-radius: 8px; }
+.browser-tab :is([role="tab"], [data-role="tab"]) { display: flex; min-width: 0; height: 100%; flex: 1; align-items: center; gap: 8px; padding: 0 4px 0 10px; border-radius: 8px; }
 .browser-tab-failed { color: var(--color-bad); }
 .browser-tab-close { display: grid; width: 22px; height: 22px; flex: none; place-items: center; border-radius: 6px; }
 .browser-tab-close:hover { background: var(--color-pop-hover); }
@@ -27,12 +27,12 @@
 .browser-history-row { display: flex; align-items: center; padding-right: 4px; border-radius: 7px; }
 .browser-history-row:hover,
 .browser-history-row[data-highlighted] { background: var(--color-pop-hover); }
-.browser-history-row [role="menuitem"] { display: flex; min-width: 0; flex: 1; align-items: center; gap: 10px; padding: 5px 9px; text-align: left; }
+.browser-history-row :is([role="menuitem"], [data-role="menuitem"]) { display: flex; min-width: 0; flex: 1; align-items: center; gap: 10px; padding: 5px 9px; text-align: left; }
 
 .browser-find input { min-width: 0; flex: 1; background: transparent; color: var(--color-ink); outline: none; user-select: text; }
 
 .browser-progress { height: 2px; flex: none; margin: 2px 8px; overflow: hidden; border-radius: 1px; }
-.browser-progress > div { height: 100%; border-radius: 1px; background: var(--color-accent); transition: width 150ms ease-out; }
+.browser-progress > div { height: 100%; border-radius: 1px; background: var(--color-accent); transition: width var(--t-move) var(--ease); }
 
 .browser-page { position: relative; min-height: 0; flex: 1; overflow: hidden; }
 /* Pages are drawn square by the system; the space keeps them clear of the round corners. */
