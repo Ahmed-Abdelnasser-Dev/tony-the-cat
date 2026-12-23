@@ -115,7 +115,8 @@ button.pane-row:hover { background: var(--color-selected); }
 .viewer-table thead th:first-child { z-index: 2; }
 .viewer-table .viewer-table-gap td { padding: 0; border: 0; }
 .viewer-table[data-wrap] th, .viewer-table[data-wrap] td { padding-block: 5px; line-height: 17px; vertical-align: top; }
-.viewer-table[data-wrap] td { overflow-wrap: anywhere; white-space: pre-wrap; }
+.viewer-table[data-wrap] td, .viewer-table[data-wrap] thead th { overflow-wrap: anywhere; white-space: pre-wrap; }
+.viewer-table[data-wrap] .viewer-th-btn { text-align: left; }
 .viewer-th-btn { display: flex; width: 100%; align-items: center; gap: 4px; color: inherit; font: inherit; }
 .viewer-th-text { overflow: hidden; text-overflow: ellipsis; }
 

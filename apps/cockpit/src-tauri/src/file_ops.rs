@@ -11,6 +11,7 @@ use calamine::{
     XlsxError, open_workbook,
 };
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::QName;
 use serde::Serialize;
 
 /// Hard cap for `read_binary_file` (25 MiB).
@@ -22,10 +23,20 @@ pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
 pub const MAX_SPREADSHEET_COLUMNS: usize = 200;
 /// Cells an `.xls` or `.ods` may unfold to: calamine holds all its sheets as full rectangles.
 const MAX_UNFOLDED_CELLS: usize = 5_000_000;
+/// Bytes of text that the cells of an `.ods` may unfold to, for the same reason.
+const MAX_UNFOLDED_TEXT: u64 = 50 * 1024 * 1024;
+/// A longer cell is cut. Once a sheet has this much text, later cells are cut to what a column
+/// shows, so that one long string in every cell stays small.
+const MAX_CELL_CHARS: usize = 10_000;
+const FULL_TEXT_BYTES: usize = 10 * 1024 * 1024;
+const SHORT_CELL_CHARS: usize = 40;
+const UNREADABLE: &str = "This workbook could not be read.";
 const TOO_LARGE: &str = "This workbook is too large to preview.";
 /// The size of a sheet, as office apps have it.
 const SHEET_ROWS: u64 = 1_048_576;
 const SHEET_COLUMNS: u64 = 16_384;
+/// The spaces calamine writes for one cell of an `.ods`, at most.
+const MAX_CELL_SPACES: u64 = 32_767;
 
 /// The names of all sheets, and the rows of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -462,12 +473,44 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
     data
 }
 
+/// Copies the text of cells that are sent, cutting the long ones.
+#[derive(Default)]
+struct Clip {
+    bytes: usize,
+}
+
+impl Clip {
+    fn text(&mut self, text: &str) -> String {
+        let most = if self.bytes < FULL_TEXT_BYTES { MAX_CELL_CHARS } else { SHORT_CELL_CHARS };
+        // The last character that fits gives way to "…" when there are more after it.
+        let cut = (text.len() > most)
+            .then(|| text.char_indices().nth(most - 1))
+            .flatten()
+            .filter(|&(at, last)| at + last.len_utf8() < text.len());
+        let out = match cut {
+            Some((at, _)) => format!("{}…", &text[..at]),
+            None => text.to_owned(),
+        };
+        self.bytes += out.len();
+        out
+    }
+}
+
 fn range_cells(range: &Range<Data>, max_rows: usize) -> SheetCells {
+    let mut clip = Clip::default();
     SheetCells {
         rows: range
             .rows()
             .take(max_rows)
-            .map(|row| row.iter().take(MAX_SPREADSHEET_COLUMNS).map(cell_text).collect())
+            .map(|row| {
+                row.iter()
+                    .take(MAX_SPREADSHEET_COLUMNS)
+                    .map(|cell| match cell {
+                        Data::String(text) => clip.text(text),
+                        other => clip.text(&cell_text(other)),
+                    })
+                    .collect()
+            })
             .collect(),
         total_rows: range.height(),
         total_columns: range.width(),
@@ -484,6 +527,7 @@ fn used_cells<'a, E>(
             && ((column - first.1) as usize) < MAX_SPREADSHEET_COLUMNS
     };
     let mut kept = HashMap::new();
+    let mut clip = Clip::default();
     let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
     while let Some(cell) = next()? {
         if *cell.get_value() == DataRef::Empty {
@@ -494,7 +538,12 @@ fn used_cells<'a, E>(
         last = (last.0.max(at.0), last.1.max(at.1));
         // The first row and column only move back, so what is outside now stays outside.
         if inside(at, first) {
-            kept.insert(at, cell_text(&Data::from(cell.get_value().clone())));
+            let text = match cell.get_value() {
+                DataRef::SharedString(text) => clip.text(text),
+                DataRef::String(text) => clip.text(text),
+                other => clip.text(&cell_text(&Data::from(other.clone()))),
+            };
+            kept.insert(at, text);
             if kept.len() > max_rows.saturating_mul(2 * MAX_SPREADSHEET_COLUMNS) {
                 kept.retain(|&at, _| inside(at, first));
             }
@@ -515,86 +564,226 @@ fn used_cells<'a, E>(
     Ok(SheetCells { rows, total_rows, total_columns })
 }
 
+type Xml<R> = quick_xml::Reader<BufReader<R>>;
+
+/// The attributes of an element, raw, split as calamine splits them.
+fn attributes<'a>(element: &'a BytesStart) -> Result<Vec<(&'a str, &'a str)>, String> {
+    let mut rest = element.attributes_raw().trim_ascii_start();
+    let mut found = Vec::new();
+    while !rest.is_empty() {
+        let (key, value) = rest.split_once('=').ok_or(UNREADABLE)?;
+        let value = value.trim_ascii_start();
+        let quote = value.chars().next().filter(|&c| c == '"' || c == '\'').ok_or(UNREADABLE)?;
+        let value = &value[1..];
+        let (value, after) = value.split_once(quote).unwrap_or((value, ""));
+        found.push((key.trim_ascii_end(), value));
+        rest = after.trim_ascii_start();
+    }
+    Ok(found)
+}
+
+/// A repeat or space count: absent is one, and what calamine cannot parse is refused.
+fn count(element: &BytesStart, name: &str) -> Result<u64, String> {
+    let Some(&(_, raw)) = attributes(element)?.iter().find(|(key, _)| *key == name) else {
+        return Ok(1);
+    };
+    let value = quick_xml::escape::unescape(raw).map_err(|_| UNREADABLE)?;
+    value.parse().map_err(|_| UNREADABLE.to_string())
+}
+
+fn next_event<'b, R: std::io::Read>(
+    xml: &mut Xml<R>,
+    buf: &'b mut Vec<u8>,
+) -> Result<Event<'b>, String> {
+    buf.clear();
+    match xml.read_event_into(buf) {
+        Ok(Event::Eof) | Err(_) => Err(UNREADABLE.into()),
+        Ok(event) => Ok(event),
+    }
+}
+
+fn is_cell(name: QName) -> bool {
+    matches!(name.as_ref(), "table:table-cell" | "table:covered-table-cell")
+}
+
+/// The sheets of an `.ods` seen so far, as calamine will hold them.
+#[derive(Default)]
+struct Unfolded {
+    cells_before: u64,
+    text: u64,
+    /// Of the sheet at hand: its used rows and columns (start, end) and the cells as written.
+    rows: Option<(u64, u64)>,
+    columns: Option<(u64, u64)>,
+    written: u64,
+}
+
+impl Unfolded {
+    fn cells(&self) -> u64 {
+        let area = self.rows.zip(self.columns).map_or(0, |((top, bottom), (left, right))| {
+            (bottom - top) * (right - left)
+        });
+        area.max(self.written)
+    }
+
+    fn row(&mut self, row: u64, repeats: u64, width: u64) -> Result<(), String> {
+        let top = self.rows.map_or(row, |(top, _)| top);
+        self.rows = Some((top, (row + repeats.max(1)).min(SHEET_ROWS)));
+        self.written += width;
+        if self.cells_before + self.cells() > MAX_UNFOLDED_CELLS as u64 {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(())
+    }
+
+    fn add_text(&mut self, bytes: u64) -> Result<(), String> {
+        self.text = self.text.saturating_add(bytes);
+        if self.text > MAX_UNFOLDED_TEXT {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(())
+    }
+}
+
 /// calamine unfolds every sheet of an `.ods` as it opens it, and repeated rows and columns make a
-/// small file huge. Counts those cells from the XML, without keeping them.
+/// small file huge. Reads the XML the way calamine 0.40's `ods.rs` does and counts the cells and
+/// text it would hold, without keeping them. Where in doubt a cell counts as used.
 fn check_ods_size(path: &Path) -> Result<(), String> {
     let file = BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     let content = zip.by_name("content.xml").map_err(|e| e.to_string())?;
     let mut xml = quick_xml::Reader::from_reader(BufReader::new(content));
-    xml.config_mut().check_end_names = false;
-    xml.config_mut().expand_empty_elements = true;
+    let config = xml.config_mut();
+    config.check_end_names = false;
+    config.check_comments = false;
+    config.expand_empty_elements = true;
 
-    let repeats = |element: &BytesStart, name: &str, limit: u64| {
-        let value = element.try_get_attribute(name).ok().flatten();
-        value.and_then(|a| a.value.parse().ok()).unwrap_or(1).min(limit)
-    };
+    let mut sheets = Unfolded::default();
     let mut buf = Vec::new();
-    let mut sheets_before = 0;
-    // Of the sheet: its used rows and columns (start, end), and the cells of its rows as written.
-    let (mut used_rows, mut used_columns, mut written) = (None, (u64::MAX, 0), 0);
-    // Of the row and the cell at hand.
-    let (mut row, mut row_repeats, mut column, mut row_end) = (0, 1, 0, 0);
-    let (mut depth, mut cell_repeats, mut cell_used) = (0_u32, 1, false);
     loop {
         buf.clear();
-        match xml.read_event_into(&mut buf).map_err(|e| e.to_string())? {
-            Event::Start(_) if depth > 0 => {
-                depth += 1;
-                cell_used = true;
+        match xml.read_event_into(&mut buf).map_err(|_| UNREADABLE)? {
+            Event::Start(element)
+                if element.name().as_ref() == "table:table"
+                    && attributes(&element)?.iter().any(|(key, _)| *key == "table:name") =>
+            {
+                check_table(&mut xml, &mut sheets)?;
+                sheets.cells_before += sheets.cells();
+                (sheets.rows, sheets.columns, sheets.written) = (None, None, 0);
             }
-            Event::Start(element) => match element.name().as_ref() {
-                "table:table" => {
-                    (used_rows, used_columns, written, row) = (None, (u64::MAX, 0), 0, 0);
-                }
-                "table:table-row" => {
-                    row_repeats = repeats(&element, "table:number-rows-repeated", SHEET_ROWS);
-                    (column, row_end) = (0, 0);
-                }
-                "table:table-cell" | "table:covered-table-cell" => {
-                    cell_repeats =
-                        repeats(&element, "table:number-columns-repeated", SHEET_COLUMNS);
-                    cell_used = ["office:value-type", "table:formula"]
-                        .iter()
-                        .any(|name| element.try_get_attribute(name).ok().flatten().is_some());
-                    depth = 1;
-                }
-                _ => {}
-            },
-            Event::End(_) if depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    if cell_used {
-                        used_columns.0 = used_columns.0.min(column);
-                        row_end = (column + cell_repeats).min(SHEET_COLUMNS);
-                        used_columns.1 = used_columns.1.max(row_end);
-                    }
-                    column = (column + cell_repeats).min(SHEET_COLUMNS);
-                }
-            }
-            Event::End(element) => match element.name().as_ref() {
-                "table:table-row" => {
-                    if row_end > 0 {
-                        let first = used_rows.map_or(row, |(first, _)| first);
-                        used_rows = Some((first, row + row_repeats));
-                        written += row_end;
-                        let cells = unfolded(used_rows, used_columns, written);
-                        if sheets_before + cells > MAX_UNFOLDED_CELLS as u64 {
-                            return Err(TOO_LARGE.into());
-                        }
-                    }
-                    row = (row + row_repeats).min(SHEET_ROWS);
-                }
-                "table:table" => sheets_before += unfolded(used_rows, used_columns, written),
-                _ => {}
-            },
             Event::Eof => return Ok(()),
             _ => {}
         }
     }
 }
 
-/// The cells calamine holds for one sheet of an `.ods`.
-fn unfolded(rows: Option<(u64, u64)>, columns: (u64, u64), written: u64) -> u64 {
-    rows.map_or(0, |(first, end)| ((end - first) * (columns.1 - columns.0)).max(written))
+fn check_table<R: std::io::Read>(xml: &mut Xml<R>, sheets: &mut Unfolded) -> Result<(), String> {
+    let mut buf = Vec::new();
+    let mut row = 0;
+    loop {
+        let repeats = match next_event(xml, &mut buf)? {
+            Event::Start(element) if element.name().as_ref() == "table:table-row" => {
+                count(&element, "table:number-rows-repeated")?.min(SHEET_ROWS - row)
+            }
+            Event::End(element) if element.name().as_ref() == "table:table" => return Ok(()),
+            _ => continue,
+        };
+        check_row(xml, sheets, row, repeats)?;
+        row += repeats;
+    }
+}
+
+fn check_row<R: std::io::Read>(
+    xml: &mut Xml<R>,
+    sheets: &mut Unfolded,
+    row: u64,
+    row_repeats: u64,
+) -> Result<(), String> {
+    let mut buf = Vec::new();
+    let mut inner = Vec::new();
+    let (mut column, mut width) = (0, 0);
+    loop {
+        let element = match next_event(xml, &mut buf)? {
+            Event::Start(element) if is_cell(element.name()) => element,
+            Event::End(element) if element.name().as_ref() == "table:table-row" => break,
+            Event::Text(text) if text.bytes().all(|b| b" \t\r\n".contains(&b)) => continue,
+            _ => return Err(UNREADABLE.into()),
+        };
+        let repeats = count(&element, "table:number-columns-repeated")?
+            .min(SHEET_COLUMNS - column);
+        // As `get_datatype`: the first value attribute wins, and only without one is the text of
+        // a "string" cell (or of an error cell with an empty string) read from its content.
+        let mut value: Option<(&str, &str)> = None;
+        let (mut is_string, mut is_error, mut used, mut bytes) = (false, false, false, 0);
+        for (key, raw) in attributes(&element)? {
+            match key {
+                "office:value" | "office:string-value" | "office:date-value"
+                | "office:time-value" | "office:boolean-value" => {
+                    value = value.or(Some((key, raw)));
+                    used = true;
+                    bytes += raw.len() as u64;
+                }
+                "office:value-type" => {
+                    is_string = if value.is_none() { raw == "string" } else { is_string };
+                    is_error |= raw == "error";
+                    used = true;
+                }
+                "calcext:value-type" => is_error |= raw == "error",
+                "table:formula" => {
+                    used = true;
+                    bytes += raw.len() as u64;
+                }
+                _ => {}
+            }
+        }
+        let reads_content = (value.is_none() && is_string)
+            || (is_error && matches!(value, Some(("office:string-value", ""))));
+        if reads_content {
+            used = true;
+            bytes += content_bytes(xml, &mut inner)?;
+        } else {
+            xml.read_to_end_into(element.name(), &mut inner).map_err(|_| UNREADABLE)?;
+        }
+        if used && repeats > 0 {
+            let (left, right) = sheets.columns.unwrap_or((column, 0));
+            width = column + repeats;
+            sheets.columns = Some((left.min(column), right.max(width)));
+            sheets.add_text(bytes.saturating_mul(repeats * row_repeats.max(1)))?;
+        }
+        column += repeats;
+    }
+    if width > 0 {
+        sheets.row(row, row_repeats, width)?;
+    }
+    Ok(())
+}
+
+/// The bytes of text in a cell, up to the first end of a cell, as calamine reads it.
+fn content_bytes<R: std::io::Read>(xml: &mut Xml<R>, buf: &mut Vec<u8>) -> Result<u64, String> {
+    let (mut bytes, mut spaces) = (0, 0);
+    loop {
+        bytes += match next_event(xml, buf)? {
+            Event::Text(text) => text.len() as u64,
+            // A reference stands for no more bytes than it is written with.
+            Event::GeneralRef(name) => name.len() as u64,
+            Event::End(element) if is_cell(element.name()) => return Ok(bytes),
+            Event::Start(element) => match element.name().as_ref() {
+                "office:annotation" => {
+                    while !matches!(next_event(xml, buf)?, Event::End(end) if end.name().as_ref() == "office:annotation")
+                    {}
+                    0
+                }
+                "text:s" => {
+                    let more = count(&element, "text:c")?.min(MAX_CELL_SPACES - spaces);
+                    spaces += more;
+                    more
+                }
+                "text:p" | "text:tab" | "text:line-break" => 1,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        if bytes > MAX_UNFOLDED_TEXT {
+            return Err(TOO_LARGE.into());
+        }
+    }
 }

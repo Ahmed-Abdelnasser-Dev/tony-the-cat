@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type SpreadsheetData } from "../../types";
+import panesCss from "../panes.css?raw";
 import CsvViewer from "./CsvViewer";
 import ExcelViewer from "./ExcelViewer";
 
@@ -141,6 +142,18 @@ describe("CSV table", () => {
     expect(bodyRows()).toEqual([["1", "1", "2"]]);
   });
 
+  it("wraps the column headers with the cells", async () => {
+    const style = document.head.appendChild(document.createElement("style"));
+    style.textContent = panesCss;
+    const user = userEvent.setup();
+    render(csv("a very long header,b\n1,2"));
+    const header = screen.getAllByRole("columnheader")[1];
+    expect(getComputedStyle(header).whiteSpace).toBe("nowrap");
+    await user.click(screen.getByRole("button", { name: "Wrap long text" }));
+    expect(getComputedStyle(header).whiteSpace).toBe("pre-wrap");
+    style.remove();
+  });
+
   it("counts a single row in the singular", () => {
     render(csv("a\n1"));
     expect(screen.getByText("1 row")).toBeInTheDocument();
@@ -211,6 +224,20 @@ describe("spreadsheet table", () => {
     await user.click(screen.getByRole("tab", { name: "Chart" }));
     expect(await screen.findByText("Chart 2")).toBeInTheDocument();
     expect(screen.queryByText("The file is gone")).not.toBeInTheDocument();
+  });
+
+  it("tries a failed sheet again when its tab is clicked", async () => {
+    const user = userEvent.setup();
+    let failures = 1;
+    vi.mocked(api.readSpreadsheet).mockImplementation((_, name) =>
+      name === "Two" && failures-- > 0 ? Promise.reject("Busy") : Promise.resolve(sheet(name ?? "One"))
+    );
+    render(<ExcelViewer filePath="/f/b.xlsx" />);
+    await user.click(await screen.findByRole("tab", { name: "Two" }));
+    expect(await screen.findByText("Busy")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Two" }));
+    expect(await screen.findByText("Two 2")).toBeInTheDocument();
+    expect(screen.queryByText("Busy")).not.toBeInTheDocument();
   });
 
   it("shows the chosen sheet when an earlier one answers late", async () => {

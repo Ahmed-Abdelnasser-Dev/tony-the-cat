@@ -20,6 +20,7 @@ function Workbook({ filePath }: { filePath: string }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ sheet: string | null; reason: string } | null>(null);
   const [wrap, setWrap] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +36,7 @@ function Workbook({ filePath }: { filePath: string }) {
     return () => {
       cancelled = true;
     };
-  }, [filePath, chosen]);
+  }, [filePath, chosen, retry]);
 
   const sheet = data && (chosen === null || data.sheet === chosen) ? data : null;
   const body = useMemo(() => sheet?.rows.slice(1) ?? [], [sheet]);
@@ -66,7 +67,10 @@ function Workbook({ filePath }: { filePath: string }) {
                 aria-selected={name === active}
                 data-active={name === active || undefined}
                 className="viewer-tab"
-                onClick={() => setChosen(name)}
+                onClick={() => {
+                  setChosen(name);
+                  if (failed?.sheet === name) setRetry(retry + 1);
+                }}
               >
                 {name}
               </button>

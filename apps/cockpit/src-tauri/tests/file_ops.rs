@@ -295,6 +295,11 @@ fn spreadsheet_dates_read_as_dates() {
 
 /// A workbook with the given sheets: name, kind ("worksheet" or "chartsheet") and XML.
 fn workbook(path: &std::path::Path, sheets: &[(&str, &str, String)]) {
+    workbook_with_strings(path, sheets, &[]);
+}
+
+/// The same, with shared strings that cells name by their place (`t="s"`).
+fn workbook_with_strings(path: &std::path::Path, sheets: &[(&str, &str, String)], strings: &[&str]) {
     use std::io::Write as _;
     const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
@@ -310,6 +315,11 @@ fn workbook(path: &std::path::Path, sheets: &[(&str, &str, String)]) {
         list += &format!(r#"<sheet name="{name}" sheetId="{id}" r:id="r{id}"/>"#);
         rels += &format!(r#"<Relationship Id="r{id}" Type="{REL}/{kind}" Target="s{id}.xml"/>"#);
         add(format!("xl/s{id}.xml"), xml);
+    }
+    if !strings.is_empty() {
+        let items: String = strings.iter().map(|t| format!("<si><t>{t}</t></si>")).collect();
+        add("xl/sharedStrings.xml".into(), &format!("<sst>{items}</sst>"));
+        rels += &format!(r#"<Relationship Id="rs" Type="{REL}/sharedStrings" Target="sharedStrings.xml"/>"#);
     }
     add(
         "_rels/.rels".into(),
@@ -424,6 +434,11 @@ fn a_sheet_starts_at_its_first_used_row_and_column_in_any_cell_order() {
 
 /// An `.ods` with one sheet made of these rows.
 fn ods(path: &std::path::Path, rows: &str) {
+    ods_sheets(path, &[rows]);
+}
+
+/// An `.ods` with a sheet for each entry, named S, SS and so on.
+fn ods_sheets(path: &std::path::Path, sheets: &[&str]) {
     use std::io::Write as _;
     let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -432,9 +447,14 @@ fn ods(path: &std::path::Path, rows: &str) {
     zip.start_file("META-INF/manifest.xml", stored).unwrap();
     zip.write_all(b"<manifest:manifest/>").unwrap();
     zip.start_file("content.xml", stored).unwrap();
+    let tables: String = sheets
+        .iter()
+        .enumerate()
+        .map(|(i, rows)| format!(r#"<table:table table:name="{}">{rows}</table:table>"#, "S".repeat(i + 1)))
+        .collect();
     write!(
         zip,
-        r#"<office:document-content><office:body><office:spreadsheet><table:table table:name="S">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+        "<office:document-content><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"
     )
     .unwrap();
     zip.finish().unwrap();
@@ -455,21 +475,104 @@ fn an_ods_reads_from_its_first_used_cell() {
     assert_eq!(data.rows, [["x"]]);
 }
 
+/// A row of 1,000 cells with these attributes, repeated 20,000 times.
+fn huge_row(rows: &str, cell: &str) -> String {
+    format!(
+        r#"<table:table-row table:number-rows-repeated="{rows}"><table:table-cell {cell} table:number-columns-repeated="1000"/></table:table-row>"#
+    )
+}
+
 #[test]
 fn an_ods_that_would_unfold_to_millions_of_cells_is_refused() {
     let dir = tempdir().unwrap();
-    for (name, rows) in [
-        // Two cells far apart.
-        ("apart", format!(
-            r#"<table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="100000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="89"/>{ODS_CELL}</table:table-row>"#
-        )),
-        // One row and one cell, repeated.
-        ("repeated", r#"<table:table-row table:number-rows-repeated="100000"><table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="90"/></table:table-row>"#.to_string()),
-    ] {
+    let number = r#"office:value-type="float" office:value="1""#;
+    let apart = format!(
+        r#"<table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="100000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="89"/>{ODS_CELL}</table:table-row>"#
+    );
+    // calamine stops a text cell at the first end of a cell, so it reads the second cell here.
+    let nested = r#"<table:table-row table:number-rows-repeated="20000"><table:table-cell office:value-type="string"><table:table-cell></table:table-cell><table:table-cell office:value="1" table:number-columns-repeated="1000"/></table:table-row>"#;
+    let cases: Vec<(&str, Vec<String>)> = vec![
+        ("apart", vec![apart]),
+        ("repeated", vec![huge_row("20000", number)]),
+        ("no-value-type", vec![huge_row("20000", r#"office:value="1""#)]),
+        ("string-value", vec![huge_row("20000", r#"office:string-value="a""#)]),
+        ("date-value", vec![huge_row("20000", r#"office:date-value="2026-01-01""#)]),
+        ("time-value", vec![huge_row("20000", r#"office:time-value="PT1H""#)]),
+        ("boolean-value", vec![huge_row("20000", r#"office:boolean-value="true""#)]),
+        ("formula", vec![huge_row("20000", r#"table:formula="of:=1""#)]),
+        ("escaped-repeat", vec![huge_row("&#50;0000", number)]),
+        ("nested-cell", vec![nested.to_string()]),
+        // Each sheet is under the limit; calamine holds them all.
+        ("two-sheets", vec![huge_row("3000", number), huge_row("3000", number)]),
+    ];
+    for (name, sheets) in cases {
         let path = dir.path().join(format!("{name}.ods"));
-        ods(&path, &rows);
+        ods_sheets(&path, &sheets.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.", "{name}");
     }
+    let path = dir.path().join("unreadable-repeat.ods");
+    ods(&path, &huge_row("many", number));
+    assert!(read_spreadsheet(&path, None, 10).is_err());
+}
+
+#[test]
+fn an_ods_with_much_repeated_text_is_refused() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("text.ods");
+    let long = "x".repeat(32_000);
+    for cell in [
+        format!(r#"<table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p>{long}</text:p></table:table-cell>"#),
+        format!(r#"<table:table-cell office:string-value="{long}" table:number-columns-repeated="200"/>"#),
+        r#"<table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p><text:s text:c="32000"/></text:p></table:table-cell>"#.to_string(),
+    ] {
+        ods(&path, &format!(r#"<table:table-row table:number-rows-repeated="2000">{cell}</table:table-row>"#));
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.");
+    }
+}
+
+#[test]
+fn a_note_on_a_far_cell_does_not_make_it_part_of_the_sheet() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("note.ods");
+    ods(&path, &format!(
+        r#"<table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="1000000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="90"/><table:table-cell><office:annotation><text:p>note</text:p></office:annotation></table:table-cell></table:table-row>"#
+    ));
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!((data.total_rows, data.total_columns), (1, 1));
+}
+
+#[test]
+fn long_cell_text_is_cut_at_10_000_characters() {
+    let dir = tempdir().unwrap();
+    let long = "é".repeat(12_000);
+    let exact = "é".repeat(10_000);
+    let cut = format!("{}…", "é".repeat(9_999));
+
+    let path = dir.path().join("long.xlsx");
+    let row = r#"<c t="s"><v>0</v></c><c t="s"><v>1</v></c>"#;
+    let inline = format!(r#"<c t="inlineStr"><is><t>{long}</t></is></c>"#);
+    let sheet = format!("<worksheet><sheetData><row>{row}{inline}</row></sheetData></worksheet>");
+    workbook_with_strings(&path, &[("S", "worksheet", sheet)], &[&long, &exact]);
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().rows, [[cut.clone(), exact.clone(), cut.clone()]]);
+
+    let path = dir.path().join("long.ods");
+    ods(&path, &format!(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{long}</text:p></table:table-cell></table:table-row>"#));
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().rows, [[cut]]);
+}
+
+#[test]
+fn one_long_string_in_every_cell_stays_small() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("same.xlsx");
+    let row = format!("<row>{}</row>", r#"<c t="s"><v>0</v></c>"#.repeat(200));
+    let sheet = format!("<worksheet><sheetData>{}</sheetData></worksheet>", row.repeat(2_000));
+    workbook_with_strings(&path, &[("S", "worksheet", sheet)], &[&"x".repeat(32_000)]);
+
+    let data = read_spreadsheet(&path, None, 2_001).unwrap();
+    assert_eq!((data.rows.len(), data.rows[0].len()), (2_000, 200));
+    let bytes: usize = data.rows.iter().flatten().map(String::len).sum();
+    assert!(bytes < 32 * 1024 * 1024, "{bytes}");
+    assert!(data.rows.iter().flatten().all(|cell| cell.starts_with('x') && cell.ends_with('…')));
 }
 
 /// A BIFF8 `.xls` with one sheet holding the number 1 in these cells.
