@@ -1,5 +1,7 @@
 pub mod cockpit;
 pub mod external_url;
+pub mod file_ops;
+pub mod media_stream;
 pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
@@ -579,8 +581,97 @@ async fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Resul
 }
 
 #[tauri::command(async)]
-fn list_dir_entries(path: String) -> Result<Vec<DirEntryItem>, String> {
-    list_directory(&PathBuf::from(path)).map_err(|e| e.to_string())
+fn list_dir_entries(
+    path: String,
+    include_hidden: Option<bool>,
+) -> Result<Vec<DirEntryItem>, String> {
+    list_directory(&PathBuf::from(path), include_hidden.unwrap_or(false))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn create_file(dir: String, name: String) -> Result<String, String> {
+    file_ops::create_file(&PathBuf::from(dir), &name)
+}
+
+#[tauri::command(async)]
+fn create_dir(dir: String, name: String) -> Result<String, String> {
+    file_ops::create_dir(&PathBuf::from(dir), &name)
+}
+
+#[tauri::command(async)]
+fn rename_path(path: String, new_name: String) -> Result<String, String> {
+    file_ops::rename_path(&PathBuf::from(path), &new_name)
+}
+
+#[tauri::command(async)]
+fn trash_paths(paths: Vec<String>) -> Result<(), String> {
+    let pb: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    file_ops::trash_paths(&pb)
+}
+
+#[tauri::command(async)]
+fn copy_paths(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
+    let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+    file_ops::copy_paths(&srcs, &PathBuf::from(dest_dir))
+}
+
+#[tauri::command(async)]
+fn move_paths(sources: Vec<String>, dest_dir: String) -> Result<Vec<String>, String> {
+    let srcs: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+    file_ops::move_paths(&srcs, &PathBuf::from(dest_dir))
+}
+
+#[tauri::command(async)]
+fn read_binary_file(
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<file_ops::BinaryFileResult, String> {
+    file_ops::read_binary_file(&PathBuf::from(path), max_bytes)
+}
+
+#[tauri::command(async)]
+fn read_spreadsheet(
+    path: String,
+    max_rows: Option<usize>,
+) -> Result<file_ops::SpreadsheetData, String> {
+    file_ops::read_spreadsheet(&PathBuf::from(path), max_rows)
+}
+
+#[tauri::command]
+async fn open_path_default(app: AppHandle, path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err(format!("{} does not exist", p.display()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_path(path, None::<&str>)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn authorize_media_path(
+    path: String,
+    registry: State<'_, media_stream::MediaRegistry>,
+) -> Result<String, String> {
+    let token = registry.authorize(PathBuf::from(path))?;
+    Ok(format!("tonyfile://localhost/{token}"))
+}
+
+#[tauri::command]
+fn revoke_media_path(
+    token: String,
+    registry: State<'_, media_stream::MediaRegistry>,
+) -> Result<(), String> {
+    let trimmed = token
+        .strip_prefix("tonyfile://localhost/")
+        .unwrap_or(&token);
+    registry.revoke(trimmed);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1379,6 +1470,11 @@ pub fn run() {
         .manage(browser_keys::BrowserKeys::new(key_log_path()))
         .manage(draft_store)
         .manage(startup::StartupNotice(Mutex::new(startup_notice)))
+        .manage(media_stream::MediaRegistry::new())
+        .register_uri_scheme_protocol("tonyfile", |ctx, request| {
+            let registry = ctx.app_handle().state::<media_stream::MediaRegistry>();
+            media_stream::handle_media_request(&registry, &request)
+        })
         .setup(move |app| {
             // Seed the active Workspace so the first switch away records inactive_since.
             let active = app
@@ -1460,6 +1556,17 @@ pub fn run() {
             start_container,
             stop_container,
             list_dir_entries,
+            create_file,
+            create_dir,
+            rename_path,
+            trash_paths,
+            copy_paths,
+            move_paths,
+            read_binary_file,
+            read_spreadsheet,
+            open_path_default,
+            authorize_media_path,
+            revoke_media_path,
             text_files::read_text_file,
             text_files::write_text_file,
             drafts::draft_save,

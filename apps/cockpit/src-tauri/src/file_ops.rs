@@ -1,0 +1,342 @@
+//! Safe file & folder operations, 25 MB capped binary reads, and spreadsheet parsing.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use calamine::{Data, Reader as _, open_workbook_auto};
+use serde::Serialize;
+
+/// Hard cap for `read_binary_file` (25 MiB).
+pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
+
+/// Default maximum rows per sheet for `read_spreadsheet`.
+pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BinaryFileResult {
+    pub data_b64: String,
+    pub size_bytes: u64,
+    pub mime_hint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpreadsheetSheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SpreadsheetData {
+    pub sheets: Vec<SpreadsheetSheet>,
+}
+
+/// Validates a single file or folder name (no path traversal, separators, or empty names).
+pub fn validate_entry_name(name: &str) -> Result<&str, String> {
+    if name.trim().is_empty() {
+        return Err("Name cannot be empty".into());
+    }
+    if name == "." || name == ".." {
+        return Err(format!("Invalid name: {name}"));
+    }
+    if name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err("Name cannot contain path separators".into());
+    }
+    Ok(name)
+}
+
+/// Best-effort MIME type from a file extension.
+#[must_use]
+pub fn mime_for_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        Some("mov") => "video/quicktime",
+        Some("avi") => "video/x-msvideo",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg" | "oga") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        Some("m4a") => "audio/mp4",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("docx") => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+        Some("xlsx") => {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        }
+        Some("xls") => "application/vnd.ms-excel",
+        Some("ods") => "application/vnd.oasis.opendocument.spreadsheet",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("txt" | "md") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Creates a new empty file inside `dir`, rejecting invalid names and collisions.
+pub fn create_file(dir: &Path, name: &str) -> Result<String, String> {
+    let name = validate_entry_name(name)?;
+    if !dir.is_dir() {
+        return Err(format!("Parent directory does not exist: {}", dir.display()));
+    }
+    let target = dir.join(name);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|e| format!("Could not create file: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Creates a new folder inside `dir`, rejecting invalid names and collisions.
+pub fn create_dir(dir: &Path, name: &str) -> Result<String, String> {
+    let name = validate_entry_name(name)?;
+    if !dir.is_dir() {
+        return Err(format!("Parent directory does not exist: {}", dir.display()));
+    }
+    let target = dir.join(name);
+    if target.symlink_metadata().is_ok() {
+        return Err(format!("Already exists: {}", target.display()));
+    }
+    fs::create_dir(&target).map_err(|e| format!("Could not create folder: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Renames a file or folder within its current parent directory.
+pub fn rename_path(path: &Path, new_name: &str) -> Result<String, String> {
+    let new_name = validate_entry_name(new_name)?;
+    if path.symlink_metadata().is_err() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Cannot rename root path: {}", path.display()))?;
+    let target = parent.join(new_name);
+    if target == path {
+        return Ok(target.to_string_lossy().into_owned());
+    }
+    if target.symlink_metadata().is_ok() {
+        return Err(format!("Target already exists: {}", target.display()));
+    }
+    fs::rename(path, &target).map_err(|e| format!("Could not rename: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Moves one or more paths to the OS trash/recycle bin.
+pub fn trash_paths(paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    trash::delete_all(paths).map_err(|e| format!("Could not move to trash: {e}"))
+}
+
+/// Generates a non-colliding destination path using `stem copy.ext`, `stem copy 2.ext`, etc.
+fn unique_dest_path(dest_dir: &Path, file_name: &OsStr, is_dir: bool) -> PathBuf {
+    let direct = dest_dir.join(file_name);
+    if direct.symlink_metadata().is_err() {
+        return direct;
+    }
+    let name_str = file_name.to_string_lossy();
+    let (stem, ext_suffix) = if is_dir {
+        (name_str.as_ref(), String::new())
+    } else {
+        let p = Path::new(name_str.as_ref());
+        match (
+            p.file_stem().and_then(OsStr::to_str),
+            p.extension().and_then(OsStr::to_str),
+        ) {
+            (Some(s), Some(e)) => (s, format!(".{e}")),
+            _ => (name_str.as_ref(), String::new()),
+        }
+    };
+
+    let first = dest_dir.join(format!("{stem} copy{ext_suffix}"));
+    if first.symlink_metadata().is_err() {
+        return first;
+    }
+    let mut n: u64 = 2;
+    loop {
+        let candidate = dest_dir.join(format!("{stem} copy {n}{ext_suffix}"));
+        if candidate.symlink_metadata().is_err() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// Returns true if `dest_dir` is `src` itself or a descendant of `src`.
+fn is_self_or_descendant(src: &Path, dest_dir: &Path) -> Result<bool, String> {
+    let canon_src = fs::canonicalize(src).map_err(|e| e.to_string())?;
+    let canon_dest = fs::canonicalize(dest_dir).map_err(|e| e.to_string())?;
+    Ok(canon_dest == canon_src || canon_dest.starts_with(&canon_src))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let child_src = entry.path();
+        let child_dst = dst.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        if file_type.is_dir() {
+            copy_dir_recursive(&child_src, &child_dst)?;
+        } else {
+            fs::copy(&child_src, &child_dst)
+                .map_err(|e| format!("Could not copy {}: {e}", child_src.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_transfer_sources(sources: &[PathBuf], dest_dir: &Path) -> Result<(), String> {
+    if !dest_dir.is_dir() {
+        return Err(format!("Destination is not a directory: {}", dest_dir.display()));
+    }
+    for src in sources {
+        fs::symlink_metadata(src)
+            .map_err(|_| format!("Source does not exist: {}", src.display()))?;
+        if src.is_dir() && is_self_or_descendant(src, dest_dir)? {
+            return Err(format!(
+                "Cannot copy or move a directory into itself or a descendant: {}",
+                src.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Recursively copies files and folders into `dest_dir` with automatic collision renaming.
+pub fn copy_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
+    validate_transfer_sources(sources, dest_dir)?;
+    let mut created = Vec::with_capacity(sources.len());
+    for src in sources {
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
+        let is_dir = src.is_dir();
+        let target = unique_dest_path(dest_dir, file_name, is_dir);
+        if is_dir {
+            copy_dir_recursive(src, &target)?;
+        } else {
+            fs::copy(src, &target)
+                .map_err(|e| format!("Could not copy {}: {e}", src.display()))?;
+        }
+        created.push(target.to_string_lossy().into_owned());
+    }
+    Ok(created)
+}
+
+/// Moves files and folders into `dest_dir` with automatic collision renaming and cross-device fallback.
+pub fn move_paths(sources: &[PathBuf], dest_dir: &Path) -> Result<Vec<String>, String> {
+    validate_transfer_sources(sources, dest_dir)?;
+    let mut moved = Vec::with_capacity(sources.len());
+    for src in sources {
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| format!("Invalid source path: {}", src.display()))?;
+        let is_dir = src.is_dir();
+        let target = unique_dest_path(dest_dir, file_name, is_dir);
+        if fs::rename(src, &target).is_err() {
+            // Cross-device fallback: copy then remove original.
+            if is_dir {
+                copy_dir_recursive(src, &target)?;
+                fs::remove_dir_all(src)
+                    .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
+            } else {
+                fs::copy(src, &target)
+                    .map_err(|e| format!("Could not copy {}: {e}", src.display()))?;
+                fs::remove_file(src)
+                    .map_err(|e| format!("Copied but could not remove {}: {e}", src.display()))?;
+            }
+        }
+        moved.push(target.to_string_lossy().into_owned());
+    }
+    Ok(moved)
+}
+
+/// Reads a binary file up to `min(max_bytes, 25 MB)` and returns base64 data + MIME hint.
+pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<BinaryFileResult, String> {
+    let limit = max_bytes
+        .unwrap_or(MAX_BINARY_FILE_BYTES)
+        .min(MAX_BINARY_FILE_BYTES);
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("Cannot read non-regular file".into());
+    }
+    if meta.len() > limit {
+        return Err(size_limit_error(limit));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(size_limit_error(limit));
+    }
+    Ok(BinaryFileResult {
+        size_bytes: bytes.len() as u64,
+        data_b64: BASE64.encode(&bytes),
+        mime_hint: mime_for_path(path).to_string(),
+    })
+}
+
+fn size_limit_error(limit: u64) -> String {
+    if limit == MAX_BINARY_FILE_BYTES {
+        "File exceeds 25 MB limit".into()
+    } else {
+        format!("File exceeds {limit} byte limit")
+    }
+}
+
+/// Reads a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`) using `calamine`.
+pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<SpreadsheetData, String> {
+    let cap = max_rows.unwrap_or(DEFAULT_SPREADSHEET_MAX_ROWS);
+    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
+    let sheet_names = workbook.sheet_names();
+    let mut sheets = Vec::with_capacity(sheet_names.len());
+    for name in sheet_names {
+        let range = workbook
+            .worksheet_range(&name)
+            .map_err(|e| e.to_string())?;
+        let total_rows = range.height();
+        let truncated = total_rows > cap;
+        let rows: Vec<Vec<String>> = range
+            .rows()
+            .take(cap)
+            .map(|row| {
+                row.iter()
+                    .map(|cell| match cell {
+                        Data::Empty => String::new(),
+                        other => other.to_string(),
+                    })
+                    .collect()
+            })
+            .collect();
+        sheets.push(SpreadsheetSheet {
+            name,
+            rows,
+            total_rows,
+            truncated,
+        });
+    }
+    Ok(SpreadsheetData { sheets })
+}

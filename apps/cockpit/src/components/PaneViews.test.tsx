@@ -79,7 +79,9 @@ describe("PaneViews", () => {
   });
 
   it("FileExplorerView ignores a slow listing of a folder the user already left", async () => {
-    const file = (name: string) => [{ name, path: `/r/${name}`, is_dir: false, size_bytes: 1 }];
+    const file = (name: string) => [
+      { name, path: `/r/${name}`, is_dir: false, size_bytes: 1, modified_ms: null, is_hidden: false },
+    ];
     let finishSlow!: (entries: ReturnType<typeof file>) => void;
     vi.mocked(api.listDirEntries).mockImplementation((dir) =>
       dir === "/r/slow"
@@ -426,7 +428,7 @@ describe("PaneViews", () => {
 
   it("the path starts at the project, and is whole outside of it", async () => {
     vi.mocked(api.listDirEntries).mockResolvedValue([
-      { name: "src", path: "/home/me/shop/src", is_dir: true, size_bytes: 0 },
+      { name: "src", path: "/home/me/shop/src", is_dir: true, size_bytes: 0, modified_ms: null, is_hidden: false },
     ]);
     render(<FileExplorerView rootDir="/home/me/shop" onOpenFile={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "src" }));

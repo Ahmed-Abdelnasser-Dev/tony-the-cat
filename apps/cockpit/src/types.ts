@@ -92,6 +92,25 @@ export interface DirEntryItem {
   path: string;
   is_dir: boolean;
   size_bytes: number;
+  modified_ms: number | null;
+  is_hidden: boolean;
+}
+
+export interface BinaryFileResult {
+  data_b64: string;
+  size_bytes: number;
+  mime_hint: string;
+}
+
+export interface SpreadsheetSheet {
+  name: string;
+  rows: string[][];
+  total_rows: number;
+  truncated: boolean;
+}
+
+export interface SpreadsheetData {
+  sheets: SpreadsheetSheet[];
 }
 
 export interface ContainerSummary {
@@ -539,7 +558,24 @@ export const api = {
     invoke<TelemetrySnapshot>("start_container", { idOrName }),
   stopContainer: (idOrName: string) =>
     invoke<TelemetrySnapshot>("stop_container", { idOrName }),
-  listDirEntries: (path: string) => invoke<DirEntryItem[]>("list_dir_entries", { path }),
+  listDirEntries: (path: string, includeHidden = false) =>
+    invoke<DirEntryItem[]>("list_dir_entries", { path, includeHidden }),
+  createFile: (dir: string, name: string) => invoke<string>("create_file", { dir, name }),
+  createDir: (dir: string, name: string) => invoke<string>("create_dir", { dir, name }),
+  renamePath: (path: string, newName: string) =>
+    invoke<string>("rename_path", { path, newName }),
+  trashPaths: (paths: string[]) => invoke<void>("trash_paths", { paths }),
+  copyPaths: (sources: string[], destDir: string) =>
+    invoke<string[]>("copy_paths", { sources, destDir }),
+  movePaths: (sources: string[], destDir: string) =>
+    invoke<string[]>("move_paths", { sources, destDir }),
+  readBinaryFile: (path: string, maxBytes?: number) =>
+    invoke<BinaryFileResult>("read_binary_file", { path, maxBytes: maxBytes ?? null }),
+  readSpreadsheet: (path: string, maxRows?: number) =>
+    invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
+  openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
+  authorizeMediaPath: (path: string) => invoke<string>("authorize_media_path", { path }),
+  revokeMediaPath: (token: string) => invoke<void>("revoke_media_path", { token }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
   /** `expectedVersion: null` overwrites whatever is on disk. */
   writeTextFile: (
