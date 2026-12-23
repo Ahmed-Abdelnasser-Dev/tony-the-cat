@@ -22,3 +22,10 @@ if (typeof Range !== "undefined") {
 afterEach(() => {
   cleanup();
 });
+
+// jsdom lays nothing out, so nothing ever comes into view. Tests that need it replace this.
+window.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof IntersectionObserver;

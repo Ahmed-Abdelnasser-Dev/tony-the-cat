@@ -81,6 +81,8 @@ button.pane-row:hover { background: var(--color-selected); }
 .viewer-shell { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow: hidden; }
 .viewer-bar { display: flex; flex: none; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--color-line); }
 .viewer-meta { margin-left: auto; }
+/* A narrow Pane puts the buttons that do not fit on a second line. */
+.viewer-bar-wrap { flex-wrap: wrap; }
 .viewer-stage { display: grid; grid-template: 100% / 100%; min-height: 0; flex: 1; padding: 16px; overflow: auto; }
 /* Centered while it fits; what is larger starts at the top left, so scrolling reaches all of it. */
 .viewer-stage > * { margin: auto; }
@@ -104,7 +106,27 @@ button.pane-row:hover { background: var(--color-selected); }
 .viewer-range { width: 100%; accent-color: var(--color-accent); }
 .viewer-volume { width: 90px; min-width: 40px; flex-shrink: 1; }
 .viewer-video { max-width: 100%; max-height: 100%; border-radius: 8px; background: var(--color-window); }
-.viewer-pdf-canvas { box-shadow: var(--shadow-pop); border-radius: 4px; }
+.viewer-page { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.viewer-page input { min-width: 3ch; padding: 1px 5px; border: 1px solid var(--color-line); border-radius: 6px; background: transparent; color: var(--color-ink); font: inherit; text-align: center; }
+.viewer-stage.viewer-pdf { display: block; padding: 0 16px; scrollbar-gutter: stable; }
+.viewer-stage > .viewer-pdf-column { position: relative; margin: 0 auto; }
+.viewer-pdf > .pane-faint { display: block; padding: 16px 0; text-align: center; }
+.viewer-password { display: flex; max-width: 280px; flex-direction: column; align-items: center; gap: 10px; margin: 40px auto; color: var(--color-ink); text-align: center; }
+.viewer-pdf-page { position: absolute; overflow: hidden; border-radius: 4px; background: var(--color-pane-active); box-shadow: var(--shadow-pop); }
+.viewer-pdf-sheet { width: 100%; height: 100%; }
+.viewer-pdf-sheet canvas { display: block; width: 100%; height: 100%; }
+/* The text layer of pdf.js, from its own style sheet: clear text laid exactly over the picture. */
+.viewer-pdf-text { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; forced-color-adjust: none; mix-blend-mode: multiply; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.viewer-pdf-text :is(span, br) { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; -webkit-user-select: text; }
+.viewer-pdf-text > :not(.markedContent), .viewer-pdf-text .markedContent span:not(.markedContent) { font-size: calc(var(--text-scale-factor) * var(--font-height, 0)); transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(var(--min-font-size-inv)); }
+.viewer-pdf-text .markedContent { display: contents; }
+.viewer-pdf-text ::selection { background: color-mix(in srgb, var(--color-accent) 40%, transparent); color: transparent; }
+.viewer-pdf-text br::selection { background: transparent; }
+.viewer-pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.viewer-pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.viewer-pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+::highlight(pdf-find) { background-color: color-mix(in srgb, var(--color-accent) 30%, transparent); }
+::highlight(pdf-find-current) { background-color: color-mix(in srgb, var(--color-accent) 65%, transparent); }
 
 .viewer-table-wrap { min-height: 0; flex: 1; overflow: auto; }
 .viewer-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--color-ink); }
@@ -119,9 +141,30 @@ button.pane-row:hover { background: var(--color-selected); }
 
 .viewer-doc-wrap { min-height: 0; flex: 1; overflow: auto; padding: 18px 22px; }
 .viewer-prose { max-width: 72ch; color: var(--color-ink); font-size: 14px; line-height: 1.65; }
-.viewer-prose h1, .viewer-prose h2, .viewer-prose h3 { margin: 1.1em 0 0.45em; font-weight: 600; line-height: 1.3; }
+.viewer-prose h1, .viewer-prose h2, .viewer-prose h3, .viewer-prose h4, .viewer-prose h5, .viewer-prose h6 { margin: 1.1em 0 0.45em; font-weight: 600; line-height: 1.3; }
 .viewer-prose h1 { font-size: 1.5em; }
 .viewer-prose h2 { font-size: 1.25em; }
+.viewer-prose h3 { font-size: 1.1em; }
+.viewer-prose h4 { font-size: 1em; }
+.viewer-prose h5 { font-size: 0.9em; }
+.viewer-prose h6 { font-size: 0.85em; color: var(--color-soft); }
+.viewer-prose ul, .viewer-prose ol { padding-left: 1.6em; }
+.viewer-prose ul { list-style: disc; }
+.viewer-prose ol { list-style: decimal; }
+.viewer-prose li { margin: 0.2em 0; }
+.viewer-prose li > ul, .viewer-prose li > ol { margin: 0.2em 0; }
+/* Task lists: the box stands where the bullet would. */
+.viewer-prose li:has(> input[type="checkbox"]), .viewer-prose li:has(> p > input[type="checkbox"]) { list-style: none; }
+.viewer-prose li > input[type="checkbox"], .viewer-prose li > p > input[type="checkbox"] { margin: 0 0.45em 0 -1.4em; accent-color: var(--color-accent); vertical-align: middle; }
+.viewer-prose blockquote { margin: 0.65em 0; padding: 0.1em 0 0.1em 14px; border-left: 3px solid var(--color-line); color: var(--color-soft); }
+.viewer-prose hr { margin: 1.4em 0; border: 0; border-top: 1px solid var(--color-line); }
+.viewer-prose table { display: block; width: max-content; max-width: 100%; margin: 0.65em 0; overflow-x: auto; border-collapse: collapse; }
+.viewer-prose th, .viewer-prose td { padding: 5px 10px; border: 1px solid var(--color-line); }
+.viewer-prose th { font-weight: 600; }
+.viewer-prose th:not([align]) { text-align: left; }
+.viewer-prose img { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; }
+/* Room for an image not loaded yet, so that not all of them count as near at once. */
+.viewer-prose img[data-doc-src]:not([src]) { min-width: 48px; min-height: 48px; }
 .viewer-prose p, .viewer-prose ul, .viewer-prose ol, .viewer-prose pre { margin: 0.65em 0; }
 .viewer-prose code { padding: 1px 5px; border-radius: 4px; background: var(--color-selected); font-family: var(--font-mono); font-size: 0.9em; }
 .viewer-prose pre { padding: 10px 12px; border-radius: 8px; background: var(--color-selected); overflow-x: auto; }

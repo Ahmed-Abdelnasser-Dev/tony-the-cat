@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileViewerPane } from "../FileViewerPane";
 import { api } from "../../types";
 
-const pdfPage = { getViewport: () => ({ width: 10, height: 10 }), render: () => ({ cancel() {}, promise: Promise.resolve() }) };
+const pdfPage = {
+  getViewport: () => ({ width: 10, height: 10 }),
+  render: () => ({ cancel() {}, promise: Promise.resolve() }),
+  cleanup() {},
+};
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   getDocument: () => ({
@@ -288,13 +292,13 @@ describe("keyboard focus in viewers", () => {
 
   it("changes PDF pages with Left and Right", async () => {
     render(pane("/f/a.pdf", focusedAt));
-    await screen.findByText("Page 1 of 3");
+    const field = await screen.findByRole("textbox", { name: "Page" });
     const area = await scrollArea(".viewer-stage");
     fireEvent.keyDown(area, { key: "ArrowRight" });
-    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(field).toHaveValue("2");
     fireEvent.keyDown(area, { key: "ArrowLeft" });
     fireEvent.keyDown(area, { key: "ArrowLeft" });
-    expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    expect(field).toHaveValue("1");
   });
 
   it("changes PowerPoint slides with Left and Right", async () => {

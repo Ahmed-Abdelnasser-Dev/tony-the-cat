@@ -72,7 +72,7 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
       {kind === "image" && <ImageViewer filePath={filePath} />}
       {kind === "video" && <VideoViewer paneId={paneId} filePath={filePath} />}
       {kind === "audio" && <AudioViewer key={filePath} paneId={paneId} filePath={filePath} />}
-      {kind === "pdf" && <PdfViewer filePath={filePath} />}
+      {kind === "pdf" && <PdfViewer key={filePath} filePath={filePath} />}
       {kind === "docx" && <DocxViewer filePath={filePath} onOpenFile={onOpenFile} />}
       {kind === "excel" && <ExcelViewer filePath={filePath} />}
       {kind === "pptx" && <PptxViewer filePath={filePath} />}
