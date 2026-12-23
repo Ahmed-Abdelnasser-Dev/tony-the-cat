@@ -152,10 +152,20 @@ describe("ShortcutSettings", () => {
 
   it("lists every shortcut and marks the keys agents receive", () => {
     const list = screen.getByRole("list", { name: "Keyboard shortcuts" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(10);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(13);
     expect(button("Search outside terminals: Ctrl+K")).toHaveTextContent("Ctrl+K*");
     expect(
       screen.getByText("* Goes to the agent when a terminal or agent is focused")
     ).toBeInTheDocument();
+  });
+});
+
+describe("ShortcutSettings text size keys", () => {
+  it("names the three and lets them be changed", () => {
+    resetAllShortcuts();
+    render(<Settings open theme="dark" onTheme={vi.fn()} onClose={vi.fn()} />);
+    expect(button("Larger text: Ctrl++")).toBeEnabled();
+    expect(button("Smaller text: Ctrl+-")).toBeEnabled();
+    expect(button("Normal text size: Ctrl+0")).toBeEnabled();
   });
 });

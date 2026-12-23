@@ -8,5 +8,7 @@ export default defineConfig({
     // The color test reads these files.
     css: { include: [/src\/.*\.css/] },
     setupFiles: ["./src/test/setup.ts"],
+    // The longest App test needs about 5 s on the Windows machines of GitHub Actions.
+    testTimeout: 15_000,
   },
 });

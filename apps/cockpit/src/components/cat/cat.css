@@ -7,6 +7,39 @@ html.light .cat-fur { stroke: none; }
 .cat-dark, .cat-stripe { fill: #141414; }
 .cat-line { fill: #f6f5f3; }
 .cat-paw { stroke: #141414; stroke-width: 3; paint-order: stroke; }
+/* The living cat keeps his paws below the edge until he needs them. */
+/* The living cat is a button in the place and size of the drawing. */
+.cat-live { position: relative; display: block; width: fit-content; border-radius: 8px; }
+.cat-live .cat-paw { transform: translateY(17px); transition: transform 160ms var(--ease); }
+.cat-live[data-paws] .cat-paw, .cat-live[data-act="knead"] .cat-paw { transform: none; }
+.cat-live:not([data-paws]) > .cat { margin-bottom: -3px; }
+.cat-live[data-act="hop"] > .cat { animation: cat-hop 420ms var(--ease); }
+.cat-live[data-act="knead"] .cat-paw { animation: cat-knead 900ms ease-in-out 3; }
+.cat-live[data-act="knead"] .cat-paw + .cat-paw { animation-delay: 450ms; }
+@keyframes cat-hop { 40% { transform: translateY(-9px); } }
+/* In the rail he sits on the window's edge, so his focus ring is drawn inside his box. */
+.cat-corner:not([data-up]) > .cat-live:focus-visible { outline-offset: -2px; }
+/* Petted and fed. His words and the fish lie over what is above him, and push nothing. */
+.cat-live[data-act="petted"] > .cat { animation: cat-lean 900ms var(--ease); }
+.cat-live[data-act="eat"] > .cat { animation: cat-munch 260ms ease-in-out 5; }
+.cat-live[data-act="cross"] > .cat { animation: cat-no 340ms ease-in-out; }
+.cat-live[data-act="eat"] .cat-paw { transform: none; }
+/* In the rail his drawing ends below the window's edge, so raised paws are lifted to stay whole. */
+.cat-live:not([data-paws])[data-act="knead"] .cat-paw, .cat-live:not([data-paws])[data-act="eat"] .cat-paw { translate: 0 -7px; }
+/* Every frame of kneading repaints the window; over the rail's 3 px a few steps show the same. */
+.cat-live:not([data-paws])[data-act="knead"] .cat-paw { animation-timing-function: steps(3); }
+@keyframes cat-lean { 25%, 70% { transform: rotate(-4deg) translateY(5px); } }
+@keyframes cat-munch { 50% { transform: translateY(2px) scaleY(.97); } }
+@keyframes cat-no { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+.cat-puff { position: absolute; bottom: calc(100% + 2px); left: 50%; z-index: 1; translate: -50% 0; padding: 2px 9px; border: 1px solid var(--color-pop-edge); border-radius: 9px; background: var(--color-pop); font-size: 12px; white-space: nowrap; pointer-events: none; animation: cat-puff 1100ms var(--ease) forwards; }
+@keyframes cat-puff { 0% { opacity: 0; transform: translateY(8px) scale(.8); } 20%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-8px); } }
+.cat-fish { position: absolute; bottom: 70%; left: calc(50% - 13px); width: 26px; pointer-events: none; animation: cat-fall 420ms cubic-bezier(.5, 0, .9, .6); }
+@keyframes cat-fall { from { transform: translateY(-120px) rotate(-60deg); opacity: 0; } }
+/* Its last frame is nothing, and without movement his words would jump there. */
+html[data-still] .cat-puff { animation: none !important; }
+/* Over a web page only his card shows, so the words stand beside him, inside it. */
+.cat-corner[data-cockpit-overlay] .cat-puff { top: 8px; bottom: auto; left: calc(100% + 40px); }
+@keyframes cat-knead { 25% { transform: translateY(-6px); } 50% { transform: none; } }
 [data-eyes="green"] .cat-iris { fill: #3dd190; }
 [data-eyes="amber"] .cat-iris { fill: #d98a35; }
 [data-cat="brown"] .cat-fur { fill: #8d7159; }
@@ -25,14 +58,24 @@ html.light .cat-fur { stroke: none; }
 .cat-corner { display: grid; width: 80px; justify-items: center; padding-top: 3px; }
 /* Raised, he keeps his place in the rail, so nothing slides under him, and reaches over the list. */
 .cat-corner[data-up] { position: relative; z-index: 30; width: 328px; margin-left: 4px; padding: 0 0 12px; }
-.cat-corner[data-up] > .cat { position: relative; z-index: 1; margin-bottom: -4px; }
-.cat-bubble { width: 100%; padding: 12px 16px; border-radius: 12px; line-height: 1.35; text-align: left; }
+.cat-corner[data-up] > .cat-live { position: relative; z-index: 1; margin-bottom: -4px; transform-origin: 50% 100%; animation: cat-climb var(--t-cat) var(--spring); }
+/* From his place in the rail: its middle is 128px left of the raised one, and he was 76px of 104. */
+@keyframes cat-climb { from { transform: translateX(-128px) scale(.73); } }
+/* An error opened without room lies over a page: all of his box is cut out of it, so it is a
+   card of the list's color. */
+.cat-corner[data-cockpit-overlay] { margin-bottom: 6px; padding: 6px; border-radius: 16px; background: var(--color-list); }
+.cat-bubble { width: 100%; padding: 12px 16px; border-radius: 12px; line-height: 1.35; text-align: left; transform-origin: 20% 100%; animation: cat-bubble var(--t-cat) var(--spring); }
+@keyframes cat-bubble { from { opacity: 0; transform: translateY(14px) scale(.9); } }
 .cat-news + .cat-question { margin-top: 6px; }
-.cat-question { background: var(--color-accent); color: var(--color-on-accent); }
+.cat-question { background: var(--color-accent); color: var(--color-on-accent); transition: transform var(--t-menu) var(--ease); }
+.cat-question:active { transform: scale(0.97); }
 .cat-question b { display: block; font-weight: 600; }
 .cat-more { float: right; }
 .cat-news { display: flex; align-items: center; gap: 10px; border: 1px solid var(--color-pop-edge); background: var(--color-pop); box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 .cat-news[data-small] { order: -1; justify-content: center; margin-bottom: 4px; padding: 5px 4px; border-radius: 8px; box-shadow: none; font-size: 12px; text-align: center; }
+/* An error waiting in the rail is all button, and red. */
+.cat-news[data-small]:has(.cat-news-open) { border: 0; padding: 0; background: var(--color-bad-fill); color: var(--color-on-bad); }
+.cat-news-open { display: flex; width: 100%; align-items: center; justify-content: center; gap: 5px; padding: 6px 4px; border-radius: 8px; font-weight: 600; }
 
 /* A short list of things to open, under a scene. */
 .choices { width: min(360px, 100%); text-align: left; }

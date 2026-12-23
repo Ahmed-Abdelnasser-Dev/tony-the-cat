@@ -126,6 +126,17 @@ Have three **Workspaces**, one with a Webpage **Pane**. Click inside the page be
 - [ ] Choose each cat in Settings, close Tony and start it again: your choice is still there.
   Notes:
 
+## Motion and text size
+
+- [ ] Open a menu, a window, a new session and another project: each moves briefly. With **Animations** off in Settings they change at once, and a loading page still shows that it loads.
+  Notes:
+- [ ] In a terminal and in an agent, Ctrl+Plus, Ctrl+Minus and Ctrl+0 and the two buttons beside expand change the text size of that session only. In a web page the same keys zoom the page.
+  Notes:
+- [ ] Click the cat, then right-click him and give him a treat, while typing in a terminal: typing goes on there. **Cat sounds** in Settings turns his sounds off.
+  Notes:
+- [ ] Hide the sessions list and let something fail, such as opening a file that is gone: a small **Error** shows above the cat, and a web page beside it still scrolls. Clicking it shows the message.
+  Notes:
+
 ## Portable
 
 - [ ] The portable exe launches from `C:\Users\<you>\Downloads\Tony The Cat\` (a folder with spaces).

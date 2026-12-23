@@ -1,12 +1,13 @@
-import { useEffect } from "react";
-import { X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { TriangleAlert, X } from "lucide-react";
 import { markFor, noteSeen, useQuestions, useSessionMarks } from "../../lib/agentStatus";
 import { useCatInCorner } from "../../lib/catPlace";
-import { closeNews, useNews } from "../../lib/news";
+import { closeNews, useNews, type News } from "../../lib/news";
 import type { DesktopWorkspace } from "../../types";
 import { AGENT_BRAND } from "../BrandIcons";
 import { IconButton } from "../ui";
-import { Tony, type Mood } from "./Tony";
+import { catMood } from "./catMood";
+import { LiveCat, useActive } from "./LiveCat";
 
 interface Front {
   windowFocused: boolean;
@@ -26,7 +27,109 @@ export interface CatCornerProps extends Front {
   onGo: (workspaceId: string, paneId: string) => void;
 }
 
-const NEWS_MOOD: Record<"good" | "bad" | "note", Mood> = { good: "done", bad: "wrong", note: "looking" };
+const SLEEP_MS = 5 * 60_000;
+const WAKE_PX = 120;
+const ACTIVITY = ["keydown", "pointermove", "pointerdown", "wheel"] as const;
+
+/**
+ * Whether he has dozed off: no key or mouse in Tony for a while.
+ * A question, news or the mouse coming close to `box` wakes him.
+ * He stays awake while a question or news shows, and the while starts again when it ends.
+ */
+function useSleep(
+  questions: readonly unknown[],
+  news: News | null,
+  box: RefObject<HTMLElement | null>
+): [asleep: boolean, wake: () => void] {
+  const [asleep, setAsleep] = useState(false);
+  const last = useRef(Date.now());
+
+  useEffect(() => {
+    const note = () => {
+      last.current = Date.now();
+    };
+    const how = { capture: true, passive: true };
+    for (const kind of ACTIVITY) window.addEventListener(kind, note, how);
+    return () => {
+      for (const kind of ACTIVITY) window.removeEventListener(kind, note, how);
+    };
+  }, []);
+
+  const wake = useCallback(() => {
+    last.current = Date.now();
+    setAsleep(false);
+  }, []);
+
+  const called = questions.length > 0 || news !== null;
+  useEffect(() => {
+    if (!called) return;
+    setAsleep(false);
+    return () => {
+      last.current = Date.now();
+    };
+  }, [called]);
+
+  useEffect(() => {
+    if (called) return;
+    if (asleep) {
+      const onMove = (e: PointerEvent) => {
+        const at = box.current?.getBoundingClientRect();
+        if (!at || Math.hypot(e.clientX - at.x - at.width / 2, e.clientY - at.y - at.height / 2) >= WAKE_PX) return;
+        wake();
+      };
+      window.addEventListener("pointermove", onMove, { passive: true });
+      return () => window.removeEventListener("pointermove", onMove);
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      const left = last.current + SLEEP_MS - Date.now();
+      if (left <= 0) setAsleep(true);
+      else timer = setTimeout(check, left);
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [asleep, called, box, wake]);
+
+  return [asleep, wake];
+}
+
+/**
+ * Whether the error is opened wide without room. A notice over a web page stops its mouse and
+ * wheel, so an error waits small in the rail until the user opens it, and goes small again on a
+ * press outside `box` or Escape.
+ */
+function useOpened(error: News | null, room: boolean, box: RefObject<HTMLElement | null>) {
+  /** The error that was opened, so the next one starts small, and whether a key did it. */
+  const [opened, setOpened] = useState<{ error: News; byKey: boolean } | null>(null);
+  const isOpened = !room && error !== null && opened?.error === error;
+
+  useEffect(() => {
+    if (room) return setOpened(null);
+    if (!isOpened) return;
+    const onPress = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpened(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // A menu or dialog over it closes first.
+      if (e.key !== "Escape" || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setOpened(null);
+    };
+    window.addEventListener("pointerdown", onPress, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPress, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [room, isOpened, box]);
+
+  return {
+    isOpened,
+    byKey: opened?.byKey ?? false,
+    open: (byKey: boolean) => error && setOpened({ error, byKey }),
+  };
+}
 
 /** Tony's own place, under the projects. He says who needs you, and what just happened. */
 export function CatCorner({
@@ -41,6 +144,9 @@ export function CatCorner({
   const asked = useQuestions();
   const news = useNews();
   const here = useCatInCorner();
+  const active = useActive(windowFocused);
+  const box = useRef<HTMLDivElement>(null);
+  const [asleep, wake] = useSleep(asked, news, box);
 
   useEffect(() => {
     for (const id of visiblePaneIds) {
@@ -62,36 +168,54 @@ export function CatCorner({
     .find((w) => w.id === activeWorkspaceId)
     ?.panes.some((p) => markFor(p, marks) === "failed");
 
-  let mood: Mood = "calm";
-  if (questions.length > 0) mood = "needs-you";
-  else if (news) mood = NEWS_MOOD[news.kind];
-  else if (failedHere) mood = "wrong";
+  const mood = catMood({
+    asks: questions.length > 0,
+    news: news?.kind ?? null,
+    failedHere: failedHere ?? false,
+    asleep,
+    working: workspaces.some((w) => w.panes.some((p) => markFor(p, marks) === "working")),
+  });
 
   const bubble = room && first !== undefined;
-  // An error is never lost: without room it covers a page for as long as it is shown.
-  const wide = bubble || (news !== null && (room || news.kind === "bad"));
+  const error = news?.kind === "bad" ? news : null;
+  const notice = useOpened(error, room, box);
+  const wide = room ? bubble || news !== null : notice.isOpened;
+  /** An error that waits, small, to be opened. */
+  const folded = !room && error !== null && !notice.isOpened;
 
   return (
     <div
+      ref={box}
       className="cat-corner"
       data-up={wide || undefined}
-      data-cockpit-overlay={(wide && !room) || undefined}
+      data-cockpit-overlay={notice.isOpened || undefined}
     >
       <div className="sr-only" aria-live="polite">
         {first && `${who} has a question in ${first.workspace.name}`}
       </div>
-      {here && <Tony mood={mood} width={wide ? 104 : 76} paws={wide} />}
+      {here && <LiveCat mood={mood} width={wide ? 104 : 76} paws={wide} active={active} onWake={wake} />}
       {news && (
         <div
           role={news.kind === "bad" ? "alert" : "status"}
           className="cat-bubble cat-news"
           data-small={!wide || undefined}
         >
-          <span className="min-w-0 flex-1">{news.text}</span>
-          {news.kind === "bad" && (
-            <IconButton small label="Dismiss" onClick={closeNews}>
-              <X size={14} aria-hidden="true" />
-            </IconButton>
+          {folded ? (
+            // A click without a pointer comes from a key.
+            <button type="button" className="cat-news-open" onClick={(e) => notice.open(e.detail === 0)}>
+              <TriangleAlert size={14} aria-hidden="true" />
+              <span aria-hidden="true">Error</span>
+              <span className="sr-only">{news.text}</span>
+            </button>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1">{news.text}</span>
+              {error && (
+                <IconButton small label="Dismiss" autoFocus={notice.isOpened && notice.byKey} onClick={closeNews}>
+                  <X size={14} aria-hidden="true" />
+                </IconButton>
+              )}
+            </>
           )}
         </div>
       )}

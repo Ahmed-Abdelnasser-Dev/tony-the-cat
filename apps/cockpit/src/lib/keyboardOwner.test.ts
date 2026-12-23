@@ -25,4 +25,9 @@ describe("ownerForPointer", () => {
   ])("%s", (_name, html, owner) => {
     expect(ownerForPointer(target(html))).toBe(owner);
   });
+
+  it("petting the cat leaves the keyboard where it is", () => {
+    const html = '<section data-pane-id="p1"><button data-cat-button><i data-hit></i></button></section>';
+    expect(ownerForPointer(target(html))).toBeNull();
+  });
 });

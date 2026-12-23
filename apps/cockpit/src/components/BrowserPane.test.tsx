@@ -14,6 +14,14 @@ import {
   type BrowserTabRef,
 } from "../types";
 
+// Where the layers cannot be swapped, as on Windows, a covered page is hidden.
+const layers = vi.hoisted(() => ({ swap: false }));
+import { placePage } from "../lib/pageLayer";
+vi.mock("../lib/pageLayer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/pageLayer")>()),
+  pagesCanGoUnder: () => layers.swap,
+}));
+
 vi.mock("../types", async (importOriginal) => {
   const mod = await importOriginal<typeof import("../types")>();
   return {
@@ -29,6 +37,7 @@ vi.mock("../types", async (importOriginal) => {
       browserShow: vi.fn().mockResolvedValue(undefined),
       browserSetBounds: vi.fn().mockResolvedValue(undefined),
       browserHide: vi.fn().mockResolvedValue(undefined),
+      browserCover: vi.fn().mockResolvedValue(undefined),
       browserHidePane: vi.fn().mockResolvedValue(undefined),
       browserNavigate: vi.fn().mockResolvedValue(undefined),
       browserReload: vi.fn().mockResolvedValue(undefined),
@@ -72,6 +81,9 @@ describe("BrowserPane", () => {
   let newTabHandler: ((p: BrowserNewTabPayload) => void) | undefined;
   let findHandler: ((p: BrowserFindResultPayload) => void) | undefined;
   let sleptHandler: ((p: BrowserTabRef) => void) | undefined;
+  // The page layer listens once for the whole app, so every listener hears, not only the last.
+  const navListeners = new Set<(p: BrowserNavPayload) => void>();
+  const sleptListeners = new Set<(p: BrowserTabRef) => void>();
 
   const emptySnapshot: BrowserStateSnapshot = {
     panes: {},
@@ -88,8 +100,9 @@ describe("BrowserPane", () => {
 
     vi.mocked(api.browserGetState).mockResolvedValue(emptySnapshot);
     vi.mocked(api.onBrowserNavigated).mockImplementation(async (fn) => {
-      navHandler = fn;
-      return () => {};
+      navListeners.add(fn);
+      navHandler = (p) => navListeners.forEach((hear) => hear(p));
+      return () => void navListeners.delete(fn);
     });
     vi.mocked(api.onBrowserTabMeta).mockImplementation(async (fn) => {
       metaHandler = fn;
@@ -108,8 +121,9 @@ describe("BrowserPane", () => {
       return () => {};
     });
     vi.mocked(api.onBrowserTabSlept).mockImplementation(async (fn) => {
-      sleptHandler = fn;
-      return () => {};
+      sleptListeners.add(fn);
+      sleptHandler = (p) => sleptListeners.forEach((hear) => hear(p));
+      return () => void sleptListeners.delete(fn);
     });
 
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
@@ -424,7 +438,7 @@ describe("BrowserPane", () => {
     await waitFor(() => expect(api.browserHide).toHaveBeenCalledWith("pane-1", tabId, false));
     expect(screen.getByText(/Nothing is running at localhost:5173/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Tony, something went wrong" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pet Tony" }).querySelector("svg")).toHaveAttribute("aria-label", "Tony, something went wrong");
     fireEvent.click(screen.getByRole("button", { name: "Open in your browser" }));
     expect(api.openExternalUrl).toHaveBeenCalledWith("http://localhost:5173");
 
@@ -1042,6 +1056,50 @@ describe("BrowserPane", () => {
       expect(api.browserShow).not.toHaveBeenCalled();
     } finally {
       wrapper.remove();
+    }
+  });
+
+  it("where layers can be swapped, a covered page stays, below the interface", async () => {
+    layers.swap = true;
+    const frame = Object.assign(document.createElement("div"), { className: "frame" });
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    document.body.append(frame);
+    try {
+      const view = render(<WebpageView workspaceId="ws-1" paneId="pane-swap" initialUrl="http://localhost:5173" />);
+      await waitFor(() => expect(api.browserShow).toHaveBeenCalledTimes(1));
+      expect(api.browserCover).not.toHaveBeenCalled();
+      // Nothing is cut out for a page that has drawn nothing yet; a Pane of its own, so none has.
+      expect(frame.style.clipPath).toBe("");
+      const tabId = vi.mocked(api.browserShow).mock.calls[0][1];
+      act(() =>
+        navHandler!({
+          pane_id: "pane-swap",
+          tab_id: tabId,
+          url: "http://localhost:5173/",
+          loading: false,
+          can_go_back: false,
+          can_go_forward: false,
+          progress: 1,
+        })
+      );
+      expect(frame.style.clipPath).not.toBe("");
+      document.body.append(menu);
+      await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(true));
+      menu.remove();
+      await waitFor(() => expect(api.browserCover).toHaveBeenLastCalledWith(false));
+      expect(api.browserHide).not.toHaveBeenCalled();
+      expect(frame.style.clipPath).not.toBe("");
+      // A closed tab has drawn nothing, should its id be used again.
+      fireEvent.click(screen.getByRole("button", { name: /^Close tab /i }));
+      view.unmount();
+      placePage("pane-swap", { x: 0, y: 0, width: 9, height: 9 }, tabId);
+      expect(frame.style.clipPath).toBe("");
+      placePage("pane-swap", null);
+    } finally {
+      layers.swap = false;
+      frame.remove();
+      menu.remove();
     }
   });
 

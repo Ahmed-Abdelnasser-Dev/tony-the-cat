@@ -9,7 +9,7 @@ button.dialog-row:hover,
 button.dialog-row[aria-pressed="true"] { background: var(--color-pop-hover); }
 .new-project-found { max-height: 176px; overflow-y: auto; }
 
-[role="alertdialog"] .ui-dialog-body { color: var(--color-soft); }
+:is([role="alertdialog"], [data-role="alertdialog"]) .ui-dialog-body { color: var(--color-soft); }
 .blockers { margin-top: 10px; color: var(--color-ink); }
 
 .setting { display: flex; min-height: 44px; align-items: center; gap: 12px; }
@@ -52,7 +52,7 @@ button.usage-name:hover { background: var(--color-pop-hover); }
 .look-colors .look-none { border: 1.5px solid var(--color-line-strong); color: var(--color-soft); }
 .look .ui-field { margin: 16px 1px 8px; }
 .look-icons { height: clamp(120px, calc(88vh - 372px), 300px); overflow-y: auto; }
-.look-icons [role="group"] > div { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; padding: 2px; }
+.look-icons :is([role="group"], [data-role="group"]) > div { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; padding: 2px; }
 .look-icons button { display: grid; height: 42px; place-items: center; border-radius: 8px; color: var(--color-soft); }
 .look-icons button:hover { background: var(--color-pop-hover); color: var(--color-ink); }
 .look-icons button[aria-pressed="true"] { background: var(--color-pop-hover); box-shadow: inset 0 0 0 2px var(--color-accent); color: var(--color-ink); }

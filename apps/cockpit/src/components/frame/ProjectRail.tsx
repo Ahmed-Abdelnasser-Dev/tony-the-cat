@@ -12,7 +12,7 @@ import {
 } from "../../lib/workspaceAppearance";
 import type { DesktopWorkspace } from "../../types";
 import { PaneKindIcon } from "../PaneKindIcon";
-import { IconButton, markName, Menu, StatusMark, type MenuEntry } from "../ui";
+import { IconButton, markName, Menu, StatusMark, type MenuEntry, type SessionMark } from "../ui";
 import { ProjectMenu, type ProjectMenuActions } from "./ProjectMenu";
 import { RenameForm } from "./RenameForm";
 import { shortName } from "./shortName";
@@ -62,8 +62,11 @@ export function ProjectRail({
   const [drop, setDrop] = useState<{ id: string; position: "before" | "after" } | null>(null);
   const cardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(cardTimer.current), []);
+  // The last mark of each project, also of the open one that shows none: only a change pops.
+  const lastMarks = useRef(new Map<string, { mark: SessionMark; isNew: boolean }>());
 
   const ids = workspaces.map((w) => w.id);
+  for (const id of lastMarks.current.keys()) if (!ids.includes(id)) lastMarks.current.delete(id);
   const subject = workspaces.find((w) => w.id === opened?.id);
 
   const open = (next: Opened | null) => {
@@ -99,8 +102,12 @@ export function ProjectRail({
         {workspaces.map((ws, index) => {
           const active = ws.id === activeWorkspaceId;
           const asleep = resolveWorkspaceActivityState(ws.id, activeWorkspaceId, asleepWorkspaceIds) === "inactive";
-          const urgent = active ? null : mostUrgent(ws.panes.map((p) => markFor(p, marks)));
-          const mark = urgent === "running" ? null : urgent;
+          const urgent = mostUrgent(ws.panes.map((p) => markFor(p, marks)));
+          const own = urgent === "running" ? null : urgent;
+          const last = lastMarks.current.get(ws.id);
+          const seen = { mark: own, isNew: !active && !!last && (last.mark !== own || last.isNew) };
+          lastMarks.current.set(ws.id, seen);
+          const mark = active ? null : own;
           const says = markName(mark)?.toLowerCase() ?? (asleep ? "asleep" : null);
           const Icon = getWorkspaceIconComponent(ws.icon);
           const swatch = getWorkspaceColorSwatch(ws.color);
@@ -192,7 +199,16 @@ export function ProjectRail({
                 <span className="rail-tile">
                   <Icon size={20} aria-hidden="true" />
                   {mark && (
-                    <span className="rail-mark">
+                    // A changed mark is a new element, so it pops; a popped one must not again when moved.
+                    <span
+                      key={mark}
+                      className="rail-mark"
+                      data-new={seen.isNew || undefined}
+                      onAnimationEnd={(e) => {
+                        seen.isNew = false;
+                        e.currentTarget.removeAttribute("data-new");
+                      }}
+                    >
                       <StatusMark status={mark} size={14} />
                     </span>
                   )}

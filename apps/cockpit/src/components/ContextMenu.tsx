@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Menu, type MenuEntry } from "./ui";
+import type { MenuProps } from "./ui/Menu";
 
 export interface MenuItem {
   label: string;
@@ -19,13 +20,16 @@ export interface MenuItem {
 export function ContextMenu({
   label,
   at,
+  side,
   bounds,
   items,
   hint,
   onClose,
 }: {
   label: string;
-  at: { x: number; y: number };
+  /** The pointer, or the element it is for, with `side` saying where. */
+  at: MenuProps["anchor"];
+  side?: MenuProps["side"];
   bounds?: Element | null;
   items: MenuItem[];
   hint?: string;
@@ -35,6 +39,6 @@ export function ContextMenu({
     separated && i > 0 ? ["line", item] : [item]
   );
   return (
-    <Menu label={label} anchor={at} bounds={bounds} items={entries} hint={hint} keepFocus onClose={onClose} />
+    <Menu label={label} anchor={at} side={side} bounds={bounds} items={entries} hint={hint} keepFocus onClose={onClose} />
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useDialogFocus } from "../../lib/dialogFocus";
 import { IconButton } from "./IconButton";
+import { useLeaveCopy } from "./useLeaveCopy";
 
 export interface DialogProps {
   open: boolean;
@@ -41,6 +42,8 @@ function OpenDialog({
   panel,
 }: DialogProps & { panel: React.RefObject<HTMLDivElement | null> }) {
   const titleId = useId();
+  const veil = useRef<HTMLDivElement | null>(null);
+  useLeaveCopy(veil);
 
   useEffect(() => {
     const el = panel.current;
@@ -56,6 +59,7 @@ function OpenDialog({
 
   return (
     <div
+      ref={veil}
       className="ui-veil"
       data-top={top || undefined}
       onMouseDown={(e) => {

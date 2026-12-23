@@ -50,13 +50,15 @@ function renderCorner(over: Partial<CatCornerProps> = {}) {
   };
   return { ...render(<CatCorner {...props} />), props };
 }
-const mood = () => screen.getByRole("img").getAttribute("data-mood");
+const cat = () => screen.getByRole("button", { name: "Pet Tony" });
+const mood = () => cat().querySelector("svg")!.getAttribute("data-mood");
 const bubble = () => screen.queryByRole("button", { name: /has a question/ });
 
 it("is calm and says nothing when nothing happens", () => {
   renderCorner();
   expect(mood()).toBe("calm");
-  expect(screen.queryByRole("button")).toBeNull();
+  // Nothing to press but him.
+  expect(screen.getAllByRole("button")).toEqual([cat()]);
 });
 
 it("says who asks and where, and goes there", async () => {
@@ -69,7 +71,7 @@ it("says who asks and where, and goes there", async () => {
   expect(props.onGo).toHaveBeenCalledWith("ws-2", "b");
   say("b", { state: "working" });
   expect(bubble()).toBeNull();
-  expect(mood()).toBe("calm");
+  expect(mood()).toBe("working");
 });
 
 it("shows the oldest of several, and how many more", () => {
@@ -135,10 +137,88 @@ it("good news goes by itself; bad news waits to be closed", async () => {
   expect(mood()).toBe("calm");
 });
 
-it("bad news is shown even without room, above any page", () => {
+const notice = () => screen.getByRole("alert");
+const small = (text = "Disk full") => screen.queryByRole("button", { name: text });
+const overPages = () => document.querySelector('[data-cockpit-overlay="true"]');
+const raised = () => document.querySelector(".cat-corner[data-up]");
+const dismiss = () => screen.queryByRole("button", { name: "Dismiss" });
+
+it("without room, bad news is first small in the rail and covers nothing", () => {
   renderCorner({ room: false });
   act(() => tell("bad", "Disk full"));
+  expect(notice()).toContainElement(small());
+  expect(notice()).toHaveTextContent("Disk full");
+  expect(overPages()).toBeNull();
+  expect(raised()).toBeNull();
+  expect(dismiss()).toBeNull();
+  expect(mood()).toBe("wrong");
+});
+
+it("a click opens it wide above any page, with Dismiss", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
   expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
+  expect(raised()).not.toBeNull();
+  fireEvent.click(dismiss()!);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(overPages()).toBeNull();
+});
+
+it.each([
+  ["a press outside it", () => fireEvent.pointerDown(document.body)],
+  ["Escape", () => fireEvent.keyDown(document.body, { key: "Escape" })],
+])("opened without room, it goes small again on %s", (_how, leave) => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  fireEvent.pointerDown(notice());
+  fireEvent.keyDown(notice(), { key: "a" });
+  expect(overPages()).not.toBeNull();
+  leave();
+  expect(overPages()).toBeNull();
+  expect(small()).not.toBeNull();
+  expect(mood()).toBe("wrong");
+});
+
+it("Escape that closes it reaches nothing else, and is left alone otherwise", () => {
+  const behind = vi.fn();
+  window.addEventListener("keydown", behind);
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(behind).toHaveBeenCalledTimes(1);
+  fireEvent.click(small()!);
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+  expect(behind).toHaveBeenCalledTimes(1);
+  window.removeEventListener("keydown", behind);
+});
+
+it("Escape closes a menu or dialog over the opened error first", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  fireEvent.contextMenu(cat());
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(overPages()).not.toBeNull();
+});
+
+it("a new error starts small again", () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  fireEvent.click(small()!);
+  act(() => tell("bad", "No network"));
+  expect(overPages()).toBeNull();
+  expect(small("No network")).not.toBeNull();
+});
+
+it("opened by keyboard, the keys are on Dismiss", async () => {
+  renderCorner({ room: false });
+  act(() => tell("bad", "Disk full"));
+  small()!.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(dismiss()).toHaveFocus();
 });
 
 it("news is shown beside a question, never held back", () => {
@@ -159,6 +239,7 @@ it("without room, news is shown while a question waits", () => {
   act(() => tell("good", "Copied"));
   expect(screen.getByRole("status")).toHaveTextContent("Copied");
   act(() => tell("bad", "Disk full"));
+  fireEvent.click(screen.getByRole("button", { name: "Disk full" }));
   expect(screen.getByRole("alert").closest('[data-cockpit-overlay="true"]')).not.toBeNull();
   expect(bubble()).toBeNull();
 });
@@ -184,4 +265,129 @@ it("leaves his corner while a scene shows him, but still speaks", () => {
   say("b", asks("Run the tests?"));
   expect(document.querySelectorAll("[data-cat]")).toHaveLength(1);
   expect(bubble()).not.toBeNull();
+});
+
+const MINUTE = 60_000;
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+const mouse = (clientX: number) => fireEvent.pointerMove(window, { clientX, clientY: 0 });
+
+it("sleeps after 5 minutes without a key or the mouse, also while an agent works", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  say("b", { state: "working" });
+  pass(4 * MINUTE);
+  fireEvent.keyDown(document.body, { key: "a" });
+  pass(4 * MINUTE);
+  expect(mood()).toBe("working");
+  mouse(500);
+  pass(4 * MINUTE);
+  expect(mood()).toBe("working");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("counts the time in the background", () => {
+  vi.useFakeTimers();
+  const { rerender, props } = renderCorner();
+  rerender(<CatCorner {...props} windowFocused={false} />);
+  pass(5 * MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("is woken by the mouse coming close, not by other moves or keys", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  mouse(121);
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(mood()).toBe("asleep");
+  mouse(119);
+  expect(mood()).toBe("calm");
+  pass(5 * MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("is woken by a question, and stays awake after it", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  say("b", asks("Run the tests?"));
+  expect(mood()).toBe("needs-you");
+  say("b", { state: "working" });
+  expect(mood()).toBe("working");
+});
+
+it("is woken by news, and stays awake after it", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  pass(5 * MINUTE);
+  act(() => tell("good", "Copied"));
+  expect(mood()).toBe("done");
+  pass(4000);
+  expect(mood()).toBe("calm");
+});
+
+it("is awake while any session in any project works", () => {
+  renderCorner();
+  say("c", { state: "working" });
+  expect(mood()).toBe("working");
+  say("c", null);
+  expect(mood()).toBe("calm");
+});
+
+it("does not doze off while a question waits, and starts counting when it is answered", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  say("b", asks("Run the tests?"));
+  pass(5 * MINUTE);
+  fireEvent.keyDown(document.body, { key: "y" });
+  say("b", { state: "working" });
+  expect(mood()).toBe("working");
+  say("b", asks("And now?"));
+  pass(6 * MINUTE);
+  say("b", null);
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("does not doze off while bad news shows, and starts counting when it is dismissed", () => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => tell("bad", "Disk full"));
+  pass(6 * MINUTE);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(mood()).toBe("calm");
+  pass(4 * MINUTE);
+  expect(mood()).toBe("calm");
+  pass(MINUTE);
+  expect(mood()).toBe("asleep");
+});
+
+it("petting him neither goes to the question nor closes it", () => {
+  const { props } = renderCorner();
+  say("b", asks("Run the tests?"));
+  fireEvent.click(cat());
+  expect(props.onGo).not.toHaveBeenCalled();
+  expect(bubble()).not.toBeNull();
+});
+
+it.each([
+  ["a click", () => fireEvent.click(cat())],
+  [
+    "a treat",
+    () => {
+      fireEvent.contextMenu(cat());
+      fireEvent.click(screen.getByRole("menuitem", { name: "Give a treat" }));
+    },
+  ],
+])("wakes him with %s", (_how, wake) => {
+  vi.useFakeTimers();
+  renderCorner();
+  act(() => void vi.advanceTimersByTime(5 * 60_000));
+  expect(mood()).toBe("asleep");
+  wake();
+  expect(mood()).toBe("calm");
 });

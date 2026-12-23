@@ -8,6 +8,7 @@ import { CockpitCanvas, type CockpitCanvasProps } from "./CockpitCanvas";
 import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 import { getNews } from "../lib/news";
 import { endedCode, noteEnded } from "../lib/agentStatus";
+import { changeTextSize, keepTextSizes } from "../lib/textSize";
 
 interface MockTerminalRecord {
   options: Record<string, unknown>;
@@ -24,6 +25,9 @@ interface MockTerminalRecord {
   selectAllCount: number;
   clearCount: number;
   blurCount: number;
+  scrollCount: number;
+  buffer: { viewportY: number; baseY: number };
+  grid: { cols: number };
 }
 
 const terminalInstances: MockTerminalRecord[] = [];
@@ -65,6 +69,9 @@ vi.mock("@xterm/xterm", () => {
         selectAllCount: 0,
         clearCount: 0,
         blurCount: 0,
+        scrollCount: 0,
+        buffer: { viewportY: 0, baseY: 0 },
+        grid: this,
       };
       this.parser = {
         registerOscHandler: (ident, cb) => {
@@ -79,6 +86,12 @@ vi.mock("@xterm/xterm", () => {
       terminalInstances.push(this.instance);
     }
 
+    get buffer() {
+      return { active: this.instance.buffer };
+    }
+    scrollToBottom() {
+      this.instance.scrollCount += 1;
+    }
     loadAddon() {}
     open() {}
     focus() {}
@@ -774,5 +787,64 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     expect(term.blurCount).toBe(0);
     rerender(<TerminalPane paneId="pane-blur" focused={false} theme="dark" />);
     expect(term.blurCount).toBe(1);
+  });
+});
+
+describe("TerminalPane text size", () => {
+  beforeEach(() => {
+    terminalInstances.length = 0;
+    listeners.clear();
+    vi.clearAllMocks();
+    keepTextSizes([]);
+    vi.mocked(api.ensurePtyStarted).mockResolvedValue({ started: true } as never);
+    globalThis.ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+  });
+
+  const started = async (paneId: string) => {
+    render(<TerminalPane paneId={paneId} focused theme="dark" />);
+    await waitFor(() => expect(api.ensurePtyStarted).toHaveBeenCalled());
+    await act(async () => {});
+    fitSpy.mockClear();
+    vi.mocked(api.ptyResize).mockClear();
+    return terminalInstances[0];
+  };
+
+  it("is made with the stored size", () => {
+    changeTextSize("big", 1);
+    render(<TerminalPane paneId="big" focused theme="dark" />);
+    expect(terminalInstances[0].options.fontSize).toBe(14);
+  });
+
+  it("follows a change without starting again, and resizes the program once", async () => {
+    const inst = await started("size");
+    expect(inst.options.fontSize).toBe(13);
+    fitSpy.mockImplementationOnce(() => {
+      inst.grid.cols = 72;
+    });
+    act(() => changeTextSize("size", 1));
+    expect(inst.options.fontSize).toBe(14);
+    expect(fitSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.ptyResize).toHaveBeenCalledWith("size", 72, 24));
+    expect(api.ptyResize).toHaveBeenCalledTimes(1);
+    expect(terminalInstances).toHaveLength(1);
+    expect(inst.disposed).toBe(false);
+  });
+
+  it("stays at the bottom if it was there", async () => {
+    const inst = await started("bottom");
+    Object.assign(inst.buffer, { viewportY: 40, baseY: 40 });
+    act(() => changeTextSize("bottom", 1));
+    expect(inst.scrollCount).toBe(1);
+  });
+
+  it("does not jump down when scrolled up", async () => {
+    const inst = await started("up");
+    Object.assign(inst.buffer, { viewportY: 10, baseY: 40 });
+    act(() => changeTextSize("up", 1));
+    expect(inst.scrollCount).toBe(0);
   });
 });

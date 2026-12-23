@@ -24,6 +24,7 @@ import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalT
 import { ContextMenu } from "./ContextMenu";
 import { Button } from "./ui";
 import { tell } from "../lib/news";
+import { textSize, useTextSize } from "../lib/textSize";
 
 interface ContextMenuState {
   x: number;
@@ -69,6 +70,11 @@ export function TerminalPane({
   const ptyReadyRef = useRef(false);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const size = useTextSize(paneId);
+  /** The size the terminal has now. */
+  const shownSizeRef = useRef(size);
+  /** Fits the terminal and tells the program its new size. */
+  const refitRef = useRef<() => void>(() => {});
 
   const [exitedCode, setExitedCode] = useState<number | null>(null);
   const [ptyError, setPtyError] = useState<string | null>(null);
@@ -165,7 +171,7 @@ export function TerminalPane({
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: (shownSizeRef.current = textSize(paneId)),
       lineHeight: 1.42,
       fontFamily: TERMINAL_FONT,
       theme: terminalTheme(theme, focusedRef.current),
@@ -389,6 +395,7 @@ export function TerminalPane({
         void api.ptyResize(paneId, cols, rows).catch(() => {});
       }, 80);
     };
+    refitRef.current = refit;
 
     const ro = new ResizeObserver(() => {
       if (disposed || resizeFrame !== null) return;
@@ -439,6 +446,16 @@ export function TerminalPane({
       termRef.current.options.minimumContrastRatio = terminalContrast(theme);
     }
   }, [theme, focused]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term || shownSizeRef.current === size) return;
+    shownSizeRef.current = size;
+    const atBottom = term.buffer.active.viewportY >= term.buffer.active.baseY;
+    term.options.fontSize = size;
+    refitRef.current();
+    if (atBottom) term.scrollToBottom();
+  }, [size]);
 
   useEffect(() => {
     if (focused) termRef.current?.focus();

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GripVertical, Maximize2, Minimize2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { AArrowDown, AArrowUp, GripVertical, Maximize2, Minimize2, X } from "lucide-react";
 import type { AgentKind, FolderSuggestion, DesktopPane, DesktopWorkspace, LayoutNode, PaneKind } from "../types";
 import {
   ROOT_SPLIT_PATH,
@@ -19,6 +20,9 @@ import {
 import { shortcutLabel } from "../lib/shortcuts";
 import { useShortcutConfig } from "../lib/shortcutStore";
 import { useMark } from "../lib/agentStatus";
+import { leaveCopy, movesNow } from "../lib/motion";
+import { paneMove } from "../lib/paneMotion";
+import { TEXT_MAX, TEXT_MIN, TEXT_NORMAL, changeTextSize, useTextSize } from "../lib/textSize";
 import { IconButton, StatusMark } from "./ui";
 import { Asleep, EmptyProject, FirstStart, Waking } from "./EmptyScreens";
 import { PaneKindIcon } from "./PaneKindIcon";
@@ -180,10 +184,8 @@ export function CockpitCanvas({
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
   const hasPanes = Boolean(workspace && visiblePanes.length > 0);
 
-  // Pane rect transitions must never run while the viewport or a divider is being
-  // resized continuously: each new target restarts the 180ms tween, so panes lag
-  // behind the solved layout (breaking min-size constraints) and appear to
-  // stop/start. Animate only discrete layout changes (open/close/drop/preset).
+  // Panes never move while the viewport or a divider is being resized continuously:
+  // only discrete layout changes (open/close/drop/preset) are shown moving.
   const [layoutSettling, setLayoutSettling] = useState(false);
   const lastViewportRef = useRef<ViewportSize | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -208,6 +210,9 @@ export function CockpitCanvas({
 
     const initial = measureElementSize(el);
     if (initial) {
+      // The first measurement replaces a guess: nothing grew.
+      const guess = viewportSizeRef.current;
+      if (initial.width !== guess.width || initial.height !== guess.height) holdLayoutStatic(0);
       lastViewportRef.current = initial;
       setViewportSize(initial);
     }
@@ -560,6 +565,28 @@ export function CockpitCanvas({
     setDropPreview(null);
   }, [workspace?.id, isFocusMode]);
 
+  // For a pane that unmounts: whether its project is still the one shown.
+  const projectRef = useRef(workspace?.id);
+  projectRef.current = workspace?.id;
+
+  // How panes that mount now come in: the last project shown says whether it is another one.
+  const railIndex = workspaces.findIndex((w) => w.id === workspace?.id);
+  const shownRef = useRef<{ id: string; railIndex: number } | null>(null);
+  const shown = shownRef.current;
+  const enter: PaneEnter | undefined = !shown
+    ? undefined
+    : shown.id === workspace?.id
+      ? { name: "new" }
+      : { name: "arrive", way: railIndex < shown.railIndex ? "-10px" : "10px" };
+  useLayoutEffect(() => {
+    if (workspace) shownRef.current = { id: workspace.id, railIndex };
+  });
+
+  const stageOrigin = () => {
+    const el = viewportRef.current;
+    const box = el?.getBoundingClientRect();
+    return { x: (box?.left ?? 0) - (el?.scrollLeft ?? 0), y: (box?.top ?? 0) - (el?.scrollTop ?? 0) };
+  };
   const singleDivider = solved.dividers.length === 1;
 
   return (
@@ -591,7 +618,9 @@ export function CockpitCanvas({
         >
           <div
             data-testid="cockpit-stage"
-            className={solved.compact ? "relative flex min-h-full w-full flex-col gap-2" : "relative"}
+            // Its own stack: the picture of a closed pane lies under the panes. Clipped: a pane on
+            // its way in must not bring scrollbars, which would resize every terminal twice.
+            className={`relative isolate overflow-clip ${solved.compact ? "flex min-h-full w-full flex-col gap-2" : ""}`}
             style={
               solved.compact
                 ? undefined
@@ -624,9 +653,7 @@ export function CockpitCanvas({
 
               const paneClassName = solved.compact
                 ? "min-h-[220px] w-full flex-1 transition-colors"
-                : activeDividerPath === null && !layoutSettling
-                  ? "pane-rect-animated"
-                  : "transition-colors";
+                : "transition-colors";
 
               return (
                 <PaneContainer
@@ -664,6 +691,10 @@ export function CockpitCanvas({
                   onOpenUsage={onOpenUsage}
                   className={paneClassName}
                   style={paneStyle}
+                  box={solved.compact ? undefined : rect}
+                  still={isInteracting || layoutSettling}
+                  enter={enter}
+                  projectRef={projectRef}
                 />
               );
             })}
@@ -728,25 +759,26 @@ export function CockpitCanvas({
                 );
               })}
 
-            {isReordering && dropPreview && (
+            {isReordering && dropPreview && createPortal(
               <div
                 data-testid="drop-zone-ghost"
                 className="drop-zone-ghost drop-place"
                 style={{
-                  left: dropPreview.rect.x,
-                  top: dropPreview.rect.y,
+                  left: stageOrigin().x + dropPreview.rect.x,
+                  top: stageOrigin().y + dropPreview.rect.y,
                   width: dropPreview.rect.width,
                   height: dropPreview.rect.height,
                 }}
               >
                 {dropPreview.label}
-              </div>
+              </div>,
+              document.body
             )}
           </div>
         </div>
       )}
 
-      {draggingPane && dragPointer && (
+      {draggingPane && dragPointer && createPortal(
         <div
           role="status"
           aria-live="polite"
@@ -762,10 +794,55 @@ export function CockpitCanvas({
             <span className="truncate">{draggingPane.title}</span>
           </span>
           <small>Drop on an edge to split, in the middle to swap</small>
-        </div>
+        </div>,
+        document.body
       )}
     </main>
   );
+}
+
+/** How a pane that mounts comes in; `way` is where the rail says another project comes from. */
+type PaneEnter = { name: "new" } | { name: "arrive"; way: "10px" | "-10px" };
+
+/**
+ * A pane is put in its final box at once, so a terminal is resized once; what grew is then
+ * uncovered. One that unmounts while its project stays leaves a picture of its header.
+ */
+function usePaneMotion(
+  box: PaneRect | undefined,
+  quiet: boolean,
+  workspaceId: string,
+  projectRef: React.RefObject<string | undefined>
+) {
+  const ref = useRef<HTMLElement>(null);
+  const lastBox = useRef<PaneRect | undefined>(undefined);
+  const playing = useRef<Animation | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const from = lastBox.current;
+    lastBox.current = box;
+    if (from?.x === box?.x && from?.y === box?.y && from?.width === box?.width && from?.height === box?.height) {
+      return;
+    }
+    playing.current?.cancel();
+    playing.current = undefined;
+    if (!from || !box || quiet || !movesNow()) return;
+    const frames = paneMove(from, box);
+    if (frames) {
+      playing.current = ref.current?.animate?.(frames, { duration: 200, easing: "cubic-bezier(.22, 1, .36, 1)" });
+    }
+  }, [box?.x, box?.y, box?.width, box?.height]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el?.parentElement && projectRef.current === workspaceId) {
+        leaveCopy(el, "fade", el.parentElement, "header");
+      }
+    };
+  }, []);
+
+  return ref;
 }
 
 function PaneContainer({
@@ -792,6 +869,10 @@ function PaneContainer({
   onOpenUsage,
   className = "",
   style,
+  box,
+  still,
+  enter,
+  projectRef,
 }: {
   pane: DesktopPane;
   workspaceId: string;
@@ -816,6 +897,13 @@ function PaneContainer({
   onOpenUsage: () => void;
   className?: string;
   style?: React.CSSProperties;
+  /** Where it is on the stage; none in the compact stack. */
+  box?: PaneRect;
+  /** The layout is being changed by hand or with the window: nothing moves. */
+  still: boolean;
+  /** How it comes in if it mounts now. */
+  enter?: PaneEnter;
+  projectRef: React.RefObject<string | undefined>;
 }) {
   const shortcuts = useShortcutConfig();
   const mark = useMark(pane);
@@ -823,20 +911,32 @@ function PaneContainer({
   const focusLabel = isFocusMode ? "Show all sessions" : "Show only this session";
   const isWebpage = pane.kind.type === "webpage";
   const isEditor = pane.kind.type === "editor";
+  const hasText = pane.kind.type === "terminal" || pane.kind.type === "agent";
+  const size = useTextSize(pane.id);
+  // A web page is a view of its own over the pane: it is never clipped, shifted or scaled.
+  const sectionRef = usePaneMotion(isWebpage ? undefined : box, still, workspaceId, projectRef);
+  const [entered] = useState(() => (movesNow() ? enter : undefined));
+  const way = entered?.name === "arrive" && !isWebpage ? entered.way : undefined;
   const [place, setPlace] = useState<HTMLElement | null>(null);
   // The tabs of a browser have icons of their own.
   const icon = isWebpage ? <GripVertical size={14} aria-hidden="true" /> : <PaneKindIcon kind={pane.kind} />;
 
   return (
     <section
+      ref={sectionRef}
+      data-enter={entered && (isWebpage ? "fade" : entered.name)}
+      // Once in, a pane that is moved must not come in again.
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget) e.currentTarget.removeAttribute("data-enter");
+      }}
       aria-label={pane.title}
       data-pane-id={pane.id}
       data-active={focused}
       data-dragging={isDragging || undefined}
       data-drop={isDropTarget || undefined}
       onMouseDown={onFocus}
-      style={style}
-      className={`pane pane-enter ${className}`}
+      style={way ? ({ ...style, "--way": way } as React.CSSProperties) : style}
+      className={`pane ${className}`}
     >
       <div
         data-pane-header="true"
@@ -881,6 +981,35 @@ function PaneContainer({
         {mark !== "running" && <StatusMark status={mark} />}
         <span ref={setPlace} className="pane-place" data-end={isEditor || undefined} />
         <span className="pane-actions">
+          {hasText && (
+            // A press here must not move the keyboard or the focus to this pane.
+            <span
+              className="pane-text"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <IconButton
+                small
+                label="Smaller text"
+                shortcut={shortcutLabel(shortcuts, "text-smaller")}
+                disabled={size <= TEXT_MIN}
+                onClick={() => changeTextSize(pane.id, -1)}
+              >
+                <AArrowDown size={15} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                small
+                label="Larger text"
+                shortcut={shortcutLabel(shortcuts, "text-larger")}
+                disabled={size >= TEXT_MAX}
+                onClick={() => changeTextSize(pane.id, 1)}
+              >
+                <AArrowUp size={15} aria-hidden="true" />
+              </IconButton>
+            </span>
+          )}
           <IconButton
             small
             label={focusLabel}
@@ -912,6 +1041,29 @@ function PaneContainer({
           onClose={() => setHeaderMenu(null)}
           items={[
             { label: focusLabel, onSelect: onToggleFocus },
+            ...(hasText
+              ? [
+                  {
+                    label: "Larger text",
+                    separated: true,
+                    shortcut: shortcutLabel(shortcuts, "text-larger") ?? undefined,
+                    disabled: size >= TEXT_MAX,
+                    onSelect: () => changeTextSize(pane.id, 1),
+                  },
+                  {
+                    label: "Smaller text",
+                    shortcut: shortcutLabel(shortcuts, "text-smaller") ?? undefined,
+                    disabled: size <= TEXT_MIN,
+                    onSelect: () => changeTextSize(pane.id, -1),
+                  },
+                  {
+                    label: "Normal text size",
+                    shortcut: shortcutLabel(shortcuts, "text-normal") ?? undefined,
+                    disabled: size === TEXT_NORMAL,
+                    onSelect: () => changeTextSize(pane.id, 0),
+                  },
+                ]
+              : []),
             { label: "Close", separated: true, onSelect: onClose },
           ]}
         />

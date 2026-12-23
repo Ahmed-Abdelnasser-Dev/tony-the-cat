@@ -1,3 +1,4 @@
+import catCss from "./cat.css?raw";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { CATS, setCat } from "../../lib/lookSettings";
@@ -7,6 +8,7 @@ import { Tony, type Mood } from "./Tony";
 
 const SAYS: Record<Mood, string> = {
   calm: "",
+  working: ", awake",
   "needs-you": ", something needs you",
   looking: ", looking",
   asleep: ", asleep",
@@ -59,8 +61,17 @@ it("only the newest scene holds the cat", () => {
     </>
   );
   expect(screen.getAllByRole("heading")).toHaveLength(2);
-  expect(screen.getAllByRole("img")).toHaveLength(1);
-  expect(screen.getByRole("img")).toHaveAccessibleName("Tony, looking");
+  const drawings = () => screen.getByRole("button", { name: "Pet Tony" }).querySelectorAll("svg.cat");
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  // One cat on the whole page, and he is the one in the button.
+  expect(document.querySelectorAll("svg.cat")).toHaveLength(1);
+  expect(drawings()).toHaveLength(1);
+  expect(drawings()[0]).toHaveAttribute("aria-label", "Tony, looking");
   rerender(<CatScene mood="calm" title="What should run?" text="Pick one." />);
-  expect(screen.getByRole("img")).toHaveAccessibleName("Tony");
+  expect(drawings()[0]).toHaveAttribute("aria-label", "Tony");
+});
+
+// A frame of kneading repaints the window. In the rail a paw moves about 3 px, so a few steps show the same.
+it("kneads in steps in the rail", () => {
+  expect(catCss).toMatch(/\.cat-live:not\(\[data-paws\]\)\[data-act="knead"\] \.cat-paw \{ animation-timing-function: steps\(3\); \}/);
 });

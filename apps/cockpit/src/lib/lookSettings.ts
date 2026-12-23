@@ -10,7 +10,8 @@ const MIN_COLUMN_WIDTH = 420;
 
 const listeners = new Set<() => void>();
 
-function subscribe(listener: () => void) {
+/** Hears of every change of a setting here. */
+export function onLookChange(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -36,6 +37,8 @@ function write(key: string, value: string) {
 
 let cat: Cat = CATS.find((c) => c === read("tony-cat")) ?? "brown";
 let listOpen = read("tony-list-open") !== "off";
+let animations = read("tony-animations") !== "off";
+let catSounds = read("tony-cat-sounds") !== "off";
 
 export function setCat(next: Cat) {
   cat = next;
@@ -43,7 +46,7 @@ export function setCat(next: Cat) {
 }
 
 export function useCat(): Cat {
-  return useSyncExternalStore(subscribe, () => cat);
+  return useSyncExternalStore(onLookChange, () => cat);
 }
 
 export function setListOpen(open: boolean) {
@@ -53,7 +56,29 @@ export function setListOpen(open: boolean) {
 
 /** Whether the user wants to see the sessions list. */
 export function useListOpen(): boolean {
-  return useSyncExternalStore(subscribe, () => listOpen);
+  return useSyncExternalStore(onLookChange, () => listOpen);
+}
+
+export function setAnimations(on: boolean) {
+  animations = on;
+  write("tony-animations", on ? "on" : "off");
+}
+
+export const animationsOn = () => animations;
+
+export function useAnimations(): boolean {
+  return useSyncExternalStore(onLookChange, animationsOn);
+}
+
+export function setCatSounds(on: boolean) {
+  catSounds = on;
+  write("tony-cat-sounds", on ? "on" : "off");
+}
+
+export const catSoundsOn = () => catSounds;
+
+export function useCatSounds(): boolean {
+  return useSyncExternalStore(onLookChange, catSoundsOn);
 }
 
 /** Whether panes stay wide enough beside the sessions list. */

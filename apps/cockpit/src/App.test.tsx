@@ -8,6 +8,7 @@ import {
   setShortcutRecording,
   setShortcutsEnabled,
 } from "./lib/shortcutStore";
+import { changeTextSize, keepTextSizes, textSize } from "./lib/textSize";
 import { api, type BootstrapSnapshot, type DesktopPane, type DesktopWorkspace } from "./types";
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -1029,6 +1030,39 @@ describe("App dynamic layout wiring", () => {
     await user.click(screen.getByRole("button", { name: "Stop them and sleep" }));
     await waitFor(() => expect(api.deactivateWorkspace).toHaveBeenLastCalledWith("ws-1", true));
     expect(await screen.findByText("tony-the-cat is asleep")).toBeInTheDocument();
+  });
+});
+
+describe("App text sizes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    keepTextSizes([]);
+    for (const id of ["p1", "asleep", "gone"]) changeTextSize(id, 1);
+  });
+
+  it("forgets the size of closed panes only, also not those of sleeping projects", async () => {
+    const snap = makeSnapshot();
+    const sleeping: DesktopWorkspace = {
+      ...snap.workspaces[0],
+      id: "ws-2",
+      name: "sleeping",
+      panes: [makePane("asleep", "Files")],
+    };
+    vi.mocked(api.getBootstrapState).mockResolvedValueOnce({
+      ...snap,
+      workspaces: [...snap.workspaces, sleeping],
+    });
+    render(<App />);
+    await waitFor(() => expect(textSize("gone")).toBe(13));
+    expect(textSize("p1")).toBe(14);
+    expect(textSize("asleep")).toBe(14);
+  });
+
+  it("forgets nothing before the first snapshot", async () => {
+    vi.mocked(api.getBootstrapState).mockReturnValueOnce(new Promise(() => {}));
+    render(<App />);
+    await act(async () => {});
+    expect(textSize("gone")).toBe(14);
   });
 });
 

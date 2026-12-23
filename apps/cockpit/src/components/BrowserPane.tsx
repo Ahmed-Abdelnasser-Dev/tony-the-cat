@@ -10,6 +10,7 @@ import {
 } from "../lib/browserUrl";
 import { writeClipboardText } from "../lib/clipboard";
 import { OVERLAY_SELECTOR } from "../lib/keyboardOwner";
+import { coverPages, forgetPage, pagesCanGoUnder, placePage } from "../lib/pageLayer";
 import {
   api,
   type BrowserFindResultPayload,
@@ -343,6 +344,7 @@ export function WebpageView({
               if (!nextIds.has(oldTab.id) && createdTabsRef.current.has(oldTab.id)) {
                 closedTabsRef.current.add(oldTab.id);
                 createdTabsRef.current.delete(oldTab.id);
+                forgetPage(paneId, oldTab.id);
                 void enqueueNative(() => api.browserHide?.(paneId, oldTab.id, false));
                 void enqueueNative(() => api.browserCloseTab?.(paneId, oldTab.id));
               }
@@ -687,6 +689,7 @@ export function WebpageView({
     };
 
     const viewport = host.closest<HTMLElement>('[data-cockpit-viewport="true"]');
+    const layered = pagesCanGoUnder();
 
     const syncVisibility = () => {
       if (disposed || !hydrated || closedTabsRef.current.has(tabId)) return;
@@ -712,7 +715,7 @@ export function WebpageView({
       const overlayCovered = Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
         (overlay) => {
           // A right-click menu in another Pane leaves this page visible.
-          if (!overlay.matches("[data-context-menu]")) return true;
+          if (layered || !overlay.matches("[data-context-menu]")) return true;
           const r = overlay.getBoundingClientRect();
           return r.left < right && r.right > left && r.top < bottom && r.bottom > top;
         }
@@ -722,7 +725,7 @@ export function WebpageView({
         : overlayCovered
           ? "overlay"
           : null;
-      if (nextCoveringKind !== lastCoveringKind) {
+      if (!layered && nextCoveringKind !== lastCoveringKind) {
         lastCoveringKind = nextCoveringKind;
         setCoveringKind(nextCoveringKind);
       }
@@ -731,7 +734,11 @@ export function WebpageView({
       const hasErr = activeErrorRef.current !== null;
       const inView =
         targetUrl !== null && !hasErr && clippedWidth >= 2 && clippedHeight >= 2;
-      const visible = inView && !covered;
+      const visible = inView && (layered || !covered);
+      if (layered) {
+        placePage(paneId, inView ? { x: left, y: top, width: clippedWidth, height: clippedHeight } : null, tabId);
+        coverPages(covered);
+      }
 
       if (!visible) {
         // Told twice when a covered page then goes away for real: only that starts its hidden time.
@@ -847,6 +854,7 @@ export function WebpageView({
       window.removeEventListener("resize", onScrollOrResize);
       window.removeEventListener("transitionend", onScrollOrResize, true);
       viewport?.removeEventListener("scroll", onScrollOrResize);
+      placePage(paneId, null);
       if (createdTabsRef.current.has(tabId) && !closedTabsRef.current.has(tabId)) {
         void enqueueNative(() => {
           if (closedTabsRef.current.has(tabId)) return;
@@ -1145,6 +1153,7 @@ export function WebpageView({
       }
 
       closedTabsRef.current.add(tabId);
+      forgetPage(paneId, tabId);
       erroredTabsRef.current.delete(tabId);
       lastRecordedUrlByTabRef.current.delete(tabId);
       setAsleepTabs((prev) => {

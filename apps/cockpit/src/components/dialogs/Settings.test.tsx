@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCopyOnSelect, setCopyOnSelect } from "../../lib/clipboardSettings";
-import { setCat } from "../../lib/lookSettings";
+import { animationsOn, catSoundsOn, setAnimations, setCat, setCatSounds } from "../../lib/lookSettings";
 import { api } from "../../types";
 import { Tony } from "../cat/Tony";
 import { Settings } from "./Settings";
@@ -51,6 +51,27 @@ describe("Settings", () => {
     expect(cats[1]).toHaveFocus();
     expect(screen.getByTestId("corner").querySelector("svg")).toHaveAttribute("data-cat", "gray");
     expect(localStorage.getItem("tony-cat")).toBe("gray");
+  });
+
+  it("has switches for animations and cat sounds below the cat choice, both on and kept", async () => {
+    const { user } = show();
+    const cats = screen.getByRole("radiogroup", { name: "Cat" });
+    const animations = screen.getByRole("switch", { name: "Animations" });
+    const sounds = screen.getByRole("switch", { name: "Cat sounds" });
+    expect(cats.compareDocumentPosition(animations)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(animations.compareDocumentPosition(sounds)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(animations).toBeChecked();
+    expect(sounds).toBeChecked();
+    await user.click(animations);
+    await user.click(sounds);
+    expect(animations).not.toBeChecked();
+    expect(sounds).not.toBeChecked();
+    expect([animationsOn(), catSoundsOn()]).toEqual([false, false]);
+    expect([localStorage.getItem("tony-animations"), localStorage.getItem("tony-cat-sounds")]).toEqual(["off", "off"]);
+    act(() => {
+      setAnimations(true);
+      setCatSounds(true);
+    });
   });
 
   it("copies terminal text when it is selected, or not", async () => {

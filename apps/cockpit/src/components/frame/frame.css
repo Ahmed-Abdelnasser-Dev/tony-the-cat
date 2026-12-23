@@ -1,5 +1,14 @@
 /* The window around the panes: top bar, projects, sessions. Sizes come from the approved mockup. */
 
+.app-window,
+.top-bar,
+.frame { background: var(--color-window); color: var(--color-ink); }
+/* Web pages show through: see pageLayer.ts. */
+html[data-pages-under],
+html[data-pages-under] body,
+html[data-pages-under] #root,
+html[data-pages-under] .app-window { background: transparent; }
+
 .top-bar { position: relative; z-index: 20; display: flex; height: 46px; flex: none; align-items: center; gap: 4px; padding-right: 10px; }
 .top-bar-window { display: flex; width: 92px; flex: none; justify-content: center; }
 .top-bar-side { display: flex; min-width: 0; flex: 1; align-items: center; gap: 4px; }
@@ -18,7 +27,7 @@
 .top-bar-search:hover { background: var(--color-selected); color: var(--color-soft); }
 
 .frame { display: grid; min-height: 0; flex: 1; grid-template: minmax(0, 1fr) / 92px minmax(0, 1fr); }
-.frame-body { display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
+.frame-body { position: relative; display: flex; min-width: 0; min-height: 0; margin: 0 8px 8px 0; overflow: hidden; border-radius: 16px; background: var(--color-list); }
 
 .rail { display: flex; min-height: 0; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }
 .rail-projects { display: flex; width: 100%; min-height: 0; flex-direction: column; align-items: center; gap: 2px; overflow: hidden auto; padding-top: 2px; scrollbar-width: none; }
@@ -42,8 +51,9 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
   border-radius: 13px;
   background: var(--color-list);
   color: var(--own);
-  transition: background-color 150ms ease, border-radius 200ms ease;
+  transition: background-color 150ms ease, border-radius var(--t-move) var(--ease), transform var(--t-menu) var(--ease);
 }
+.rail-project:active .rail-tile { transform: scale(0.97); }
 .rail-project:hover .rail-tile { background: var(--color-selected); }
 .rail-project[aria-current] { color: var(--color-ink); font-weight: 500; }
 .rail-project[aria-current] .rail-tile { border-radius: 21px; background: var(--own); color: var(--color-window); }
@@ -52,6 +62,8 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
 .rail-name { display: block; margin-top: 5px; font-size: 12px; line-height: 1.25; }
 .rail-name > span { display: block; white-space: nowrap; }
 .rail-mark { position: absolute; top: -6px; right: -7px; display: grid; width: 21px; height: 21px; place-items: center; border-radius: 50%; background: var(--color-window); }
+.rail-mark[data-new] { animation: mark-pop var(--t-cat) var(--spring); }
+@keyframes mark-pop { from { transform: scale(0); } }
 .rail-loading { margin: 6px 0 20px; }
 
 .session-list { display: flex; width: 262px; flex: none; flex-direction: column; padding: 12px 10px; overflow-y: auto; }
@@ -61,9 +73,17 @@ html.light .rail-project { --own: var(--own-light, var(--color-ink)); }
 .session-list-head h1 { font-size: 18px; font-weight: 600; line-height: 1.25; }
 .session-list-head h1 button { max-width: 100%; border-radius: 4px; overflow-wrap: anywhere; text-align: left; }
 .session-list-branch { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--color-faint); font-size: 13px; }
+.session-list[data-enter] { animation: list-in var(--t-move) var(--ease); }
+@keyframes list-in { from { transform: translateX(-100%); } }
+/* Its picture slides out over the panes, which have their new width already. */
+.session-list.leaving { z-index: 15; background: var(--color-list); }
+.session-rows { position: relative; flex: none; }
+/* The current row's background, which moves. */
+.session-glide { position: absolute; top: 0; right: 0; left: 0; border-radius: 10px; background: var(--color-selected); transition: transform var(--t-move) var(--ease), height var(--t-move) var(--ease); }
 .session { position: relative; margin-bottom: 2px; border-radius: 10px; transition: background-color 150ms ease; }
 .session:hover { background: var(--color-pane); }
-.session[data-current] { background: var(--color-selected); }
+/* The glide behind is its background. */
+.session[data-current] { background: transparent; }
 .session-open { display: flex; width: 100%; align-items: flex-start; gap: 10px; padding: 9px 34px 9px 10px; border-radius: 10px; color: var(--color-soft); text-align: left; }
 .session-open > svg { margin-top: 2px; }
 .session-title { display: block; overflow: hidden; color: var(--color-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }

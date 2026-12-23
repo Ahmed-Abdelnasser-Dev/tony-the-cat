@@ -9,7 +9,7 @@ This replaces the previous `<iframe>` routed through a local `curl` proxy (`web_
 ## Consequences
 
 - Any http(s) site loads as in a normal browser, including localhost dev servers with HMR, cookies and logins.
-- Native webviews always draw above HTML. `WebpageView` hides its webview while any `[aria-modal="true"]` dialog or `[role="menu"]` is in the DOM. New overlays must use one of these to stay visible over a Webpage Pane.
+- Native webviews draw above HTML. While an `[aria-modal="true"]` dialog, a `[role="menu"]` or a `[data-cockpit-overlay="true"]` element is in the DOM, Linux raises the main webview above the browser webviews and cuts holes where the pages show; elsewhere the pages are hidden (`lib/pageLayer.ts`). New overlays must use one of these to stay visible over a Webpage Pane. While the interface is raised a page gets no mouse or wheel, so nothing may stay over pages unasked.
 - On Linux, Tauri packs child webviews into the window's vertical `GtkBox`, which stacks them. `browser.rs` moves the main webview and every browser webview into a `GtkOverlay` and positions children with margins.
 - Browser webviews get no IPC: the `default` capability is scoped to the `main` webview label.
 - `target=_blank` and `window.open` emit `browser-new-tab-requested` to `main` so the **Pane** opens a new tab in the same **Pane** (keyed by `(pane_id, tab_id)`) instead of opening native popups.

@@ -68,7 +68,7 @@ describe("Search", () => {
     const { user, input, onProject } = start();
     await user.type(input, "zebra{Enter}");
     expect(screen.getByRole("heading", { name: 'Nothing called "zebra"' })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Tony, looking" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pet Tony" }).querySelector("svg")).toHaveAttribute("aria-label", "Tony, looking");
     expect(onProject).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(input).toHaveValue("");

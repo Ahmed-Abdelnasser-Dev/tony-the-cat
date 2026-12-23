@@ -32,6 +32,7 @@ import {
   ownerForPointer,
   type KeyboardOwner,
 } from "./lib/keyboardOwner";
+import { noteKey } from "./lib/motion";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import { NewProject } from "./components/dialogs/NewProject";
 import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialogs/Questions";
@@ -40,6 +41,8 @@ import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
 import { tell } from "./lib/news";
 import { startAgentStatus } from "./lib/agentStatus";
+import { changeTextSize, keepTextSizes } from "./lib/textSize";
+import { keepPages } from "./lib/pageLayer";
 import { TooltipHost } from "./components/ui";
 import { ProjectRail } from "./components/frame/ProjectRail";
 import { SessionList } from "./components/frame/SessionList";
@@ -844,6 +847,14 @@ export function App() {
     );
   }, [snap, activeWs?.id]);
 
+  // A closed Pane takes its text size and its pages with it.
+  useEffect(() => {
+    if (!snap) return;
+    const open = snap.workspaces.flatMap((w) => w.panes.map((p) => p.id));
+    keepTextSizes(open);
+    keepPages(open);
+  }, [snap]);
+
   const commitWorkspaceSwitcher = useCallback(
     (workspaceId: string) => {
       updateSwitcher(CLOSED_SWITCHER);
@@ -1067,6 +1078,16 @@ export function App() {
         e.stopPropagation?.();
         if (e.repeat) return;
         ctx.handleToggleFocus();
+      } else if (action.type === "text-size") {
+        const pane = liveWs?.panes.find((p) => p.id === liveWs.focused_pane_id);
+        const kind = pane?.kind.type;
+        // A web page zooms itself with these keys, and a text field keeps them. The terminal's
+        // own hidden field does not count.
+        const inField = isTextField(document.activeElement) && !isTerminalFocused();
+        if (!pane || (kind !== "terminal" && kind !== "agent") || inField) return;
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        changeTextSize(pane.id, action.step);
       }
     };
 
@@ -1132,6 +1153,7 @@ export function App() {
       if (p.event_type === "keyup") {
         handleKeyUp(synthetic);
       } else {
+        noteKey();
         lastForwardedAt = Date.now();
         // The page has the keyboard, whatever the DOM still says is focused.
         handleKeyDown(synthetic, false);
@@ -1413,6 +1435,12 @@ export function App() {
   }, [activeWs]);
   const visiblePaneIds = useMemo(() => visiblePanes.map((p) => p.id), [visiblePanes]);
 
+  // The sessions list slides in when it is shown, not when the first project appears with it.
+  const projectShownRef = useRef(false);
+  useEffect(() => {
+    if (activeWs) projectShownRef.current = true;
+  });
+
   // Only a project that sleeps takes time to open.
   const wakingName =
     pendingWorkspaceId !== null && asleepWorkspaceIds.has(pendingWorkspaceId)
@@ -1436,10 +1464,8 @@ export function App() {
 
   return (
     <div
-      className={`flex h-screen w-screen flex-col overflow-hidden ${windowMaximized ? "border-0" : "border"}`}
+      className={`app-window flex h-screen w-screen flex-col overflow-hidden ${windowMaximized ? "border-0" : "border"}`}
       style={{
-        background: "var(--color-window)",
-        color: "var(--color-ink)",
         borderColor: windowMaximized ? undefined : "var(--color-line-strong)",
       }}
     >
@@ -1512,6 +1538,7 @@ export function App() {
         <div className="frame-body">
         {listShown && activeWs && (
           <SessionList
+            slidesIn={projectShownRef.current}
             workspace={activeWs}
             dirtyPanes={dirtyPanes}
             onFocusPane={(paneId) => void handleFocusPane(activeWs.id, paneId, true)}

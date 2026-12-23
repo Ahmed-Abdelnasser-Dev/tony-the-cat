@@ -27,6 +27,19 @@ it("remembers both choices", async () => {
   expect(renderHook(() => s.useListOpen()).result.current).toBe(false);
 });
 
+it("moves and meows until told not to, and remembers", async () => {
+  let s = await load();
+  const animations = renderHook(() => s.useAnimations());
+  const sounds = renderHook(() => s.useCatSounds());
+  expect([animations.result.current, sounds.result.current]).toEqual([true, true]);
+  act(() => s.setAnimations(false));
+  act(() => s.setCatSounds(false));
+  expect([animations.result.current, sounds.result.current]).toEqual([false, false]);
+  expect([localStorage.getItem("tony-animations"), localStorage.getItem("tony-cat-sounds")]).toEqual(["off", "off"]);
+  s = await load();
+  expect([s.animationsOn(), s.catSoundsOn()]).toEqual([false, false]);
+});
+
 it("ignores a cat it does not know", async () => {
   localStorage.setItem("tony-cat", "toString");
   const s = await load();
