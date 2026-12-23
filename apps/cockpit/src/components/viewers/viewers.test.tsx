@@ -122,6 +122,34 @@ describe("audio viewer", () => {
     expect(screen.getByText(/Could not play/)).toBeInTheDocument();
   });
 
+  it("revokes a stream that is allowed only after the Pane closed", async () => {
+    let allow: (url: string) => void = () => {};
+    vi.mocked(api.authorizeMediaPath).mockReturnValue(new Promise((resolve) => (allow = resolve)));
+    const view = render(pane("/m/late.mp3"));
+    await waitFor(() => expect(api.authorizeMediaPath).toHaveBeenCalled());
+    view.unmount();
+    await act(async () => allow("http://127.0.0.1:1/late"));
+    expect(api.revokeMediaPath).toHaveBeenCalledWith("http://127.0.0.1:1/late");
+  });
+
+  it("says it stopped when a playing file fails", async () => {
+    render(pane("/m/breaks.mp3"));
+    const el = await media();
+    fireEvent.play(el);
+    fireEvent.error(el);
+    expect(api.reportMediaPlaying).toHaveBeenLastCalledWith("p1", false);
+  });
+
+  it("starts over when the Pane shows another file", async () => {
+    const view = render(pane("/m/one.mp3"));
+    const el = await media();
+    size(el, { duration: 60 });
+    fireEvent.loadedMetadata(el);
+    expect(screen.getByText("0:00 / 1:00")).toBeInTheDocument();
+    view.rerender(pane("/m/two.mp3"));
+    expect(await screen.findByText("0:00 / --:--")).toBeInTheDocument();
+  });
+
   it.each(["audio", "video"] as const)("goes on where the %s was", async (tag) => {
     const file = tag === "audio" ? "/m/again.mp3" : "/m/again.mp4";
     const first = render(pane(file));
@@ -187,6 +215,21 @@ describe("image zoom", () => {
     expect(width).toBeGreaterThan(400);
     // The point a quarter across stays at x = 100.
     expect(stage.scrollLeft).toBeCloseTo(width / 4 - 100, 0);
+  });
+
+  it("forgets the wheel's point when the zoom is already at its limit", async () => {
+    const user = userEvent.setup();
+    const img = await image();
+    const stage = img.parentElement!;
+    img.getBoundingClientRect = () => new DOMRect(-stage.scrollLeft, -stage.scrollTop, 400, 200);
+    await user.click(screen.getByRole("button", { name: "100%" }));
+    for (let i = 0; i < 8; i++) await user.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(img.style.width).toBe("4000px");
+    fireEvent.wheel(stage, { deltaY: -100, ctrlKey: true, clientX: 100, clientY: 50 });
+    stage.scrollLeft = 10;
+    img.getBoundingClientRect = () => new DOMRect(500, 0, 400, 200);
+    await user.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(stage.scrollLeft).toBe(10);
   });
 
   it("is dragged when it is larger than the pane", async () => {

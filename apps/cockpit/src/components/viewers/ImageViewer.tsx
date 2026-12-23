@@ -19,6 +19,8 @@ const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.25;
 
+type Anchor = { x: number; y: number; fx: number; fy: number };
+
 export default function ImageViewer({ filePath }: { filePath: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
@@ -30,7 +32,7 @@ export default function ImageViewer({ filePath }: { filePath: string }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   /** The point of the image that must stay under the pointer while it is zoomed. */
-  const anchorRef = useRef<{ x: number; y: number; fx: number; fy: number } | null>(null);
+  const anchorRef = useRef<Anchor | null>(null);
   const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   useEffect(() => {
@@ -60,12 +62,15 @@ export default function ImageViewer({ filePath }: { filePath: string }) {
   }, [filePath]);
 
   /** Zooms from the size shown now, which "fit" only knows from the image itself. */
-  const zoomBy = (factor: number) => {
+  const zoomBy = (factor: number, anchor?: Anchor) => {
     const img = imgRef.current;
     setZoom((prev) => {
       const fitted = img && dims ? Math.min(img.clientWidth / dims.w, img.clientHeight / dims.h) : 0;
       const shown = prev === "fit" ? fitted || 1 : prev;
-      return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, shown * factor));
+      const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, shown * factor));
+      // At a limit nothing moves, and a kept point would move the next zoom instead.
+      if (anchor && next !== prev) anchorRef.current = anchor;
+      return next;
     });
   };
   const zoomByRef = useRef(zoomBy);
@@ -80,14 +85,14 @@ export default function ImageViewer({ filePath }: { filePath: string }) {
       if (!e.ctrlKey || !img) return;
       e.preventDefault();
       const box = img.getBoundingClientRect();
-      anchorRef.current = {
+      const anchor = {
         x: e.clientX,
         y: e.clientY,
         fx: (e.clientX - box.left) / box.width,
         fy: (e.clientY - box.top) / box.height,
       };
       const notch = Math.max(-100, Math.min(100, e.deltaY));
-      zoomByRef.current(ZOOM_STEP ** (-notch / 100));
+      zoomByRef.current(ZOOM_STEP ** (-notch / 100), anchor);
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);

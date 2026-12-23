@@ -71,7 +71,7 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
     <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
       {kind === "image" && <ImageViewer filePath={filePath} />}
       {kind === "video" && <VideoViewer paneId={paneId} filePath={filePath} />}
-      {kind === "audio" && <AudioViewer paneId={paneId} filePath={filePath} />}
+      {kind === "audio" && <AudioViewer key={filePath} paneId={paneId} filePath={filePath} />}
       {kind === "pdf" && <PdfViewer filePath={filePath} />}
       {kind === "docx" && <DocxViewer filePath={filePath} onOpenFile={onOpenFile} />}
       {kind === "excel" && <ExcelViewer filePath={filePath} />}
