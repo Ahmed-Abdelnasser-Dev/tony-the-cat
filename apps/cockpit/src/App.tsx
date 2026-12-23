@@ -33,6 +33,7 @@ import {
   type KeyboardOwner,
 } from "./lib/keyboardOwner";
 import { noteKey } from "./lib/motion";
+import { applyColorProfile, useColorProfile } from "./lib/colorProfiles";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import { NewProject } from "./components/dialogs/NewProject";
 import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialogs/Questions";
@@ -145,6 +146,7 @@ export function App() {
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     localStorage.getItem("cockpit-theme") === "light" ? "light" : "dark"
   );
+  const colorProfile = useColorProfile();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -253,6 +255,10 @@ export function App() {
     }
     localStorage.setItem("cockpit-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    applyColorProfile(colorProfile);
+  }, [colorProfile]);
 
   // Tells Tony that the window drew, and later that it stayed up: this start with the graphics
   // card worked.
