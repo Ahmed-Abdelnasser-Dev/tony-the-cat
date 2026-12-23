@@ -8,6 +8,8 @@ export interface ItemsViewHandle {
   reveal(index: number): void;
   /** How far Page Up and Page Down go. */
   pageSize(): number;
+  /** How many items stand side by side. */
+  columns(): number;
 }
 
 export interface ItemsViewProps {

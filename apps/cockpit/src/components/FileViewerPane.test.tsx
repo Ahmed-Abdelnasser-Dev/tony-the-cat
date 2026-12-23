@@ -36,7 +36,14 @@ describe("FileViewerPane", () => {
   let createObjectURL: ReturnType<typeof vi.spyOn>;
   let revokeObjectURL: ReturnType<typeof vi.spyOn>;
 
+  let sizes: { mockRestore(): void }[] = [];
+
   beforeEach(() => {
+    // jsdom has no layout: without a height, the tables draw no rows.
+    sizes = [
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(280),
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800),
+    ];
     vi.clearAllMocks();
     createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -46,6 +53,7 @@ describe("FileViewerPane", () => {
     cleanup();
     createObjectURL.mockRestore();
     revokeObjectURL.mockRestore();
+    sizes.forEach((spy) => spy.mockRestore());
   });
 
   it("renders SVG safely via <img src=blob:> without script execution, revokes URL, and toggles to Edit code", async () => {
@@ -158,35 +166,24 @@ describe("FileViewerPane", () => {
 
   it("renders Excel sheet tabs, rows, and truncation notice", async () => {
     const user = userEvent.setup();
-    vi.mocked(api.readSpreadsheet).mockResolvedValue({
-      sheets: [
-        {
-          name: "Summary",
-          rows: [
-            ["Item", "Cost"],
-            ["Treats", "12"],
-          ],
-          total_rows: 5000,
-          truncated: true,
-        },
-        {
-          name: "Details",
-          rows: [
-            ["Note"],
-            ["Extra details"],
-          ],
-          total_rows: 2,
-          truncated: false,
-        },
-      ],
-    });
+    vi.mocked(api.readSpreadsheet).mockImplementation((_, sheet) =>
+      Promise.resolve({
+        sheets: ["Summary", "Details"],
+        sheet: sheet ?? "Summary",
+        rows: sheet ? [["Note"], ["Extra details"]] : [["Item", "Cost"], ["Treats", "12"]],
+        total_rows: sheet ? 2 : 5000,
+        total_columns: sheet ? 1 : 2,
+        error: null,
+        text_cut: false,
+      })
+    );
 
     render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/budget.xlsx" />);
     expect(await screen.findByText("Treats")).toBeInTheDocument();
-    expect(screen.getByText(/Showing first 2 of 5,000 rows/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing first 1 of 4,999 rows/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Details" }));
-    expect(screen.getByText("Extra details")).toBeInTheDocument();
+    expect(await screen.findByText("Extra details")).toBeInTheDocument();
   });
 
   it("extracts slide text from PPTX archive and provides Open in default app", async () => {

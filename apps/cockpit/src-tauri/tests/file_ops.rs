@@ -7,7 +7,7 @@ use tempfile::tempdir;
 use tony_the_cat_desktop::cockpit::list_directory;
 use tony_the_cat_desktop::file_jobs::{JobState, run_job};
 use tony_the_cat_desktop::file_ops::{
-    JobKind, MAX_BINARY_FILE_BYTES, cell_text, create_dir, create_file, mime_for_path, read_binary_file, rename_path,
+    JobKind, MAX_BINARY_FILE_BYTES, create_dir, create_file, mime_for_path, read_binary_file, rename_path,
 };
 use tony_the_cat_desktop::media_stream::MediaRegistry;
 use tony_the_cat_desktop::navigation::is_app_page;
@@ -299,17 +299,6 @@ fn a_copy_that_fails_leaves_nothing_behind() {
     assert!(copy_paths(std::slice::from_ref(&tree), &dest).is_err());
     assert!(!dest.join("tree").exists());
     assert!(tree.join("fine.txt").exists());
-}
-
-#[test]
-fn spreadsheet_dates_read_as_dates() {
-    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
-    let cell = |value, kind| cell_text(&Data::DateTime(ExcelDateTime::new(value, kind, false)));
-    assert_eq!(cell(46379.0, ExcelDateTimeType::DateTime), "2026-12-23");
-    assert_eq!(cell(46379.5, ExcelDateTimeType::DateTime), "2026-12-23 12:00:00");
-    assert_eq!(cell(0.25, ExcelDateTimeType::DateTime), "06:00:00");
-    assert_eq!(cell(1.5, ExcelDateTimeType::TimeDelta), "36:00:00");
-    assert_eq!(cell_text(&Data::Float(12.5)), "12.5");
 }
 
 #[test]

@@ -5,6 +5,7 @@ pub mod file_ops;
 pub mod file_watch;
 pub mod media_stream;
 pub mod navigation;
+pub mod spreadsheet;
 pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
@@ -17,6 +18,7 @@ pub mod memory;
 mod pty_batch;
 mod startup;
 mod text_files;
+mod thumbnails;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -656,9 +658,11 @@ fn report_media_playing(
 #[tauri::command(async)]
 fn read_spreadsheet(
     path: String,
+    sheet: Option<String>,
     max_rows: Option<usize>,
-) -> Result<file_ops::SpreadsheetData, String> {
-    file_ops::read_spreadsheet(&PathBuf::from(path), max_rows)
+) -> Result<spreadsheet::SpreadsheetData, String> {
+    let max_rows = max_rows.unwrap_or(spreadsheet::DEFAULT_SPREADSHEET_MAX_ROWS);
+    spreadsheet::read_spreadsheet(&PathBuf::from(path), sheet.as_deref(), max_rows)
 }
 
 #[tauri::command]
@@ -1592,6 +1596,7 @@ pub fn run() {
             read_binary_file,
             report_media_playing,
             read_spreadsheet,
+            thumbnails::thumbnail,
             open_path_default,
             authorize_media_path,
             revoke_media_path,

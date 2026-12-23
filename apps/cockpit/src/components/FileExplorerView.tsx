@@ -6,11 +6,13 @@ import { onJobEnd, pasteClipboard, startJob } from "../lib/fileJobs";
 import { useWatchedPath } from "../lib/fileWatch";
 import { tell } from "../lib/news";
 import { basename, parentDir } from "../lib/paths";
+import { useThumbnailOwner } from "../lib/thumbnails";
 import { api, type DirEntryItem } from "../types";
 import { ContextMenu } from "./ContextMenu";
 import { DetailsView } from "./explorer/DetailsView";
 import { hiddenByName, sameEntries, sortEntries, validateEntryName } from "./explorer/entries";
 import { ExplorerToolbar } from "./explorer/ExplorerToolbar";
+import { GridView } from "./explorer/GridView";
 import { ListView } from "./explorer/ListView";
 import { menuItems, type ExplorerActions } from "./explorer/menuItems";
 import { NameField } from "./explorer/NameField";
@@ -64,6 +66,7 @@ export function FileExplorerView({
   const [menu, setMenu] = useState<{ x: number; y: number; item: DirEntryItem | null } | null>(null);
 
   const clipboard = useFileClipboard();
+  const thumbnails = useThumbnailOwner();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ItemsViewHandle | null>(null);
   const typedRef = useRef({ text: "", at: 0 });
@@ -351,11 +354,23 @@ export function FileExplorerView({
     const count = visibleEntries.length;
     const from = at < 0 ? cursorIndex : at;
     const page = viewRef.current?.pageSize() ?? 1;
+    const grid = view === "grid";
+    const across = viewRef.current?.columns() ?? 1;
+    const rowOf = (index: number) => Math.floor(index / across);
     switch (key) {
       case "ArrowDown":
-        return at < 0 ? 0 : (at + 1) % count;
+        if (at < 0) return 0;
+        // A list goes round; a grid stops, and takes a shorter last row at its end.
+        if (!grid) return (at + 1) % count;
+        return rowOf(at) < rowOf(count - 1) ? Math.min(count - 1, at + across) : at;
       case "ArrowUp":
-        return at < 0 ? count - 1 : (at - 1 + count) % count;
+        if (at < 0) return count - 1;
+        if (!grid) return (at - 1 + count) % count;
+        return at >= across ? at - across : at;
+      case "ArrowRight":
+        return grid ? (at < 0 ? 0 : Math.min(count - 1, at + 1)) : null;
+      case "ArrowLeft":
+        return grid ? (at < 0 ? count - 1 : Math.max(0, at - 1)) : null;
       case "Home":
         return 0;
       case "End":
@@ -615,6 +630,8 @@ export function FileExplorerView({
               ? "No files match this filter."
               : "This folder is empty."}
         </p>
+      ) : view === "grid" ? (
+        <GridView key={shownDir} ref={viewRef} {...viewProps} thumbnails={thumbnails} />
       ) : view === "details" ? (
         // Keyed by folder, so a new one starts at the top and a new listing keeps the scroll.
         <DetailsView key={shownDir} ref={viewRef} {...viewProps} sort={sort} descending={descending} />

@@ -97,6 +97,13 @@ button.pane-row:hover, .explorer-row:hover { background: var(--color-selected); 
 .explorer-row[data-hidden="true"] { opacity: 0.64; }
 .explorer-row[data-cut="true"] { opacity: 0.45; }
 
+/* Grid view. The columns are counted in GridView.tsx, which also sets --column and --columns. */
+.explorer-sizer > .explorer-tile { right: auto; left: calc(12px + (100% - 20px) * var(--column) / var(--columns)); width: calc((100% - 20px) / var(--columns) - 4px); height: 144px; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 6px 4px; }
+.explorer-tile-art { display: flex; height: 96px; flex: none; align-items: center; justify-content: center; align-self: stretch; }
+.explorer-tile-art > img { max-width: 100%; max-height: 100%; border-radius: 4px; object-fit: contain; }
+.explorer-tile > .explorer-name { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12.5px; line-height: 16px; overflow-wrap: anywhere; text-align: center; }
+.explorer-tile > .explorer-inline-input { min-width: 0; flex: none; align-self: stretch; text-align: center; }
+
 .explorer-inline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 10px 4px; padding: 4px 8px; border: 1px solid var(--color-accent); border-radius: 7px; background: var(--color-input); }
 .explorer-inline-input { min-width: 120px; flex: 1; border: 0; background: transparent; color: var(--color-ink); font-size: 13px; outline: none; }
 .explorer-inline-err { width: 100%; color: var(--color-bad); font-size: 12px; }
@@ -156,10 +163,18 @@ button.pane-row:hover, .explorer-row:hover { background: var(--color-selected); 
 ::highlight(pdf-find-current) { background-color: color-mix(in srgb, var(--color-accent) 65%, transparent); }
 
 .viewer-table-wrap { min-height: 0; flex: 1; overflow: auto; }
-.viewer-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--color-ink); }
-.viewer-table th, .viewer-table td { padding: 6px 10px; border-bottom: 1px solid var(--color-line); text-align: left; white-space: nowrap; }
-.viewer-table thead th { position: sticky; top: 0; background: var(--color-pane-active); font-weight: 600; }
-.viewer-th-btn { display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; }
+/* Fixed widths and row height: only the rows in view are drawn (DataTable.tsx). */
+.viewer-table { min-width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.viewer-table th, .viewer-table td { box-sizing: border-box; height: 28px; padding: 0 10px; overflow: hidden; border-bottom: 1px solid var(--color-line); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-table thead th { position: sticky; top: 0; z-index: 1; background: var(--color-pane-active); font-weight: 600; }
+.viewer-table th:first-child { position: sticky; left: 0; background: var(--color-pane-active); color: var(--color-soft); font-weight: 400; text-align: right; }
+.viewer-table thead th:first-child { z-index: 2; }
+.viewer-table .viewer-table-gap td { padding: 0; border: 0; }
+.viewer-table[data-wrap] th, .viewer-table[data-wrap] td { padding-block: 5px; line-height: 17px; vertical-align: top; }
+.viewer-table[data-wrap] td, .viewer-table[data-wrap] thead th { overflow-wrap: anywhere; white-space: pre-wrap; }
+.viewer-table[data-wrap] .viewer-th-btn { text-align: left; }
+.viewer-th-btn { display: flex; width: 100%; align-items: center; gap: 4px; color: inherit; font: inherit; }
+.viewer-th-text { overflow: hidden; text-overflow: ellipsis; }
 
 .viewer-tabs { display: flex; min-width: 0; gap: 4px; overflow-x: auto; }
 .viewer-tab { padding: 3px 9px; border-radius: 6px; color: var(--color-soft); font-size: 12px; white-space: nowrap; }

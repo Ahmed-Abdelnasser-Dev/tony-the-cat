@@ -1,31 +1,14 @@
-//! Safe file & folder operations, 25 MB capped binary reads, and spreadsheet parsing.
+//! Safe file & folder operations, and 25 MB capped binary reads.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use calamine::{Data, Reader as _, open_workbook_auto};
 use serde::{Deserialize, Serialize};
 
 /// Hard cap for `read_binary_file` (25 MiB).
 pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
-
-/// Default maximum rows per sheet for `read_spreadsheet`.
-pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SpreadsheetSheet {
-    pub name: String,
-    pub rows: Vec<Vec<String>>,
-    pub total_rows: usize,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SpreadsheetData {
-    pub sheets: Vec<SpreadsheetSheet>,
-}
 
 /// Validates a single file or folder name (no path traversal, separators, or empty names).
 pub fn validate_entry_name(name: &str) -> Result<&str, String> {
@@ -632,60 +615,6 @@ fn size_limit_error(limit: u64) -> String {
     } else {
         format!("File exceeds {limit} byte limit")
     }
-}
-
-/// The text of a cell. Dates are stored as a number of days, which nobody can read.
-#[must_use]
-pub fn cell_text(cell: &Data) -> String {
-    let Data::DateTime(at) = cell else {
-        return cell.to_string();
-    };
-    if at.is_duration() {
-        let seconds = (at.as_f64().abs() * 86_400.0).round() as u64;
-        let sign = if at.as_f64() < 0.0 { "-" } else { "" };
-        return format!("{sign}{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
-    }
-    let (year, month, day, hour, minute, second, _) = at.to_ymd_hms_milli();
-    let date = format!("{year:04}-{month:02}-{day:02}");
-    let time = format!("{hour:02}:{minute:02}:{second:02}");
-    if at.as_f64() < 1.0 {
-        time
-    } else if at.as_f64().fract() == 0.0 {
-        date
-    } else {
-        format!("{date} {time}")
-    }
-}
-
-/// Reads a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`) using `calamine`.
-pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<SpreadsheetData, String> {
-    let cap = max_rows.unwrap_or(DEFAULT_SPREADSHEET_MAX_ROWS);
-    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
-    let sheet_names = workbook.sheet_names();
-    let mut sheets = Vec::with_capacity(sheet_names.len());
-    for name in sheet_names {
-        let range = workbook
-            .worksheet_range(&name)
-            .map_err(|e| e.to_string())?;
-        let total_rows = range.height();
-        let truncated = total_rows > cap;
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .take(cap)
-            .map(|row| {
-                row.iter()
-                    .map(cell_text)
-                    .collect()
-            })
-            .collect();
-        sheets.push(SpreadsheetSheet {
-            name,
-            rows,
-            total_rows,
-            truncated,
-        });
-    }
-    Ok(SpreadsheetData { sheets })
 }
 
 #[cfg(test)]

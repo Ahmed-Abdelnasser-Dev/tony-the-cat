@@ -5,6 +5,7 @@ import { FileExplorerView } from "./FileExplorerView";
 import { clearFileClipboard } from "../lib/fileClipboard";
 import { recallFolder, rememberFolder, resetExplorerSettings } from "../lib/explorerSettings";
 import { resetFileJobs, startJob } from "../lib/fileJobs";
+import { resetThumbnails } from "../lib/thumbnails";
 import { closeNews, getNews } from "../lib/news";
 import { api, type DirEntryItem, type FileJobEvent } from "../types";
 
@@ -22,6 +23,7 @@ vi.mock("../types", async (importOriginal) => {
       onFileJob: vi.fn(),
       openPathDefault: vi.fn(),
       revealPath: vi.fn(),
+      thumbnail: vi.fn(),
     },
   };
 });
@@ -65,6 +67,8 @@ describe("FileExplorerView", () => {
     closeNews();
     localStorage.clear();
     resetExplorerSettings();
+    resetThumbnails();
+    vi.mocked(api.thumbnail).mockReturnValue(new Promise(() => {}));
     vi.mocked(api.startFileJob).mockResolvedValue("job");
     vi.mocked(api.onFileJob).mockImplementation(async (handler) => {
       emit = handler;
@@ -833,5 +837,187 @@ describe("FileExplorerView", () => {
     vi.mocked(api.listDirEntries).mockClear();
     await more(/Refresh folder/);
     expect(api.listDirEntries).toHaveBeenCalled();
+  });
+
+  describe("Grid view", () => {
+    // 600 px wide with 10 px on either side: five tiles of at least 112 px.
+    const names = Array.from({ length: 13 }, (_, i) => `f${String(i).padStart(2, "0")}.txt`);
+    const grid = async (entries: DirEntryItem[], props: { onOpenFile?: (path: string) => void } = {}) => {
+      localStorage.setItem("tony-explorer", JSON.stringify({ view: "grid" }));
+      resetExplorerSettings();
+      vi.mocked(api.listDirEntries).mockResolvedValue(entries);
+      const view = render(<FileExplorerView rootDir="/proj" onOpenFile={props.onOpenFile ?? vi.fn()} />);
+      await screen.findAllByRole("option");
+      return view;
+    };
+    const tile = (name: string) => screen.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) });
+    const chosen = () =>
+      screen.getAllByRole("option").filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.textContent);
+
+    it("is chosen in the View menu and remembered", async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.listDirEntries).mockResolvedValue([entry("a.txt")]);
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await screen.findByRole("option");
+      await user.click(screen.getByRole("button", { name: "Change view" }));
+      await user.click(screen.getByRole("menuitemcheckbox", { name: "Grid" }));
+      expect(screen.getByRole("listbox")).toHaveClass("explorer-grid");
+      resetExplorerSettings();
+      expect(JSON.parse(localStorage.getItem("tony-explorer")!).view).toBe("grid");
+    });
+
+    it("moves in two dimensions with the arrows, and Shift extends", async () => {
+      const user = userEvent.setup();
+      await grid(names.map((n) => entry(n)));
+      await user.click(tile("f00.txt"));
+      const press = async (keys: string, name: string) => {
+        await user.keyboard(keys);
+        expect(tile(name)).toHaveFocus();
+      };
+      await press("{ArrowRight}", "f01.txt");
+      await press("{ArrowDown}", "f06.txt");
+      await press("{ArrowLeft}", "f05.txt");
+      await press("{ArrowUp}", "f00.txt");
+      // There is nothing further that way.
+      await press("{ArrowUp}", "f00.txt");
+      await press("{ArrowLeft}", "f00.txt");
+      // Down into a shorter last row goes to its end.
+      await press("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowDown}", "f09.txt");
+      await press("{ArrowDown}", "f12.txt");
+      await press("{ArrowDown}", "f12.txt");
+      await press("{ArrowRight}", "f12.txt");
+      await press("{Home}", "f00.txt");
+      await press("{End}", "f12.txt");
+      await press("{Home}{Shift>}{ArrowDown}{/Shift}", "f05.txt");
+      expect(chosen()).toEqual(names.slice(0, 6).map((n) => expect.stringContaining(n)));
+      // Three rows of 148 px fit above the next one, fifteen tiles.
+      await press("{Home}{PageDown}", "f12.txt");
+      await press("{PageUp}", "f00.txt");
+      await press("f07", "f07.txt");
+    });
+
+    it("has as many columns as the width allows", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(260);
+      await grid(names.map((n) => entry(n)));
+      await user.click(tile("f00.txt"));
+      await user.keyboard("{ArrowDown}");
+      expect(tile("f02.txt")).toHaveFocus();
+    });
+
+    it("draws only the tiles in view, and renames in place", async () => {
+      const user = userEvent.setup();
+      await grid(Array.from({ length: 1000 }, (_, i) => entry(`f${String(i).padStart(4, "0")}.txt`)));
+      expect(screen.getAllByRole("option").length).toBeLessThan(50);
+      await user.click(tile("f0001.txt"));
+      await user.keyboard("{F2}");
+      expect(screen.getByRole("textbox", { name: "Rename f0001.txt" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(tile("f0001.txt")).toHaveFocus();
+      await user.keyboard("{End}");
+      expect(tile("f0999.txt")).toHaveFocus();
+    });
+
+    const thousand = Array.from({ length: 1000 }, (_, i) => entry(`f${String(i).padStart(4, "0")}.txt`));
+    const scrollSpy = () => {
+      const scrollTo = vi.fn();
+      Element.prototype.scrollTo = scrollTo;
+      // Without a height to scroll, every offset is cut to zero.
+      vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(200_000);
+      return { scrollTo, last: () => scrollTo.mock.calls.at(-1)?.[0].top as number };
+    };
+    afterEach(() => {
+      delete (Element.prototype as Partial<Element>).scrollTo;
+      vi.unstubAllGlobals();
+    });
+
+    it("has the cursor in view after coming from the list", async () => {
+      const user = userEvent.setup();
+      const scroll = scrollSpy();
+      vi.mocked(api.listDirEntries).mockResolvedValue(thousand);
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await user.click(await screen.findByRole("option", { name: /f0000/ }));
+      await user.keyboard("{PageDown>29/}");
+      const at = Number(document.activeElement!.getAttribute("data-index"));
+      expect(at).toBeGreaterThan(450);
+      await user.click(screen.getByRole("button", { name: "Change view" }));
+      await user.click(screen.getByRole("menuitemcheckbox", { name: "Grid" }));
+      // Its row, of five tiles and 148 px each, at the bottom of the 600 px in view.
+      const bottom = Math.floor(at / 5) * 148 + 148 - 600;
+      expect(Math.abs(scroll.last() - bottom)).toBeLessThan(20);
+    });
+
+    /** Shows the grid and returns a way to scroll it and then make the Pane narrower. */
+    const resizable = async () => {
+      let width = 600;
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => width);
+      const observed: (() => void)[] = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private changed: (entries: never[]) => void) {}
+          observe(element: Element) {
+            if (element.classList.contains("explorer-grid")) observed.push(() => this.changed([]));
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      const scroll = scrollSpy();
+      await grid(thousand);
+      const list = screen.getByRole("listbox");
+      return {
+        ...scroll,
+        narrow: async (scrolled: number) => {
+          list.scrollTop = scrolled;
+          fireEvent.scroll(list);
+          scroll.scrollTo.mockClear();
+          // Two columns instead of five.
+          width = 260;
+          await act(async () => observed.forEach((changed) => changed()));
+        },
+      };
+    };
+
+    it("keeps the first item in view when the columns change", async () => {
+      const grid = await resizable();
+      // Row 100 is at the top: item 500, which is in row 250 of two columns.
+      await grid.narrow(100 * 148 + 2);
+      expect(Math.abs(grid.last() - 250 * 148)).toBeLessThan(20);
+    });
+
+    it("keeps the cursor in view when the columns change, if it was", async () => {
+      const user = userEvent.setup();
+      const grid = await resizable();
+      await user.click(tile("f0012.txt"));
+      await grid.narrow(0);
+      // Row 6 of two columns, at the bottom of the view.
+      expect(Math.abs(grid.last() - (6 * 148 + 148 - 600))).toBeLessThan(20);
+    });
+
+    it("asks for thumbnails of pictures in view only, and shows the icon when one fails", async () => {
+      let made = 0;
+      URL.createObjectURL = () => `blob:${made++}`;
+      URL.revokeObjectURL = vi.fn();
+      vi.mocked(api.thumbnail).mockImplementation(async (path) => {
+        if (path.endsWith("bad.png")) throw "broken";
+        return new ArrayBuffer(4);
+      });
+      const pictures = Array.from({ length: 200 }, (_, i) => entry(`p${String(i).padStart(3, "0")}.png`));
+      const view = await grid([entry("bad.png"), entry("icon.svg"), ...pictures]);
+      await waitFor(() => expect(tile("p000.png").querySelector("img")).toHaveAttribute("src", expect.stringContaining("blob:")));
+      expect(tile("bad.png").querySelector("img")).toBeNull();
+      expect(tile("bad.png").querySelector("svg")).not.toBeNull();
+      expect(tile("icon.svg").querySelector("img")).toBeNull();
+      const asked = vi.mocked(api.thumbnail).mock.calls.map(([path]) => path);
+      // Five rows of five are in view, the last one partly; the rows drawn ahead are not.
+      // All but the SVG are asked for, and all but the broken one give a URL.
+      await waitFor(() => expect(made).toBe(23));
+      expect(screen.getAllByRole("option").length).toBeGreaterThan(25);
+      expect(vi.mocked(api.thumbnail)).toHaveBeenCalledTimes(24);
+      expect(asked).not.toContain("/proj/icon.svg");
+      view.unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(23);
+    });
   });
 });
