@@ -197,8 +197,14 @@ Opening a file routes by extension to a lazy-loaded viewer component (`React.laz
 1. **What it holds (idle and busy):**
    - Themes and Settings: static CSS and one `localStorage` string.
    - System Monitor: SVG gauges over existing telemetry; no extra polling or buffers.
-   - File Explorer, viewers, editor, file jobs and watches: idle, no viewer library is loaded. Busy footprints and every cap are in the table "File Explorer and viewers" of the guideline, which follows the code.
-2. **Resource kind and loss class:** No new Resource kind. A Pane that plays audio or video is an `Editor` Resource and Never-auto while it plays; a dirty editor is Never-auto and its text is kept as a draft; a read-only viewer is Free.
+   - File Explorer, viewers, editor, file jobs and watches: idle, no viewer library is loaded. Every cap is in the table "File Explorer and viewers" of the guideline, which follows the code.
+   - Busy, measured in release builds on Linux while the tasks were built (one case each, not limits; "web" is the web view's process, "app" is Tony's own):
+     - Grid of 1,000 photos of 4032x3024: app 163 MB before, 317 MB at the peak of four decodes, 170-176 MB after (PSS). Web 231 MB before, 367-432 MB after walking the folder, 356-378 MB idle; the same walk over 1,000 `.txt` files, which have no thumbnails, went from 228 to 335-410 MB.
+     - PDF of 100 text pages (329 KB): web 187-222 MB before, 249-289 MB open, up to 359 MB after scrolling every page, 308-338 MB after closing (PSS). Six rounds of open, scroll and close did not grow.
+     - Spreadsheets (app, RSS): one 32,000-character string in 400,000 cells peaked at 583 MiB and settled at 424 MiB; a sparse `.xlsx` of 999,999 rows went from 275 to 279 MiB.
+     - Editor with a 500,000-line file that changes on disk: web peak 411 MB with the editor hidden (276 MB after opening), 461 MB shown and changed at both ends.
+   - Not measured: images, SVG, Markdown and its local images, Word, PowerPoint, audio, video, large CSV tables, small text files, explorer listings, file jobs and folder watches (only their CPU use was).
+2. **Resource kind and loss class:** No new Resource kind. As policy classes, a file Pane is an `Editor`: Never-auto while it plays media or has unsaved text, otherwise Free. The engine only knows a file Pane while it plays media. A dirty editor and a read-only viewer are not registered with it: they are unmounted with their hidden project, and the dirty editor's text is kept as a draft.
 3. **Sleep / wake:** Hiding a project unmounts its file Panes, which revokes object URLs, destroys PDF documents, revokes media tokens and drops watches. Waking reads the file again; a draft comes back marked unsaved. Media position, PDF page and zoom and the slide are kept in memory; the explorer's folder and settings in `localStorage`. Measured on Linux: first page of a 100-page PDF in under 0.2 s, a 3.4 MB text file in about 0.4 s.
 4. **Short vs long session:** every list, map and cache is capped (50 folders of history, 50 remembered explorer folders, 50 places, 200 thumbnails, 64 watched folders) or goes with its Pane, job or window.
 5. **Measurement:** App core in the Usage window (Tony's process and its web processes).

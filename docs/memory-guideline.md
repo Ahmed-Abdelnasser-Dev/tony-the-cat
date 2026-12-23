@@ -66,9 +66,15 @@ No new Resource kind. The policy engine only knows a file Pane while it plays au
 | File jobs | One thread and cancel switch per running job, a 1 MiB copy step, the result paths | Ends with the job. A job is not a Resource and is never slept |
 | File clipboard | Paths only | Replaced by the next copy or cut; emptied by the paste of a cut |
 
-Waking reads the file from disk again. What does not come back: the cursor and undo history of the editor, the selection, filter and Back list of an explorer, the zoom of a picture, and the sheet and sort of a table. No text the user typed is lost.
+Waking reads the file from disk again. What does not come back:
 
-Tests: `memory/policy.rs` (a viewer is Free and sleeps; playing media and dirty editors do not), `components/sleepWake.test.tsx` (a draft over sleep and wake, and every viewer releases what it took), `lib/thumbnails.test.ts`, `lib/mediaPositions.test.ts`, `lib/fileWatch.test.tsx` and `src-tauri/tests/file_watch.rs`.
+- Editor: cursor, selection, undo history, scroll position, word wrap, the find and replace text, and the choice between preview and code.
+- Explorer: selection, filter, scroll position, the Back and Forward list, and a half typed new name or rename.
+- Viewers: the scroll position of Markdown, Word and tables; the zoom and checkerboard of pictures; the sheet, sort and text wrap of tables; the PDF search text and its password; the audio or video volume; the choice to load a Markdown file's web images.
+
+No unsaved file text is lost.
+
+Tests: `memory/policy.rs` (the classes: a viewer is Free and may sleep; playing media and a dirty editor may not. The engine itself only knows a file Pane while it plays media), `components/sleepWake.test.tsx` (a draft over sleep and wake, and every viewer releases what it took), `lib/thumbnails.test.ts`, `lib/mediaPositions.test.ts`, `lib/fileWatch.test.tsx` and `src-tauri/tests/file_watch.rs`.
 
 ## Stage 1 constants
 
