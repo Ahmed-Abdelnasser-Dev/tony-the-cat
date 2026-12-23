@@ -457,6 +457,58 @@ describe("live refresh in the editor", () => {
     expect(view.dom.contains(getSelection()!.anchorNode)).toBe(false);
   });
 
+  // WebKit reports the selection of a field in the editor's own panel on the label around it.
+  it("keeps the caret in the find field when the file is loaded again", async () => {
+    const view = await open("one");
+    await settled();
+    Object.defineProperty(view.dom, "clientHeight", { configurable: true, value: 500 });
+    act(() => void openSearchPanel(view));
+    const field = view.dom.querySelector<HTMLInputElement>('input[name="search"]')!;
+    field.focus();
+    getSelection()!.collapse(field.parentElement, 0);
+    expect(field).toHaveFocus();
+    const removed = vi.spyOn(getSelection()!, "removeAllRanges");
+
+    disk.set("/proj/a.txt", "two");
+    await changed("/proj/a.txt");
+    await shown("two");
+
+    expect(removed).not.toHaveBeenCalled();
+    expect(field).toHaveFocus();
+  });
+
+  it("keeps the caret of the editor when the file is loaded in a window in the background", async () => {
+    const view = await open("one");
+    await settled();
+    Object.defineProperty(view.dom, "clientHeight", { configurable: true, value: 500 });
+    view.focus();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const removed = vi.spyOn(getSelection()!, "removeAllRanges");
+
+    disk.set("/proj/a.txt", "two");
+    await changed("/proj/a.txt");
+    await shown("two");
+
+    expect(removed).not.toHaveBeenCalled();
+    expect(view.dom.contains(getSelection()!.anchorNode)).toBe(true);
+  });
+
+  for (const held of [true, false]) {
+    it(`gives the keyboard back after "Load the new file" (editor had it: ${held})`, async () => {
+      const view = await open("one");
+      type(view, 3, " mine");
+      if (held) view.focus();
+      else view.contentDOM.blur();
+      disk.set("/proj/a.txt", "theirs");
+      await changed("/proj/a.txt");
+
+      await userEvent.click(await screen.findByRole("button", { name: "Load the new file" }));
+      await shown("theirs");
+
+      expect(document.activeElement === view.contentDOM).toBe(held);
+    });
+  }
+
   it("opens a file that was not there once it is", async () => {
     render(pane("/proj/a.txt"));
     await screen.findByText("File moved or removed");
