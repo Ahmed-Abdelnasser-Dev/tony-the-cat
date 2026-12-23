@@ -199,6 +199,11 @@ impl MemoryManager {
         self.lock().retain(|id, t| id.pane_id != pane_id || t.kind != ResourceKind::Editor);
     }
 
+    /// A window that loads again plays nothing, whatever was playing before.
+    pub fn forget_media(&self) {
+        self.lock().retain(|_, t| t.kind != ResourceKind::Editor);
+    }
+
     pub fn note_unsaved(&self, id: &ResourceId, unsaved: bool) {
         if let Some(t) = self.lock().get_mut(id) {
             // An answer that comes after the tab is shown again is out of date.
@@ -669,6 +674,18 @@ mod tests {
         assert_eq!(crate::memory::loss_class(snaps[0].kind, &snaps[0].signals), crate::memory::LossClass::NeverAuto);
         m.note_media_stopped("p1");
         assert!(m.snapshot(None, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_reload_forgets_all_that_played_and_nothing_else() {
+        let m = MemoryManager::new();
+        let now = Instant::now();
+        start(&m, &pid("w", "shell"), ResourceKind::Shell, false, now);
+        m.note_media_playing(pid("w", "p1"));
+        m.note_media_playing(pid("x", "p2"));
+        m.forget_media();
+        let left: Vec<_> = m.snapshot(None, now).into_iter().map(|s| s.kind).collect();
+        assert_eq!(left, vec![ResourceKind::Shell]);
     }
 
     #[test]

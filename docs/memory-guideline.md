@@ -32,14 +32,43 @@ State all six in the PR description (and in code comments where it helps):
 |---|---|---|---|
 | Browser tab | URL and title (`browser-state.json`) | Frozen: resume. Asleep: recreate the webview at the saved URL. A page is asked before it sleeps whether it holds typed text; only a clear no lets it sleep, and the text never leaves the page. A menu or dialog over a page does not make it hidden | Stage 1 |
 | Editor | Unsaved text as a draft in `drafts/`, written while the editor is dirty (debounced) and on unmount, not by the sleep policy (a dirty editor is Never-auto) | Draft restored, still marked unsaved; never written over the real file | Stage 1 |
-| Audio / video Pane | Position of up to 50 files, in the app's memory only | A Pane that is playing is Never-auto. Hiding the project stops it; showing it again opens the file paused at the same place | Stage 1 |
+| Audio / video Pane | Where the file was, in the app's memory only (one of the 50 places below) | A Pane that is playing is Never-auto. Hiding the project stops it; showing it again opens the file paused at the same place | Stage 1 |
+| File viewer Pane | Nothing but the Pane's file path (saved with the project). PDF page and zoom and the PowerPoint slide are among the 50 places kept in memory | Reads the file again. See File Explorer and viewers below | Shipped |
 | Terminal history | Capped history file per Pane in `terminal-history/` | Restored into the terminal on a fresh start | Stage 1 |
 | Agent | Tony-assigned session id, cwd, agent kind, history | Resume the same chat in the same cwd. Only Claude Panes with a session id sleep; Codex, Gemini, Ollama, OpenCode and Claude without an id are Never-auto (resume unverified) | Stage 2 |
 | Shell | cwd, history | Fresh shell in the same cwd with restored history. A shell with a running child program (checked right before sleeping) is never slept | Stage 2 |
-| Files / System | Current directory / nothing | Re-list / restart polling | Planned (policy supports them; not yet wired) |
-| Folder watches (live refresh) | Nothing: a watch goes with its Pane and at a window reload. At most 64 folders, in the app core | The Pane watches again and reads its file or folder. Page, zoom and slide of a document come back from the 50 places kept in memory (shared with media positions) | Shipped |
+| Files / System | Current directory / nothing | Re-list / restart polling | Planned (policy supports them; not yet wired). A hidden File Explorer is already unmounted and keeps its folder |
+| Folder watches (live refresh) | Nothing: a watch goes with its Pane and at a window reload. At most 64 folders, in the app core | The Pane watches again and reads its file or folder | Shipped |
 
 Linux has no freeze (WebKitGTK has no suspend API): `freeze` is a no-op and the policy skips Frozen when `supports_freeze` is false.
+
+## File Explorer and viewers
+
+No new Resource kind. The policy engine only knows a file Pane while it plays audio or video (kind `Editor`, Never-auto, forgotten when it stops, when the Pane closes and when the window loads again). Every other file Pane is released by the interface: hiding its project unmounts it, which revokes its object URLs, destroys its PDF document, revokes its media token and drops its folder watch. An unsaved editor is kept as a draft. In the Usage window all of this belongs to App core (Tony's process and its web processes); it is not shown per Pane.
+
+| What | Holds (idle: only the code and path) | Cap or end of life |
+|---|---|---|
+| Viewer and editor libraries | Nothing until a file of that type is opened (lazy chunks) | Loaded code stays for the run |
+| Text editor | The document and its undo history | Files up to 16 MiB; above 1,000,000 characters no highlighting. With the Pane |
+| Image | One blob of the file | 25 MiB file; revoked on a new version and on unmount |
+| Audio, video | One media element, streamed by ranges; one token | Token revoked on unmount and window reload |
+| PDF | The document and its worker, and the pages in view plus one on each side; all pages' text only after a search | 25 MiB file; 16,000,000 pixels a page canvas, zeroed when released |
+| Markdown, Word | The converted HTML (a Word file's own pictures inside it); for Markdown also blobs of local images that came near the view | 25 MiB Word file; 50 images of up to 25 MiB each, revoked on change and unmount |
+| PowerPoint | The packed file, slide text, the shown slide's picture blobs | 25 MiB file and part, 100 MiB unpacked |
+| CSV / TSV | The parsed rows beside the editor's text | 50,000 rows by 200 columns; only rows in view are drawn |
+| Spreadsheet | The rows of one sheet | 25 MiB file; 2,000 rows and the header, 200 columns, 10,000 characters a cell (100 once a sheet holds 32 MiB of text). `.xls` up to 5,000,000 unfolded cells |
+| Explorer listing | The entries of the folder shown; only rows in view are drawn | With the Pane; 50 folders of Back and Forward |
+| Explorer settings and folders | View, sort and hidden files; the folder of each explorer (localStorage) | 50 Panes, the one used longest ago goes first |
+| Thumbnails | Object URLs of pictures at most 192 px, for the whole window | 200; 4 asked for at once; revoked with their explorer. Rust keeps none |
+| Thumbnail decoding (busy) | Whole pictures, in Tony's process | 40 MiB file; 4 at once and 80 megapixels in work together |
+| Places | Media position, PDF page and zoom, slide | The 50 used last, in memory only |
+| Folder watches | The watched paths | 64 folders; gone with the Pane and at a window reload |
+| File jobs | One thread and cancel switch per running job, a 1 MiB copy step, the result paths | Ends with the job. A job is not a Resource and is never slept |
+| File clipboard | Paths only | Replaced by the next copy or cut; emptied by the paste of a cut |
+
+Waking reads the file from disk again. What does not come back: the cursor and undo history of the editor, the selection, filter and Back list of an explorer, the zoom of a picture, and the sheet and sort of a table. No text the user typed is lost.
+
+Tests: `memory/policy.rs` (a viewer is Free and sleeps; playing media and dirty editors do not), `components/sleepWake.test.tsx` (a draft over sleep and wake, and every viewer releases what it took), `lib/thumbnails.test.ts`, `lib/mediaPositions.test.ts`, `lib/fileWatch.test.tsx` and `src-tauri/tests/file_watch.rs`.
 
 ## Stage 1 constants
 

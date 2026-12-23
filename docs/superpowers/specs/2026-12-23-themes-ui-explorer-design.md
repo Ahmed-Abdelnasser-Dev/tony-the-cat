@@ -1,7 +1,7 @@
 # Themes, UI Polish, and File Explorer Overhaul: Design
 
 Date: 2026-12-23
-Status: approved 2026-12-23
+Status: approved 2026-12-23; brought up to date with the explorer and viewers follow-up 2026-12-24
 
 ## Why
 
@@ -16,7 +16,7 @@ After the layout and motion redesigns, three parts of Tony The Cat still lag beh
 1. **8 pet-named color profiles**, each supporting both **Dark** and **Light** modes with its own non-yellow accent and matching terminal ANSI palette.
 2. **Organized, compact Settings dialog** with a 4-section sidebar and compact interactive app-skeleton theme cards.
 3. **Visually upgraded System Monitor** with semi-circle gauges and icons: a compact 3-gauge pane version and a structured full Usage dialog.
-4. **Capable File Explorer & Editor:** smooth navigation, file/folder creation, rename, trash, copy/cut/paste, lazy-loaded viewers for images, video, SVG, CSV, Markdown, PDF, Word, Excel, and PowerPoint, and a CodeMirror 6 text/code editor.
+4. **Capable File Explorer & Editor:** smooth navigation, file/folder creation, rename, trash, copy/cut/paste, lazy-loaded viewers for images, video, audio, SVG, CSV, Markdown, PDF, Word, Excel, and PowerPoint, and a CodeMirror 6 text/code editor.
 5. **Fast startup and low idle RAM:** viewers and language grammars lazy-load on demand and release memory when closed or slept.
 
 ## Non-Goals
@@ -127,18 +127,21 @@ Each profile defines all `--color-*` surface, border, text, accent (`--color-acc
   - Back and Forward directory history buttons.
   - Up (parent folder) button and Home (project root) button.
   - **Clickable breadcrumbs:** clicking any ancestor segment jumps directly to that directory.
-  - Quick actions: New File, New Folder, **Show hidden** toggle button, Sort menu (Name, Modified, Size; directories always grouped first), Refresh.
+  - Quick actions: New File, New Folder, **Show hidden** toggle button, **View** menu (List, Details, Grid), Sort menu (Name, Modified, Size, Type; ascending or descending; directories always grouped first), Refresh. A narrow Pane keeps View and Sort and puts the rest under **More actions**.
+- View, sort and hidden files are one setting for all explorers, and each explorer Pane remembers its folder, both across restarts.
 - **Hidden files:** Dotfiles (`.env`, `.gitignore`, etc.), heavy build/VCS folders (`.git`, `node_modules`, `target`), and `FILE_ATTRIBUTE_HIDDEN` items on Windows are **hidden by default**. Clicking the **Show hidden** button reveals them (displayed slightly dimmed so they're easy to distinguish).
 - **Quick filter:** Compact filter input to narrow the current folder's entries by substring (instant, client-side).
 - **Selection & clicking model:**
   - **Single-click** selects a row; **double-click** (or `Enter`) opens a file or enters a folder.
   - **Multi-select:** `Ctrl+Click` (or `Cmd+Click`) toggles individual items, `Shift+Click` / `Shift+Arrow` selects a contiguous range, and `Ctrl+A` selects all visible items in the folder.
+- **Views:** List; Details (columns for name, modified, type and size; a header sorts); Grid (tiles, with thumbnails for PNG, JPEG, GIF, WebP and BMP up to 40 MB, made in Rust). Only the rows in view are drawn.
 - **Color-coded file list & icons:** Distinct Lucide icons **color-coded by file category** using `--color-syn-*`, `--color-accent`, `--color-bad`, and `--color-soft` tokens (folders, code, images, video, PDF, Word, Excel, PowerPoint, CSV, Markdown, config/JSON, archive, hidden/dimmed). Displays size and optional modified date.
-- **Keyboard navigation:** Arrow Up/Down to move selection (`Shift+Arrow` to extend), `Enter` to open, `Backspace` to go to parent folder, `F2` to rename (single selected item), `Delete` to move selected item(s) to trash (with confirmation), `Ctrl+C` / `Ctrl+X` / `Ctrl+V` for file copy/cut/paste, `Ctrl+A` to select all.
+- **Keyboard navigation:** Arrow Up/Down to move selection (`Shift+Arrow` to extend; Left/Right too in the grid), `Home` / `End` / `Page Up` / `Page Down`, typing a name to go to it, `Ctrl+Space` to choose or drop one row, `Enter` to open, `Backspace` to go to parent folder, `F2` to rename (single selected item), `Delete` to move selected item(s) to trash (with confirmation), `Ctrl+C` / `Ctrl+X` / `Ctrl+V` for file copy/cut/paste, `Ctrl+A` to select all.
 - **File & folder actions (toolbar + right-click context menu):**
   - **New File / New Folder:** inline name input in the list (Enter creates, Esc cancels; validates against empty names, path separators, and existing names).
   - **Rename:** inline edit on the selected row (disabled when multiple items are selected).
   - **Delete:** moves all selected items to OS trash (via Rust `trash` crate) after a confirmation dialog (e.g. "Move 3 items to Trash?"). Never permanently deletes silently.
+  - **File jobs:** copy, move and trash run on their own threads. One that takes longer than 0.4 s shows a card with progress and **Cancel**, bottom right; it goes on when the explorer is left. No file is ever replaced, and a cancelled or failed copy leaves nothing half written. A cut that did not finish goes back to the clipboard.
   - **Copy / Cut / Paste:** in-app file clipboard shared across File Explorer panes supporting single or multiple paths. Cut items appear dimmed until pasted or cleared. Pasting into a folder where a target name exists auto-generates `name copy.ext`, `name copy 2.ext`, etc. Rejects pasting a directory into itself or its own descendant.
   - **Open in default app** and existing **Copy path / relative path / name** and **Show in file manager**.
   - **Already-open panes (my call):** If an open file is renamed, moved, or trashed from File Explorer, open Editor panes stay untouched and rely on the existing "file changed or deleted on disk" conflict banner (preserving unsaved drafts safely), while read-only viewer panes show a clean "File moved or removed" notice.
@@ -151,10 +154,11 @@ Each profile defines all `--color-*` surface, border, text, accent (`--color-acc
   - `create_dir(dir, name)` -> returns created path
   - `rename_path(path, new_name)` -> returns new path
   - `trash_paths(paths)` -> moves one or more paths to OS trash
-  - `copy_paths(sources, dest_dir)` -> recursive copy with collision renaming
-  - `move_paths(sources, dest_dir)` -> move/rename with cross-device copy+remove fallback and collision renaming
-  - `read_binary_file(path, max_bytes)` -> returns bytes capped at 25 MB
-  - `read_spreadsheet(path, max_rows_per_sheet)` -> parses `.xlsx` / `.xls` / `.xlsm` / `.ods` in Rust using the `calamine` crate (my call: zero JS bundle cost, avoids npm `xlsx` CVEs, supports legacy `.xls` cleanly, caps rows per sheet)
+  - `start_file_job(kind, sources, dest_dir)` / `cancel_file_job(id)` -> copy (recursive), move (cross-device copy and remove) or trash with collision renaming, reported by `file-job` events
+  - `read_binary_file(path, max_bytes)` -> returns raw bytes (not base64) capped at 25 MB
+  - `read_spreadsheet(path, sheet, max_rows)` -> the sheet names and one sheet of an `.xlsx` / `.xls` / `.xlsm` / `.ods`, loaded when its tab is chosen. `.xlsx` and `.xls` go through `calamine`; `.ods` is read in one pass of its own (`spreadsheet/ods.rs`), counting repeated cells instead of unfolding them. Bounded to 25 MB of file, 2,000 rows and the header, 200 columns, and cut cell text, with a note
+  - `watch_path` / `unwatch_path` / `check_watches` -> live refresh (see below)
+  - `thumbnail(path, modified_ms)` -> a picture of at most 192 px
   - `open_path_default(path)` -> opens via `tauri-plugin-opener`
 - **Video / media streaming (my call):** Register a custom Tauri URI scheme protocol (`tonyfile://`) with HTTP `Range` support in `apps/cockpit/src-tauri/` (authorized only for paths the user explicitly opened in a pane, using a validated path registry) so `<video>` streams directly from disk with seeking and never loads a video file into JS memory.
 
@@ -162,24 +166,27 @@ Each profile defines all `--color-*` surface, border, text, accent (`--color-acc
 
 Opening a file routes by extension to a lazy-loaded viewer component (`React.lazy` + `Suspense`), so viewer libraries are only loaded when that file type is opened:
 
+**Live refresh:** the folder an explorer shows and the file a Pane shows are watched. A change is shown in place, keeping selection, page, zoom, slide, sheet and sort; a removed file says "File moved or removed", and a removed folder gives way to the nearest one left. An editor with unsaved text is never overwritten: it asks. A renamed parent folder is noticed when the window gets the focus again.
+
 | Type | Extensions | Viewer Behavior |
 |---|---|---|
 | **Text / Code** | All text/code files (default) | CodeMirror 6 editor |
-| **Image** | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.avif` | Zoom (fit / 100% / +/-), checkerboard toggle, dimensions & file size |
+| **Image** | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`, `.avif` | Zoom (fit / 100% / +/- / Ctrl+wheel), drag to pan, checkerboard toggle, dimensions & file size |
 | **SVG** | `.svg` | Rendered safely via `<img src={objectUrl}>` (no script execution) + **Preview / Edit Code** toggle (CodeMirror 6) |
-| **Video** | `.mp4`, `.webm`, `.mov`, `.ogv`, `.mkv` | Native `<video controls>` streamed via `tonyfile://` + "Open in default app" button |
-| **CSV / TSV** | `.csv`, `.tsv` | Clean table view with sortable columns (capped preview rows for very large files with notice) + **Table / Edit Raw** toggle (CodeMirror 6) |
+| **Video** | `.mp4`, `.webm`, `.mov`, `.ogv`, `.mkv` | Native `<video controls>` streamed over loopback HTTP + "Open in default app" button |
+| **Audio** | `.mp3`, `.wav`, `.ogg`, `.oga`, `.opus`, `.flac`, `.m4a`, `.aac` | Play/pause, seek, volume and mute, streamed like video; a playing Pane is not put to sleep |
+| **CSV / TSV** | `.csv`, `.tsv` | Table view with sortable columns, only rows in view drawn (50,000 rows and 200 columns, with notice) + **Table / Edit Raw** toggle (CodeMirror 6) |
 | **Markdown** | `.md`, `.markdown` | **Preview / Edit** toggle (sanitized HTML preview + CodeMirror 6) |
-| **PDF** | `.pdf` | Lazy-loaded `pdfjs-dist` canvas renderer: page prev/next, page indicator, zoom |
+| **PDF** | `.pdf` | Lazy-loaded `pdfjs-dist`: one scrolling column, page field, zoom and Fit width, text selection, Find (`Ctrl+F`), password prompt |
 | **Word** | `.docx` | Lazy-loaded `mammoth` -> sanitized HTML document view |
-| **Excel** | `.xlsx`, `.xls` | Rust `calamine` IPC parser + lazy-loaded multi-sheet table viewer with sheet tabs (row cap notice on huge sheets) |
+| **Excel** | `.xlsx`, `.xls` | `read_spreadsheet` + table with sheet tabs, sorting and text wrap, one sheet loaded at a time (notice when rows or text are cut). Also `.xlsm` and `.ods` |
 | **PowerPoint** | `.pptx` | Lazy-loaded zip/XML slide viewer (slide-by-slide text + embedded images) + prominent **Open in default app** button |
 | **Unsupported / >25 MB** | Any other binary or oversized file | Clean info card (file name, size, type) with **Open in default app** button |
 
 ### D. CodeMirror 6 Editor Upgrade (`TextEditorView`)
 
 - Replaces the `<textarea>` + manual gutter with **CodeMirror 6** (`@codemirror/view`, `@codemirror/state`, `@codemirror/commands`, `@codemirror/search`, `@codemirror/language`, `@codemirror/autocomplete`, plus lazy-loaded language modes for JS/TS, Rust, Python, JSON, HTML, CSS, Markdown, YAML, XML, SQL).
-- Features: syntax highlighting, Find & Replace (`Ctrl+F` / `Ctrl+H`), Tab / Shift+Tab indentation, auto-indent, bracket matching & auto-close, code folding, multi-cursor, word-wrap toggle in pane header, active line highlight, line numbers.
+- Features: syntax highlighting (plain text above 1,000,000 characters), Find & Replace (`Ctrl+F` / `Ctrl+H`), next occurrence (`Ctrl+D`), rectangle selection (`Shift+Alt+drag`), Tab / Shift+Tab indentation, auto-indent, bracket matching & auto-close, code folding, multi-cursor, word-wrap toggle in pane header, active line highlight, line numbers.
 - Themed purely from `--color-*` CSS variables so switching between any of the 8 profiles or Dark/Light updates the editor live with zero remounting.
 - Preserves all existing safety features: debounced draft saving, unmount flush, conflict banner (`Load the new file` / `Keep mine`), mixed line-ending notice, and `Ctrl+S` save.
 
@@ -187,23 +194,15 @@ Opening a file routes by extension to a lazy-loaded viewer component (`React.laz
 
 ## Memory Statement (`docs/memory-guideline.md`, ADR 0006)
 
-1. **What it holds (idle & busy footprint):**
-   - Themes & Settings UI: static CSS rules (~15 KB) and one `localStorage` string; < 1 MB idle/busy.
-   - System Monitor UI: pure SVG gauges over existing telemetry snapshots; 0 extra polling or buffers.
-   - File Explorer & Viewers:
-     - Idle (no viewer opened): 0 bytes of viewer bundles loaded (lazy chunks).
-     - Busy (text/code in CodeMirror 6): ~2–8 MB per open editor pane.
-     - Busy (PDF / DOCX / XLSX / PPTX): binary read capped at 25 MB; PDF renders only the active page canvas (not all pages at once); object URLs for images/SVGs revoked on unmount/path change.
-     - Busy (Video): streamed from disk via range requests; decoded frame buffer owned by WebKitGTK/WebView2 and released when `<video>` unmounts.
-2. **Resource kind and loss class:** No new Resource kind. Editor panes remain `Editor` (unsaved drafts preserved on disk); read-only file viewers (`Image`, `Video`, `PDF`, `DOCX`, `XLSX`, `PPTX`) are `Disposable` (re-read from disk on wake).
-3. **Sleep / wake:** On Workspace sleep, open viewer DOM, object URLs, PDF document handles, and CodeMirror instances unmount and free memory; file paths and editor drafts persist as today. On wake, the pane re-opens the file from disk (< 200 ms for text/images, < 500 ms for PDF/Office).
-4. **Short vs long session (5 min vs 13 h):**
-   - Directory navigation history per File Explorer pane capped at 50 entries.
-   - In-app file clipboard holds only path strings (no file bytes).
-   - `tonyfile://` authorized-path registry entries are removed when their Pane closes or sleeps.
-   - All `URL.createObjectURL` handles revoked in cleanup effects.
-5. **Measurement:** Attributed to the WebView / Cockpit process in Tony Usage; verified via `pnpm test` and `scripts/perf` before and after.
-6. **Tests:** Policy test confirming read-only viewer panes sleep without blocking; sleep/wake round-trip test verifying unsaved CodeMirror drafts survive sleep and wake with zero data loss, and that object URLs / viewer resources are cleaned up on unmount.
+1. **What it holds (idle and busy):**
+   - Themes and Settings: static CSS and one `localStorage` string.
+   - System Monitor: SVG gauges over existing telemetry; no extra polling or buffers.
+   - File Explorer, viewers, editor, file jobs and watches: idle, no viewer library is loaded. Busy footprints and every cap are in the table "File Explorer and viewers" of the guideline, which follows the code.
+2. **Resource kind and loss class:** No new Resource kind. A Pane that plays audio or video is an `Editor` Resource and Never-auto while it plays; a dirty editor is Never-auto and its text is kept as a draft; a read-only viewer is Free.
+3. **Sleep / wake:** Hiding a project unmounts its file Panes, which revokes object URLs, destroys PDF documents, revokes media tokens and drops watches. Waking reads the file again; a draft comes back marked unsaved. Media position, PDF page and zoom and the slide are kept in memory; the explorer's folder and settings in `localStorage`. Measured on Linux: first page of a 100-page PDF in under 0.2 s, a 3.4 MB text file in about 0.4 s.
+4. **Short vs long session:** every list, map and cache is capped (50 folders of history, 50 remembered explorer folders, 50 places, 200 thumbnails, 64 watched folders) or goes with its Pane, job or window.
+5. **Measurement:** App core in the Usage window (Tony's process and its web processes).
+6. **Tests:** `memory/policy.rs`, `components/sleepWake.test.tsx`, and the thumbnail, media position and watch tests.
 
 ---
 

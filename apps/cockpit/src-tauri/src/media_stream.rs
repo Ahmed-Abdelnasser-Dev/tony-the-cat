@@ -56,6 +56,11 @@ impl MediaRegistry {
         lock(&self.tokens).remove(token).is_some()
     }
 
+    /// Ends every permission: the window that asked for them is gone.
+    pub fn clear(&self) {
+        lock(&self.tokens).clear();
+    }
+
     fn port(&self) -> Result<u16, String> {
         let mut port = lock(&self.port);
         if let Some(port) = *port {

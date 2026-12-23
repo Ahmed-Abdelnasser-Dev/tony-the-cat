@@ -1492,13 +1492,18 @@ pub fn run() {
         .manage(media_stream::MediaRegistry::new())
         .manage(file_jobs::Jobs::default())
         .plugin(navigation::guard())
-        // A window that loads again has forgotten what it watched.
+        // A window that loads again has forgotten what it watched and played.
         .on_page_load(|webview, payload| {
-            if webview.label() == "main"
-                && payload.event() == tauri::webview::PageLoadEvent::Started
-                && let Some(watches) = webview.try_state::<file_watch::FileWatches>()
-            {
-                watches.clear();
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                if let Some(watches) = webview.try_state::<file_watch::FileWatches>() {
+                    watches.clear();
+                }
+                if let Some(media) = webview.try_state::<media_stream::MediaRegistry>() {
+                    media.clear();
+                }
+                if let Some(memory) = webview.try_state::<memory::MemoryManager>() {
+                    memory.forget_media();
+                }
             }
         })
         .setup(move |app| {

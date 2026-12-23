@@ -397,6 +397,16 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_viewer_pane_is_free_and_sleeps() {
+        let n = now();
+        // A read-only viewer: an editor Resource with nothing unsaved and nothing playing.
+        assert_eq!(loss_class(ResourceKind::Editor, &hidden(n, 6)), LossClass::Free);
+        let at = |secs| snap(ResourceKind::Editor, LifecycleState::Awake, hidden(n, secs));
+        assert_eq!(run(&[at(4)], n), vec![]);
+        assert_eq!(run(&[at(6)], n), vec![Action::Sleep(id("p"))]);
+    }
+
+    #[test]
     fn wake_grace_blocks_resleep() {
         let n = now();
         let mut s = hidden(n, 10 * 3600);

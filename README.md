@@ -11,7 +11,7 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 - **Sessions**:
   - **Terminals and agents** (`Claude`, `Gemini`, `Codex`, `Ollama`, `OpenCode`), with a question before closing one that still runs, and a restart when one ends.
   - **Web pages** with tabs. A new tab lists what is running on this computer.
-  - **Files and a text editor** (`Ctrl+S` saves; unsaved text survives a restart).
+  - **Files and a text editor**: list, details and grid views, copy, move and trash with progress, and previews of pictures, video, audio, PDF, Markdown, CSV and office files that follow changes on disk. `Ctrl+S` saves; unsaved text survives a restart.
   - **System and containers**: processor, memory, graphics card, and Docker containers to start and stop.
 - **Layouts** to choose or drag, dark and light themes, and **Usage**, which shows what each project costs in memory and lets you put it to sleep.
 
@@ -31,6 +31,24 @@ On screen a **Workspace** is called a project and a **Pane** a session.
 | Show only this session | Ctrl+Alt+F | |
 
 Change, turn off or reset these in **Settings > Shortcuts**. `Ctrl+S` (save in the Text Editor **Pane**) and `F2` (rename a **Workspace** in the rail) are fixed.
+
+## Files and Editor Keys
+
+These are fixed, and work in the **Pane** that has the keyboard.
+
+| Where | Action | Keys |
+|---|---|---|
+| Files | Move / extend the choice | Arrows, Home, End, Page Up, Page Down / with Shift |
+| Files | Choose all / choose or drop one | Ctrl+A / Ctrl+Space |
+| Files | Go to a name | Type it |
+| Files | Open / parent folder | Enter / Backspace |
+| Files | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V |
+| Files | Rename / move to Trash | F2 / Delete |
+| Editor | Save | Ctrl+S |
+| Editor | Find / replace / next occurrence | Ctrl+F / Ctrl+H / Ctrl+D |
+| Editor | Add a cursor / select a rectangle | Alt+click / Shift+Alt+drag |
+| PDF | Find | Ctrl+F |
+| PowerPoint, PDF | Previous / next page or slide | Left / Right |
 
 ## Copy and Paste
 

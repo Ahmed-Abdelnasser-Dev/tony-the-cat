@@ -257,6 +257,16 @@ fn media_needs_a_token_that_was_not_revoked() {
 }
 
 #[test]
+fn a_reload_ends_every_media_permission() {
+    let (dir, registry, first) = media_file(b"0123456789");
+    let second = registry.open(dir.path().join("clip.mp4")).unwrap();
+    registry.clear();
+    for url in [first, second] {
+        assert!(get(&url, None).0.starts_with("http/1.1 403"), "{url}");
+    }
+}
+
+#[test]
 fn moving_into_the_same_folder_changes_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("blob.xyz");
