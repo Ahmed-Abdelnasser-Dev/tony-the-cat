@@ -1,5 +1,5 @@
-import { api } from "../types";
-import { OVERLAY_SELECTOR } from "./keyboardOwner";
+import { api, type PassThrough } from "../types";
+import { OVERLAY_SELECTOR, PAGE_CARD_SELECTOR } from "./keyboardOwner";
 import { detectTerminalPlatform } from "./terminalShortcuts";
 
 /**
@@ -48,7 +48,8 @@ function forget(key: string) {
 }
 
 let covered = false;
-let under = false;
+/** What the native side was last told. */
+let told = JSON.stringify([false, null]);
 let shownPath = "";
 /** Layer changes, one after the other. */
 let changes: Promise<unknown> = Promise.resolve();
@@ -98,31 +99,52 @@ export function holePath(frame: Box, holes: Box[], over: Box[]): string {
   return `path(evenodd, "${lines.join("")}")`;
 }
 
+const boxOf = (e: Element): Box => {
+  const { x, y, width, height } = e.getBoundingClientRect();
+  return { x, y, width, height, radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0 };
+};
+
 function apply() {
   const frame = document.querySelector<HTMLElement>(".frame");
   if (!frame) return;
-  if (covered) {
+  const overlays = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map(boxOf);
+  // Under an overlay a card needs no hole of its own, and a second cut would open the overlay.
+  const cards = [...frame.querySelectorAll(PAGE_CARD_SELECTOR)]
+    .map(boxOf)
+    .filter((card) => !overlays.some((o) => common(card, o)));
+  const lifted = cards.some((card) => [...pages.values()].some((p) => common(p.box, card)));
+  const raised = covered || lifted;
+  if (raised) {
     for (const p of pages.values()) if (p.tab && !p.closed) hasDrawn(p.tab);
   }
   // The hole is there whenever a drawn page is, so swapping the layers never shows what is
   // behind both.
-  const holes = [...pages.values()].filter((p) => covered || !p.tab || drawn.has(p.tab)).map((p) => p.box);
+  const holes = [...pages.values()].filter((p) => raised || !p.tab || drawn.has(p.tab)).map((p) => p.box);
   if (holes.length > 0) {
-    const over = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map((e) => {
-      const { x, y, width, height } = e.getBoundingClientRect();
-      return { x, y, width, height, radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0 };
-    });
-    const path = holePath(frame.getBoundingClientRect(), holes, over);
+    const path = holePath(frame.getBoundingClientRect(), holes, [...overlays, ...cards]);
     if (path !== shownPath) frame.style.clipPath = shownPath = path;
     document.documentElement.dataset.pagesUnder = "true";
   } else if (shownPath) {
     frame.style.clipPath = shownPath = "";
     delete document.documentElement.dataset.pagesUnder;
   }
-  const wanted = covered && pages.size > 0;
-  if (wanted === under) return;
-  under = wanted;
-  changes = changes.then(() => api.browserCover(wanted)).catch(() => {});
+  const wanted = raised && pages.size > 0;
+  // Raised only for cards, the pages keep the pointer beside them, and the keyboard.
+  const through: PassThrough | null =
+    wanted && !covered
+      ? { pages: holes, cards: cards.map(({ x, y, width, height }) => ({ x, y, width, height })) }
+      : null;
+  const next = JSON.stringify([wanted, through]);
+  if (next === told) return;
+  told = next;
+  changes = changes
+    .then(() => (through ? api.browserCover(wanted, through) : api.browserCover(wanted)))
+    .catch(() => {});
+}
+
+/** Looks again at what lies over the pages. */
+export function layPages() {
+  apply();
 }
 
 let hearsLoads = false;

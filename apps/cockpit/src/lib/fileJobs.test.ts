@@ -118,18 +118,34 @@ describe("fileJobs", () => {
   it.each(["failed", "cancelled"] as const)("puts what did not move back when the job %s", async (state) => {
     setFileClipboard({ mode: "cut", paths: ["/a/x", "/a/y"] });
     await pasteClipboard("/b");
-    emit(event({ kind: "move", state, items_total: 2, items_done: 1, error: "no" }));
+    emit(event({ kind: "move", state, items_total: 2, items_done: 1, results: ["/b/x"], error: "no" }));
     expect(getFileClipboard()).toEqual({ mode: "cut", paths: ["/a/y"] });
   });
 
-  it("does not put a cut back over something newer", async () => {
+  it("never puts a cut back over something newer", async () => {
+    setFileClipboard({ mode: "cut", paths: ["/a/x"] });
+    await pasteClipboard("/b");
+    setFileClipboard({ mode: "copy", paths: ["/a/z"] });
+    emit(event({ kind: "move", state: "cancelled", items_total: 1 }));
+    expect(getFileClipboard()).toEqual({ mode: "copy", paths: ["/a/z"] });
+  });
+
+  it("puts a failed cut back into an empty clipboard, whatever happened in between", async () => {
     setFileClipboard({ mode: "cut", paths: ["/a/x"] });
     await pasteClipboard("/b");
     setFileClipboard({ mode: "cut", paths: ["/a/z"] });
     vi.mocked(api.startFileJob).mockResolvedValue("j2");
     await pasteClipboard("/c");
-    emit(event({ kind: "move", state: "cancelled", items_total: 1 }));
-    expect(getFileClipboard()).toBeNull();
+    emit(event({ kind: "move", state: "failed", items_total: 1, error: "no" }));
+    expect(getFileClipboard()).toEqual({ mode: "cut", paths: ["/a/x"] });
+  });
+
+  it("does not put back a source whose full copy is already in place", async () => {
+    setFileClipboard({ mode: "cut", paths: ["/a/x", "/a/y"] });
+    await pasteClipboard("/b");
+    // The move of x to another disk copied it all, and could not remove the original.
+    emit(event({ kind: "move", state: "failed", items_total: 2, items_done: 0, results: ["/b/x"], error: "no" }));
+    expect(getFileClipboard()).toEqual({ mode: "cut", paths: ["/a/y"] });
   });
 
   it("puts the cut back and says why when the job cannot start", async () => {

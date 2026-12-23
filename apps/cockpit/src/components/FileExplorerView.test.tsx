@@ -311,6 +311,27 @@ describe("FileExplorerView", () => {
     expect(api.listDirEntries).toHaveBeenCalledWith("/proj", false);
   });
 
+  it("lets go of what it moved to Trash, also when a new file takes the name", async () => {
+    const user = userEvent.setup();
+    let files = [entry("a.ts"), entry("b.ts")];
+    vi.mocked(api.listDirEntries).mockImplementation(async () => files);
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: /a\.ts/ }));
+    await user.keyboard("{Delete}");
+    await user.click(screen.getByRole("button", { name: "Move to Trash" }));
+
+    files = [entry("b.ts")];
+    await act(async () => emit(ended({ kind: "trash" })));
+    files = [entry("a.ts"), entry("b.ts")];
+    await user.click(screen.getByRole("button", { name: "Refresh folder" }));
+    expect(await screen.findByRole("button", { name: /a\.ts/ })).not.toHaveAttribute("data-selected");
+    // Shift+Down selects from the anchor, which went with the file.
+    screen.getByRole("button", { name: /a\.ts/ }).focus();
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(screen.getByRole("button", { name: /b\.ts/ })).toHaveAttribute("data-selected", "true");
+    expect(screen.getByRole("button", { name: /a\.ts/ })).not.toHaveAttribute("data-selected");
+  });
+
   it("renders color-coded icons using CSS variables", async () => {
     vi.mocked(api.listDirEntries).mockResolvedValue([
       entry("folder", { is_dir: true }),

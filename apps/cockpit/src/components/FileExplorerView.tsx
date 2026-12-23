@@ -196,9 +196,12 @@ export function FileExplorerView({
   // A copy, move or trash that touched this folder has ended.
   useEffect(
     () =>
-      onJobEnd(({ destDir, folders, results }) => {
+      onJobEnd(({ destDir, folders, results, removed }) => {
         if (!folders.includes(currentDir)) return;
         if (rootRef.current?.contains(document.activeElement)) refocusRef.current = true;
+        const gone = new Set(removed);
+        setSelectedPaths((prev) => new Set([...prev].filter((path) => !gone.has(path))));
+        setAnchorPath((prev) => (prev && gone.has(prev) ? null : prev));
         if (destDir === currentDir && results.length > 0) {
           setSelectedPaths(new Set(results));
           setAnchorPath(results[0]);

@@ -366,6 +366,12 @@ export interface GraphicsState {
   failed: boolean;
 }
 
+/** Where a raised interface leaves the pointer to the web pages: on `pages`, beside `cards`. */
+export interface PassThrough {
+  pages: { x: number; y: number; width: number; height: number }[];
+  cards: { x: number; y: number; width: number; height: number }[];
+}
+
 export type FileJobKind = "copy" | "move" | "trash";
 
 /** The `file-job` event. */
@@ -492,7 +498,8 @@ export const api = {
   browserHide: (paneId: string, tabId: string, covered: boolean) =>
     invoke<void>("browser_hide", { paneId, tabId, covered }),
   /** Linux: puts the interface above the web pages, or back below them. */
-  browserCover: (covered: boolean) => invoke<void>("browser_cover", { covered }),
+  browserCover: (covered: boolean, through?: PassThrough) =>
+    invoke<void>("browser_cover", { covered, through: through ?? null }),
   browserHidePane: (paneId: string) => invoke<void>("browser_hide_pane", { paneId }),
   browserNavigate: (paneId: string, tabId: string, url: string) =>
     invoke<void>("browser_navigate", { paneId, tabId, url }),

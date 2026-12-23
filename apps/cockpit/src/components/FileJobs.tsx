@@ -1,6 +1,7 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { cancelJob, useFileJobs, watchJobs } from "../lib/fileJobs";
 import { formatSize } from "../lib/formatSize";
+import { layPages, pagesCanGoUnder } from "../lib/pageLayer";
 import type { FileJobEvent } from "../types";
 import { Button } from "./ui";
 import "./fileJobs.css";
@@ -15,14 +16,21 @@ function JobCard({ job }: { job: FileJobEvent }) {
     : [job.items_done, job.items_total];
   const percent = total ? Math.min(100, Math.floor((done / total) * 100)) : 0;
   return (
-    <div className="file-job">
+    <div className="file-job" data-page-card="true">
       <span id={headlineId} className="file-job-headline">
         {headline}
       </span>
       <span className="file-job-name" title={job.current ?? undefined}>
         {job.current}
       </span>
-      <Button small kind="quiet" aria-describedby={headlineId} onClick={() => cancelJob(job.id)}>
+      <Button
+        small
+        kind="quiet"
+        aria-describedby={headlineId}
+        // The keyboard stays where it is, a terminal for one.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => cancelJob(job.id)}
+      >
         Cancel
       </Button>
       <div
@@ -44,17 +52,36 @@ function JobCard({ job }: { job: FileJobEvent }) {
   );
 }
 
+/** Whether a web page that cannot go under the interface reaches to where the cards float. */
+function pageInTheWay(cards: HTMLElement): boolean {
+  if (pagesCanGoUnder()) return false;
+  // With room to spare below, so that the row the cards then take does not move the page out of
+  // the answer again.
+  const left = window.innerWidth - cards.offsetWidth - 16;
+  const top = window.innerHeight - cards.offsetHeight - 32;
+  return [...document.querySelectorAll(".browser-page[data-inset]")].some((page) => {
+    const { right, bottom } = page.getBoundingClientRect();
+    return right > left && bottom > top;
+  });
+}
+
 /**
- * The running jobs, under the Panes. It takes room of its own, so it covers neither a web page,
- * which would be drawn over it, nor Tony.
+ * The running jobs, floating bottom right over the Panes, beside Tony. Where a web page would be
+ * drawn over them they take a row of their own.
  */
 export function FileJobs() {
   const jobs = useFileJobs();
   useEffect(() => {
     void watchJobs();
   }, []);
+  const ref = useRef<HTMLDivElement>(null);
+  const [docked, setDocked] = useState(false);
+  useLayoutEffect(() => {
+    setDocked(jobs.length > 0 && pageInTheWay(ref.current!));
+    layPages();
+  }, [jobs, docked]);
   return (
-    <div className="file-jobs">
+    <div ref={ref} className="file-jobs" data-docked={docked || undefined}>
       {/* Each job is said once, when its card appears; the counts are not. */}
       <div className="sr-only" aria-live="polite">
         {jobs.map((job) => (

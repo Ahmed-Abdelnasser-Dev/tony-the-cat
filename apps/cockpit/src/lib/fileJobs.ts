@@ -1,12 +1,7 @@
 /** Copy, move and trash jobs. Held outside any Pane, so they live on when a view is left. */
 import { useSyncExternalStore } from "react";
 import { api, type FileJobEvent, type FileJobKind } from "../types";
-import {
-  clearFileClipboard,
-  getFileClipboard,
-  getFileClipboardVersion,
-  setFileClipboard,
-} from "./fileClipboard";
+import { clearFileClipboard, getFileClipboard, setFileClipboard } from "./fileClipboard";
 import { tell } from "./news";
 import { parentDir } from "./paths";
 
@@ -16,8 +11,8 @@ const SHOWN_AFTER_MS = 400;
 interface Started {
   sources: string[];
   destDir: string | null;
-  /** The clipboard's version when a cut was taken out of it for this job. */
-  cutAt?: number;
+  /** A cut was taken out of the clipboard for this job. */
+  cut?: boolean;
 }
 
 export interface JobEnd {
@@ -25,6 +20,8 @@ export interface JobEnd {
   /** The folders whose content may have changed. */
   folders: string[];
   results: string[];
+  /** What was moved or trashed away. */
+  removed: string[];
 }
 
 /** What the running jobs are doing, by id. */
@@ -58,6 +55,11 @@ const DONE = {
 };
 const NAMES: Record<FileJobKind, string> = { copy: "Copy", move: "Move", trash: "Move to Trash" };
 
+/** Puts what did not move back, never over something that is there now. */
+function putBack(paths: string[]) {
+  if (!getFileClipboard()) setFileClipboard({ mode: "cut", paths });
+}
+
 function finish(job: FileJobEvent) {
   const asked = started.get(job.id);
   started.delete(job.id);
@@ -66,15 +68,16 @@ function finish(job: FileJobEvent) {
   else if (job.state === "cancelled") tell("note", `${NAMES[job.kind]} cancelled. ${progress}`);
   else tell("bad", `${job.error}. ${progress}`);
 
-  if (job.state !== "done" && asked && asked.cutAt === getFileClipboardVersion() && !getFileClipboard()) {
-    setFileClipboard({ mode: "cut", paths: asked.sources.slice(job.items_done) });
-  }
+  // A move has one result for each source that arrived, also for one whose original could not
+  // be removed afterwards. That one is not to be moved again.
+  if (job.state !== "done" && asked?.cut) putBack(asked.sources.slice(job.results.length));
 
   const folders = [asked?.destDir, ...[...(asked?.sources ?? []), ...job.results].map(parentDir)];
   const end: JobEnd = {
     destDir: asked?.destDir ?? null,
     folders: [...new Set(folders.filter((dir): dir is string => Boolean(dir)))],
     results: job.results,
+    removed: job.kind === "copy" ? [] : (asked?.sources.slice(0, job.items_done) ?? []),
   };
   for (const listener of [...endListeners]) listener(end);
 }
@@ -116,22 +119,20 @@ export async function startJob(
   kind: FileJobKind,
   sources: string[],
   destDir: string | null,
-  cutAt?: number,
+  cut?: boolean,
 ): Promise<void> {
   starting += 1;
   try {
     await watchJobs();
     const id = await api.startFileJob(kind, sources, destDir);
-    started.set(id, { sources, destDir, cutAt });
+    started.set(id, { sources, destDir, cut });
     const ended = unclaimed.get(id);
     if (ended) {
       unclaimed.delete(id);
       finish(ended);
     }
   } catch (e) {
-    if (cutAt === getFileClipboardVersion() && !getFileClipboard()) {
-      setFileClipboard({ mode: "cut", paths: sources });
-    }
+    if (cut) putBack(sources);
     tell("bad", String(e));
   } finally {
     starting -= 1;
@@ -149,7 +150,7 @@ export function pasteClipboard(destDir: string): Promise<void> {
   if (!clipboard) return Promise.resolve();
   if (clipboard.mode === "copy") return startJob("copy", clipboard.paths, destDir);
   clearFileClipboard();
-  return startJob("move", clipboard.paths, destDir, getFileClipboardVersion());
+  return startJob("move", clipboard.paths, destDir, true);
 }
 
 export function cancelJob(id: string) {
