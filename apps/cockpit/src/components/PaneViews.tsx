@@ -333,6 +333,12 @@ export function TextEditorView({
     if (lookAgainRef.current && (loadedRef.current || failedRef.current)) void lookAtDisk();
   }, [loaded, error]);
 
+  /** What had the keyboard before the banner over a changed file was used. */
+  const beforeBannerRef = useRef<Element | null>(null);
+  const holdFocus = (from: EventTarget | null, banner: Element) => {
+    if (from instanceof Element && !banner.contains(from)) beforeBannerRef.current = from;
+  };
+
   // Replaces the text with the file on disk. The text stays if the file cannot be read.
   const reload = async () => {
     if (!filePath || savingRef.current) return;
@@ -340,6 +346,13 @@ export function TextEditorView({
       const file = await api.readTextFile(filePath);
       applyFile(file, null);
       setStatus(null);
+      // Back to the editor, unless the keyboard went somewhere else meanwhile.
+      const from = beforeBannerRef.current;
+      const active = document.activeElement;
+      if (from instanceof HTMLElement && from.closest(".cm-editor") && (active === document.body || active?.closest('[role="alert"]'))) {
+        from.focus({ preventScroll: true });
+      }
+      beforeBannerRef.current = null;
       draftMayExistRef.current = false;
       void api.draftClear(workspaceId, filePath).catch(() => {});
     } catch (e) {
@@ -406,7 +419,12 @@ export function TextEditorView({
         </div>
       )}
       {conflict && (
-        <div role="alert" className="pane-strip">
+        <div
+          role="alert"
+          className="pane-strip"
+          onPointerDownCapture={(e) => holdFocus(document.activeElement, e.currentTarget)}
+          onFocus={(e) => holdFocus(e.relatedTarget, e.currentTarget)}
+        >
           <span className="min-w-[180px] flex-1">This file changed or was deleted on disk since you opened it.</span>
           <Button small disabled={saving} data-tip="Your changes here are lost" onClick={() => void reload()}>
             Load the new file

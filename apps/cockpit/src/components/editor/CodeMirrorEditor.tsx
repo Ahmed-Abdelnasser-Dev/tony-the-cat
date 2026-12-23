@@ -326,11 +326,13 @@ function readOnlyExtension(readOnly: boolean): Extension {
 
 /**
  * New text can leave the page's selection on a wrapper of an editor that has no keyboard, where
- * the next key freezes WebKit.
+ * the next key freezes WebKit. With the keyboard anywhere in the editor, its find field too, the
+ * selection is left: it is the caret. A window in the background keeps its focused element.
  */
 function dropStraySelection(view: EditorView) {
   const selection = getSelection();
-  if (!view.hasFocus && selection?.anchorNode && view.dom.contains(selection.anchorNode)) {
+  if (view.dom.contains(document.activeElement)) return;
+  if (selection?.anchorNode && view.dom.contains(selection.anchorNode)) {
     selection.removeAllRanges();
   }
 }
