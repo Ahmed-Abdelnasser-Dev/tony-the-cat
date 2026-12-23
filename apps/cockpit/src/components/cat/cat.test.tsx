@@ -62,6 +62,9 @@ it("only the newest scene holds the cat", () => {
   expect(screen.getAllByRole("heading")).toHaveLength(2);
   const drawings = () => screen.getByRole("button", { name: "Pet Tony" }).querySelectorAll("svg.cat");
   expect(screen.getAllByRole("button")).toHaveLength(1);
+  // One cat on the whole page, and he is the one in the button.
+  expect(document.querySelectorAll("svg.cat")).toHaveLength(1);
+  expect(drawings()).toHaveLength(1);
   expect(drawings()[0]).toHaveAttribute("aria-label", "Tony, looking");
   rerender(<CatScene mood="calm" title="What should run?" text="Pick one." />);
   expect(drawings()[0]).toHaveAttribute("aria-label", "Tony");

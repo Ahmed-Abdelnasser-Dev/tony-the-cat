@@ -311,6 +311,27 @@ describe("motion", () => {
     button.remove();
   });
 
+  it.each([
+    ["above it, growing from its own bottom edge", new DOMRect(8, 500, 76, 36), [], ["8px", "194px", "38px 300px"]],
+    ["above what sticks out of it", new DOMRect(8, 500, 76, 36), [470], ["8px", "164px", "38px 300px"]],
+    ["below when there is no room above", new DOMRect(100, 20, 40, 30), [], ["100px", "56px", "20px 0px"]],
+    ["beside when there is room neither way", new DOMRect(10, 200, 40, 400), [], ["56px", "200px", "0px 200px"]],
+  ])("a menu set above its button opens %s", (_, box, out, [left, top, origin]) => {
+    vi.stubGlobal("innerHeight", 768);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.tagName === "BUTTON") return box;
+      if (this.tagName === "SPAN" && this.parentElement?.tagName === "BUTTON") return new DOMRect(20, out[0], 50, 22);
+      return new DOMRect(0, 0, 240, 300);
+    });
+    const button = document.body.appendChild(document.createElement("button"));
+    for (const _top of out) button.appendChild(document.createElement("span"));
+    render(<Menu label="M" items={items} anchor={button} side="above" onClose={vi.fn()} />);
+    const { style } = screen.getByRole("menu");
+    expect([style.left, style.top, style.transformOrigin]).toEqual([left, top, origin]);
+    button.remove();
+    vi.unstubAllGlobals();
+  });
+
   it("leaves one picture of a menu closed by the pointer, and runs the item at once", async () => {
     const user = userEvent.setup();
     render(<MenuDemo items={items} />);

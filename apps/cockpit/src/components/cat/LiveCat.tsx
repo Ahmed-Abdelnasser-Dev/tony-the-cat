@@ -287,11 +287,12 @@ export function LiveCat({
     );
   };
 
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const openMenu = (e: SyntheticEvent, at: { x: number; y: number }) => {
+  // His own element, so the menu opens clear of him.
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const openMenu = (e: SyntheticEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu(at);
+    setMenu(e.currentTarget);
   };
   const name = cat === "gray" ? "Asteroid Destroyer" : "Tony";
 
@@ -306,12 +307,14 @@ export function LiveCat({
         aria-label={`Pet ${name}`}
         // The keyboard stays in the terminal he was petted from.
         onMouseDown={(e) => e.preventDefault()}
-        onClick={petHim}
-        onContextMenu={(e) => openMenu(e, { x: e.clientX, y: e.clientY })}
+        onClick={() => {
+          // The menu leaves its own button to close it.
+          setMenu(null);
+          petHim();
+        }}
+        onContextMenu={openMenu}
         onKeyDown={(e) => {
-          if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
-          const box = e.currentTarget.getBoundingClientRect();
-          openMenu(e, { x: box.x, y: box.y });
+          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) openMenu(e);
         }}
       >
         <Tony
@@ -334,6 +337,7 @@ export function LiveCat({
         <ContextMenu
           label={name}
           at={menu}
+          side="above"
           items={[
             { label: "Give a treat", onSelect: feed },
             { label: "Pet him", onSelect: petHim },

@@ -11,7 +11,7 @@ function letGo() {
 
 /** Plays what `make` builds. It gives back the node whose end is the end of the sound. */
 function sound(make: (context: AudioContext) => AudioScheduledSourceNode) {
-  if (!catSoundsOn()) return;
+  if (!catSoundsOn() || document.hidden) return;
   letGo();
   try {
     const context = new AudioContext();

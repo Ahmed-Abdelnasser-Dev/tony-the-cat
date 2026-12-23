@@ -25,7 +25,8 @@ export interface MenuProps {
   items: MenuEntry[];
   /** The button it belongs to, or a point for a right-click menu. */
   anchor: HTMLElement | { x: number; y: number };
-  side?: "below" | "below-end" | "right";
+  /** "above" clears the button and what sticks out above it; without room there it goes below or beside. */
+  side?: "below" | "below-end" | "right" | "above";
   /** Keeps the menu inside this area when it fits, so a web page beside it stays visible. */
   bounds?: Element | null;
   /** Leaves the focus where it is, so a field or terminal behind it keeps its selection. */
@@ -88,6 +89,16 @@ export function Menu({
       x = side === "right" ? a.right + MARGIN : side === "below-end" ? a.right - width : a.left;
       y = side === "right" ? a.top : a.bottom + MARGIN;
       from = { x: a.left + a.width / 2, y: a.top + a.height / 2 };
+      if (side === "above") {
+        const top = Math.min(a.top, ...Array.from(anchor.children, (c) => c.getBoundingClientRect().top));
+        if (top - MARGIN - height >= MARGIN) {
+          y = top - MARGIN - height;
+          from.y = top;
+        } else if (y + height + MARGIN > window.innerHeight) {
+          x = a.right + MARGIN;
+          y = a.top;
+        }
+      }
     }
     x = place(x, width, area.left, area.right, window.innerWidth);
     y = place(y, height, area.top, area.bottom, window.innerHeight);

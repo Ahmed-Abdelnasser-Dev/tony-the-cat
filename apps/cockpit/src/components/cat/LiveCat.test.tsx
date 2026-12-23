@@ -339,7 +339,7 @@ it("eats a treat: the fish falls, he eats and ignores clicks, then purrs", () =>
   expect(doing()).toBeNull();
 });
 
-it("then shows the mood he has now, and news waits for him to finish", () => {
+it("then shows the mood he has now: a change waits, and its hop is not made up for", () => {
   const { to } = cat("wrong");
   treat();
   wait(600);
@@ -394,4 +394,24 @@ it("finishes what the user started when the window goes to the back, and then no
   wait(5000);
   expect(doing()).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([
+  ["a right-click", () => fireEvent.contextMenu(button(), { clientX: 40, clientY: 520 })],
+  ["the menu key", () => fireEvent.keyDown(button(), { key: "ContextMenu" })],
+])("opens his menu above him and his words after %s", (_how, open) => {
+  vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this.matches(".cat-puff")) return new DOMRect(20, 470, 50, 22);
+    if (this.matches("[role=menu]")) return new DOMRect(0, 0, 240, 80);
+    return new DOMRect(8, 500, 76, 36);
+  });
+  cat("calm");
+  open();
+  const menu = () => screen.getByRole("menu");
+  expect([menu().style.left, menu().style.top]).toEqual(["8px", "414px"]);
+  click();
+  // A click on him is a click outside it.
+  expect(screen.queryByRole("menu")).toBeNull();
+  open();
+  expect([menu().style.left, menu().style.top]).toEqual(["8px", "384px"]);
 });

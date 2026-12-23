@@ -80,6 +80,14 @@ it("makes nothing when Cat sounds is off", () => {
   expect(made).toHaveLength(0);
 });
 
+it("starts nothing while the page is hidden", () => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  meow();
+  purr();
+  expect(made).toHaveLength(0);
+  vi.restoreAllMocks();
+});
+
 it("never leaves two open", () => {
   meow();
   purr();
