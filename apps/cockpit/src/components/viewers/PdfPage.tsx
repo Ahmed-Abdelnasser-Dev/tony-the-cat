@@ -111,6 +111,8 @@ export function PdfPage({
     })().catch(() => {
       if (cancelled) return;
       sheet.querySelectorAll("canvas").forEach(release);
+      // Also the one that was being drawn and never got on screen.
+      if (canvas) release(canvas);
       sheet.replaceChildren();
       setFailed(true);
     });

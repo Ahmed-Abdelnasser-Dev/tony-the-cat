@@ -214,7 +214,9 @@ export function FileExplorerView({
     () =>
       onJobEnd(({ destDir, folders, results, removed }) => {
         if (!folders.includes(currentDir)) return;
-        if (rootRef.current?.contains(document.activeElement)) refocusRef.current = true;
+        // With the keyboard on the list itself, not on a row, it stays there and nothing scrolls.
+        const held = document.activeElement;
+        if (held !== rootRef.current && rootRef.current?.contains(held)) refocusRef.current = true;
         const pasted = destDir === currentDir && results.length > 0;
         // The row with the keyboard may not be drawn once the choice moves off it. The list
         // holds the keyboard until the new listing is here.

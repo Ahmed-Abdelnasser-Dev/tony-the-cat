@@ -8,21 +8,24 @@ export interface Match {
   nth: number;
 }
 
-/** The text of every page. A page that cannot be read is empty, and `complete` is false. */
-async function readPages(doc: PDFDocumentProxy): Promise<{ pages: string[]; complete: boolean }> {
+/** The text of every page. What is read is kept; a page that cannot be read is empty. */
+async function readPages(doc: PDFDocumentProxy, kept: Map<number, string>): Promise<string[]> {
   const pages: string[] = [];
-  let complete = true;
   for (let number = 1; number <= doc.numPages; number++) {
-    try {
-      const content = await (await doc.getPage(number)).getTextContent();
-      // As the text layer has it: the items in a row, and a break where a line ends.
-      pages.push(content.items.map((i) => ("str" in i ? i.str + (i.hasEOL ? "\n" : "") : "")).join(""));
-    } catch {
-      pages.push("");
-      complete = false;
+    let text = kept.get(number);
+    if (text === undefined) {
+      try {
+        const content = await (await doc.getPage(number)).getTextContent();
+        // As the text layer has it: the items in a row, and a break where a line ends.
+        text = content.items.map((i) => ("str" in i ? i.str + (i.hasEOL ? "\n" : "") : "")).join("");
+        kept.set(number, text);
+      } catch {
+        text = "";
+      }
     }
+    pages.push(text);
   }
-  return { pages, complete };
+  return pages;
 }
 
 /** The matches of `query` in the document; `show` is called for the one to look at. */
@@ -33,7 +36,11 @@ export function usePdfFind(
   show: (match: Match) => void
 ) {
   const [result, setResult] = useState<{ matches: Match[]; at: number } | null>(null);
-  const text = useRef<{ doc: PDFDocumentProxy; read: ReturnType<typeof readPages> } | null>(null);
+  const text = useRef<{
+    doc: PDFDocumentProxy;
+    kept: Map<number, string>;
+    read: Promise<string[]> | null;
+  } | null>(null);
   const latest = useRef({ currentPage, show });
   latest.current = { currentPage, show };
   /** The search already gone to: the same one in a document read again does not move the view. */
@@ -44,10 +51,12 @@ export function usePdfFind(
     if (!query) shownQuery.current = "";
     if (!doc || !query) return;
     let cancelled = false;
-    if (text.current?.doc !== doc) text.current = { doc, read: readPages(doc) };
-    void text.current.read.then(({ pages, complete }) => {
-      // Read again at the next search, when the page may be readable.
-      if (!complete) text.current = null;
+    if (text.current?.doc !== doc) text.current = { doc, kept: new Map(), read: null };
+    const cache = text.current;
+    cache.read ??= readPages(doc, cache.kept);
+    void cache.read.then((pages) => {
+      // A page that could not be read is tried again at the next search.
+      if (cache.kept.size < doc.numPages) cache.read = null;
       if (cancelled) return;
       const matches = pages.flatMap((page, i) =>
         occurrences(page, query).map((_, nth) => ({ page: i + 1, nth }))

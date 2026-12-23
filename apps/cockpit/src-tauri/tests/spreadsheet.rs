@@ -509,13 +509,17 @@ fn an_ods_with_a_tag_no_real_file_has_is_refused() {
     let long_name = "a".repeat(1_025);
     for (what, rows) in [
         ("element name", format!("<{long_name}/>")),
-        ("tag", format!(r#"<table:table-row table:style-name="{}"/>"#, "a".repeat(256 * 1024))),
+        ("tag", format!(r#"<table:table-row table:style-name="{}"/>"#, "a".repeat(1024 * 1024))),
     ] {
         ods(&path, &rows);
         assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.", "{what}");
     }
     // The longest string Excel allows, written as an attribute with every character escaped.
     let value = "&quot;".repeat(32_767);
+    ods(&path, &format!(r#"<table:table-row><table:table-cell office:string-value="{value}"/></table:table-row>"#));
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().total_rows, 1);
+    // And one that other programs may write: several long attributes in one tag.
+    let value = "a".repeat(900 * 1024);
     ods(&path, &format!(r#"<table:table-row><table:table-cell office:string-value="{value}"/></table:table-row>"#));
     assert_eq!(read_spreadsheet(&path, None, 10).unwrap().total_rows, 1);
 }

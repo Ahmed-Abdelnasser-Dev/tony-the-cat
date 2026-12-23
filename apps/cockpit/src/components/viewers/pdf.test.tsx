@@ -15,19 +15,25 @@ const pdf = vi.hoisted(() => ({
   /** Pages that cannot be drawn, and pages whose text cannot be read. */
   undrawable: [] as number[],
   unreadable: [] as number[],
+  /** The pages whose text was asked for, and what each page was drawn on. */
+  textRead: [] as number[],
+  drawnOn: [] as [number, HTMLCanvasElement][],
 }));
 
 vi.mock("pdfjs-dist", () => {
   const getPage = (n: number) =>
     Promise.resolve({
       getViewport: ({ scale }: { scale: number }) => ({ width: pdf.width(n) * scale, height: 800 * scale, scale }),
-      render: () => ({
-        cancel() {},
-        promise: pdf.undrawable.includes(n) ? Promise.reject(new Error("bad page")) : Promise.resolve(),
-      }),
+      render: ({ canvas }: { canvas: HTMLCanvasElement }) => (
+        pdf.drawnOn.push([n, canvas]),
+        {
+          cancel() {},
+          promise: pdf.undrawable.includes(n) ? Promise.reject(new Error("bad page")) : Promise.resolve(),
+        }
+      ),
       streamTextContent: () => pdf.text(n),
       getTextContent: () =>
-        pdf.unreadable.includes(n)
+        pdf.textRead.push(n) && pdf.unreadable.includes(n)
           ? Promise.reject(new Error("bad text"))
           : Promise.resolve({ items: [{ str: pdf.text(n), hasEOL: false }] }),
       cleanup: () => pdf.cleaned.push(n),
@@ -75,7 +81,7 @@ let size: Array<PropertyDescriptor | undefined>;
 const SIZES = ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight"] as const;
 
 beforeEach(() => {
-  Object.assign(pdf, { numPages: 100, password: null, text: (n: number) => `page ${n}`, width: () => 600, params: [], destroyed: 0, cleaned: [], undrawable: [], unreadable: [] });
+  Object.assign(pdf, { numPages: 100, password: null, text: (n: number) => `page ${n}`, width: () => 600, params: [], destroyed: 0, cleaned: [], undrawable: [], unreadable: [], textRead: [], drawnOn: [] });
   vi.mocked(api.readBinaryFile).mockResolvedValue(new Uint8Array([1]));
   // jsdom lays nothing out: the scroll area is 632 x 800.
   size = SIZES.map((key) => Object.getOwnPropertyDescriptor(HTMLElement.prototype, key));
@@ -255,6 +261,9 @@ describe("PDF viewer", () => {
     expect(canvas(1)).not.toBeNull();
     expect(page(1)).not.toHaveTextContent("cannot");
     expect(field()).toBeInTheDocument();
+    // What it was to be drawn on gives its pixels back.
+    const failed = pdf.drawnOn.filter(([number]) => number === 2).map(([, canvas]) => canvas.width);
+    expect(failed).toEqual([0]);
   });
 
   it("searches the other pages when one cannot be read, and tries it again later", async () => {
@@ -267,8 +276,11 @@ describe("PDF viewer", () => {
     await userEvent.type(input, "whisker");
     expect(await screen.findByText("1 of 2")).toBeInTheDocument();
     pdf.unreadable = [];
+    pdf.textRead = [];
     await userEvent.type(input, "{Backspace}");
     expect(await screen.findByText("1 of 3")).toBeInTheDocument();
+    // The text of the others was kept.
+    expect(pdf.textRead).toEqual([2]);
   });
 
   it("draws again when the screen's pixel ratio changes", async () => {

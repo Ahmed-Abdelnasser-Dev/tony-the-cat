@@ -79,6 +79,20 @@ it("keeps corners cut off by the page's edge square", () => {
   expect(path).toContain("M312 150h188v100h-188a12 12 0 0 1 -12 -12v-76a12 12 0 0 1 12 -12z");
 });
 
+it("leaves no sliver of a card beside what lies over it", () => {
+  frame.innerHTML = '<div data-page-card></div><div role="menu"></div>';
+  const [card, menu] = frame.children as unknown as HTMLElement[];
+  card.getBoundingClientRect = () => new DOMRect(100, 146, 400, 300);
+  placePage("a", box(100, 146, 400, 300));
+  menu.getBoundingClientRect = () => new DOMRect(100, 146, 400, 300);
+  layPages();
+  const whole = frame.style.clipPath;
+  menu.getBoundingClientRect = () => new DOMRect(100.4, 146.5, 399.2, 299);
+  layPages();
+  // The menu's own outline moved; no part of the card is added for what it leaves of it.
+  expect(frame.style.clipPath.match(/z/gi)).toHaveLength(whole.match(/z/gi)!.length);
+});
+
 it("never makes a radius larger than half the box", () => {
   const path = holePath(box(0, 0, 1000, 600), [box(100, 100, 400, 300)], [{ ...box(150, 150, 200, 20), radius: 999 }]);
   expect(path.match(/a10 10 /g)).toHaveLength(4);

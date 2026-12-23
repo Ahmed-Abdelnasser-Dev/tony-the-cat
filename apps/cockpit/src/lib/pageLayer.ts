@@ -101,7 +101,8 @@ function without(a: Part, b: Box): Part[] {
     { x: a.x, y: cut.y, width: cut.x - a.x, height: cut.height },
     { x: right(cut), y: cut.y, width: right(a) - right(cut), height: cut.height },
   ]
-    .filter((part) => part.width > 0 && part.height > 0)
+    // A sliver from boxes that do not meet exactly would only show as a hairline.
+    .filter((part) => part.width > 0.5 && part.height > 0.5)
     .map((part) => ({ ...part, radius: whole.radius, whole }));
 }
 

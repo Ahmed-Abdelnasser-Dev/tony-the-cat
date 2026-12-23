@@ -319,6 +319,23 @@ describe("FileExplorerView", () => {
     expect(api.listDirEntries).toHaveBeenCalledWith("/proj", false);
   });
 
+  it("keeps the keyboard on the list, not a row, when a job ends", async () => {
+    let files = [entry("a.ts"), entry("b.ts")];
+    vi.mocked(api.listDirEntries).mockImplementation(async () => files);
+    render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+    await screen.findByRole("option", { name: /a\.ts/ });
+    const list = screen.getByRole("listbox");
+    const root = list.closest<HTMLElement>("[tabindex]")!;
+    await act(() => startJob("copy", ["/proj/a.ts"], "/proj"));
+    act(() => root.focus());
+
+    files = [...files, entry("c.ts")];
+    await act(async () => emit(ended({ results: ["/proj/c.ts"] })));
+    await screen.findByRole("option", { name: /c\.ts/ });
+
+    expect(document.activeElement).toBe(root);
+  });
+
   it("lets go of what it moved to Trash, also when a new file takes the name", async () => {
     const user = userEvent.setup();
     let files = [entry("a.ts"), entry("b.ts")];

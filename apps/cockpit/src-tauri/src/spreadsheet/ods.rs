@@ -23,7 +23,7 @@ const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 /// tag of a real file holds at most a cell's text as an attribute.
 const MAX_DEPTH: usize = 1000;
 const MAX_NAME_BYTES: usize = 1024;
-const MAX_TAG_BYTES: usize = 256 * 1024;
+const MAX_TAG_BYTES: usize = 1024 * 1024;
 
 /// Reads the sheet named `wanted`, or the first one, and the names of all of them.
 pub(super) fn read(
