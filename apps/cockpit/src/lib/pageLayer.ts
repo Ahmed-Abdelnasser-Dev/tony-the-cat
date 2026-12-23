@@ -18,14 +18,35 @@ export interface Box {
 
 export const pagesCanGoUnder = () => detectTerminalPlatform() === "linux";
 
-const pages = new Map<string, { box: Box; tab?: string }>();
+/** A load can go on for good (one slow picture), and a reload of the interface hears none. */
+const DRAWN_AFTER_MS = 2000;
+
+const pages = new Map<string, { box: Box; tab?: string; closed?: boolean }>();
 /**
- * Tabs whose page has drawn something. Before that its widget is empty, and a hole under it
- * shows the window behind, so the hole waits unless something has to lie over the page.
+ * Tabs whose page counts as drawn. Before that its widget is empty, and a hole under it shows
+ * the window behind, so the hole waits unless something has to lie over the page. A page that
+ * loaded, was once covered, or has had its time, keeps its hole, so it never blinks.
  */
 const drawn = new Set<string>();
-let watching = false;
+/** Placed tabs not yet drawn. */
+const waiting = new Map<string, ReturnType<typeof setTimeout>>();
 const tabKey = (paneId: string, tabId: string) => `${paneId} ${tabId}`;
+
+function stopWaiting(key: string) {
+  clearTimeout(waiting.get(key));
+  waiting.delete(key);
+}
+
+function hasDrawn(key: string) {
+  stopWaiting(key);
+  drawn.add(key);
+}
+
+function forget(key: string) {
+  stopWaiting(key);
+  drawn.delete(key);
+}
+
 let covered = false;
 let under = false;
 let shownPath = "";
@@ -80,6 +101,9 @@ export function holePath(frame: Box, holes: Box[], over: Box[]): string {
 function apply() {
   const frame = document.querySelector<HTMLElement>(".frame");
   if (!frame) return;
+  if (covered) {
+    for (const p of pages.values()) if (p.tab && !p.closed) hasDrawn(p.tab);
+  }
   // The hole is there whenever a drawn page is, so swapping the layers never shows what is
   // behind both.
   const holes = [...pages.values()].filter((p) => covered || !p.tab || drawn.has(p.tab)).map((p) => p.box);
@@ -101,41 +125,62 @@ function apply() {
   changes = changes.then(() => api.browserCover(wanted)).catch(() => {});
 }
 
+let hearsLoads = false;
+let hearsSleep = false;
+
 /**
  * Hears which pages have loaded, and which were put to sleep. Both happen to tabs whose Pane is
- * not on screen, so this listens once, for as long as the app runs.
+ * not on screen, so each is listened to once, for as long as the app runs.
  */
 function watch() {
-  if (watching) return;
-  watching = true;
-  void api
-    .onBrowserNavigated?.((p) => {
-      if (p.loading) return;
-      drawn.add(tabKey(p.pane_id, p.tab_id));
-      apply();
-    })
-    .catch(() => {});
-  void api.onBrowserTabSlept?.((p) => drawn.delete(tabKey(p.pane_id, p.tab_id))).catch(() => {});
+  if (!hearsLoads) {
+    hearsLoads = true;
+    void api
+      .onBrowserNavigated?.((p) => {
+        if (p.loading) return;
+        hasDrawn(tabKey(p.pane_id, p.tab_id));
+        apply();
+      })
+      .catch(() => (hearsLoads = false));
+  }
+  if (!hearsSleep) {
+    hearsSleep = true;
+    void api.onBrowserTabSlept?.((p) => forget(tabKey(p.pane_id, p.tab_id))).catch(() => (hearsSleep = false));
+  }
 }
 
 /** Where the page of this Pane shows, or null when it shows none. */
 export function placePage(paneId: string, box: Box | null, tabId?: string) {
   if (tabId !== undefined) watch();
-  if (box) pages.set(paneId, { box, tab: tabId === undefined ? undefined : tabKey(paneId, tabId) });
-  else if (!pages.delete(paneId)) return;
+  const tab = tabId === undefined ? undefined : tabKey(paneId, tabId);
+  const before = pages.get(paneId)?.tab;
+  if (before && (!box || before !== tab)) stopWaiting(before);
+  if (box) {
+    pages.set(paneId, { box, tab });
+    if (tab && !drawn.has(tab) && !waiting.has(tab)) {
+      const timer = setTimeout(() => {
+        hasDrawn(tab);
+        apply();
+      }, DRAWN_AFTER_MS);
+      waiting.set(tab, timer);
+    }
+  } else if (!pages.delete(paneId)) return;
   apply();
 }
 
 /** A closed tab has drawn nothing, should its id be used again. */
 export function forgetPage(paneId: string, tabId: string) {
-  drawn.delete(tabKey(paneId, tabId));
+  const key = tabKey(paneId, tabId);
+  const page = pages.get(paneId);
+  if (page?.tab === key) page.closed = true;
+  forget(key);
 }
 
 /** Forgets the tabs of every pane that is not in the list. */
 export function keepPages(openPaneIds: readonly string[]) {
   const open = new Set(openPaneIds);
-  for (const key of drawn) {
-    if (!open.has(key.slice(0, key.lastIndexOf(" ")))) drawn.delete(key);
+  for (const key of [...drawn, ...waiting.keys()]) {
+    if (!open.has(key.slice(0, key.lastIndexOf(" ")))) forget(key);
   }
 }
 

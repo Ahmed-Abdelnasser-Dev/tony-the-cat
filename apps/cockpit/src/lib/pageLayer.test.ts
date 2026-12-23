@@ -28,6 +28,8 @@ afterEach(() => {
   coverPages(false);
   placePage("a", null);
   placePage("b", null);
+  keepPages([]);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -95,12 +97,74 @@ it("has no hole for a page that has not loaded yet, until something covers it", 
   expect(frame.style.clipPath).toBe("");
   coverPages(true);
   expect(frame.style.clipPath).not.toBe("");
+  // Then it stays, or the page would blink each time a menu opens and closes.
   coverPages(false);
-  expect(frame.style.clipPath).toBe("");
-  loaded("a", "t1", true);
-  expect(frame.style.clipPath).toBe("");
-  loaded("a", "t1");
   expect(frame.style.clipPath).not.toBe("");
+});
+
+it("cuts the hole when the page has loaded", () => {
+  vi.useFakeTimers();
+  placePage("a", box(100, 146, 400, 300), "t3");
+  loaded("a", "t3", true);
+  expect(frame.style.clipPath).toBe("");
+  loaded("a", "t3");
+  expect(frame.style.clipPath).not.toBe("");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+// One slow picture keeps a page loading, and a reload of the interface hears no load at all.
+it("counts a page as drawn 2 s after it was first placed", () => {
+  vi.useFakeTimers();
+  placePage("a", box(100, 146, 400, 300), "t4");
+  vi.advanceTimersByTime(1500);
+  placePage("a", box(100, 146, 410, 300), "t4");
+  vi.advanceTimersByTime(499);
+  expect(frame.style.clipPath).toBe("");
+  vi.advanceTimersByTime(1);
+  expect(frame.style.clipPath).not.toBe("");
+});
+
+it("leaves no timer for a tab that stops waiting", () => {
+  vi.useFakeTimers();
+  const place = (tab: string) => placePage("a", box(100, 146, 400, 300), tab);
+  const ends: [string, () => void][] = [
+    ["closed", () => forgetPage("a", "closed")],
+    ["asleep", () => slept!({ pane_id: "a", tab_id: "asleep" })],
+    ["pane gone", () => keepPages([])],
+    ["off screen", () => placePage("a", null)],
+    ["behind another tab", () => placePage("a", box(100, 146, 400, 300))],
+  ];
+  for (const [tab, end] of ends) {
+    place(tab);
+    expect(vi.getTimerCount(), tab).toBe(1);
+    end();
+    expect(vi.getTimerCount(), tab).toBe(0);
+  }
+});
+
+it("does not count a tab closed under a menu as drawn", () => {
+  placePage("a", box(100, 146, 400, 300), "t5");
+  coverPages(true);
+  forgetPage("a", "t5");
+  coverPages(false);
+  placePage("a", null);
+  placePage("a", box(100, 146, 400, 300), "t5");
+  expect(frame.style.clipPath).toBe("");
+});
+
+it("listens again at the next placement when registering failed", async () => {
+  vi.resetModules();
+  const fresh = await import("../types");
+  const layer = await import("./pageLayer");
+  const loads = vi.spyOn(fresh.api, "onBrowserNavigated").mockRejectedValueOnce(new Error("no")).mockResolvedValue(() => {});
+  const sleeps = vi.spyOn(fresh.api, "onBrowserTabSlept").mockResolvedValue(() => {});
+  layer.placePage("a", box(100, 146, 400, 300), "t1");
+  await new Promise((r) => setTimeout(r));
+  layer.placePage("a", box(100, 146, 400, 300), "t1");
+  layer.placePage("a", box(100, 146, 400, 300), "t1");
+  expect(loads).toHaveBeenCalledTimes(2);
+  expect(sleeps).toHaveBeenCalledTimes(1);
+  layer.placePage("a", null);
 });
 
 // Its Pane may be in a project that is not on screen, so the app itself has to hear both.

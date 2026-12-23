@@ -81,6 +81,9 @@ describe("BrowserPane", () => {
   let newTabHandler: ((p: BrowserNewTabPayload) => void) | undefined;
   let findHandler: ((p: BrowserFindResultPayload) => void) | undefined;
   let sleptHandler: ((p: BrowserTabRef) => void) | undefined;
+  // The page layer listens once for the whole app, so every listener hears, not only the last.
+  const navListeners = new Set<(p: BrowserNavPayload) => void>();
+  const sleptListeners = new Set<(p: BrowserTabRef) => void>();
 
   const emptySnapshot: BrowserStateSnapshot = {
     panes: {},
@@ -97,8 +100,9 @@ describe("BrowserPane", () => {
 
     vi.mocked(api.browserGetState).mockResolvedValue(emptySnapshot);
     vi.mocked(api.onBrowserNavigated).mockImplementation(async (fn) => {
-      navHandler = fn;
-      return () => {};
+      navListeners.add(fn);
+      navHandler = (p) => navListeners.forEach((hear) => hear(p));
+      return () => void navListeners.delete(fn);
     });
     vi.mocked(api.onBrowserTabMeta).mockImplementation(async (fn) => {
       metaHandler = fn;
@@ -117,8 +121,9 @@ describe("BrowserPane", () => {
       return () => {};
     });
     vi.mocked(api.onBrowserTabSlept).mockImplementation(async (fn) => {
-      sleptHandler = fn;
-      return () => {};
+      sleptListeners.add(fn);
+      sleptHandler = (p) => sleptListeners.forEach((hear) => hear(p));
+      return () => void sleptListeners.delete(fn);
     });
 
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
