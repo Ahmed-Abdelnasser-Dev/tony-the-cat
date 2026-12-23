@@ -194,10 +194,28 @@ describe("leaveCopy", () => {
     start();
     const el = document.body.appendChild(document.createElement("div"));
     el.innerHTML = `<input type="radio" name="n" checked>`;
-    const other = document.body.appendChild(el.firstElementChild!.cloneNode() as HTMLInputElement);
-    el.innerHTML = `<input type="radio" name="n">`;
     leaveCopy(el, "gone");
-    expect(other.checked).toBe(true);
+    expect(el.querySelector("input")!.checked).toBe(true);
+  });
+
+  it("keeps the ids inside an svg, so that its clips and masks still work", () => {
+    start();
+    const el = document.body.appendChild(document.createElement("div"));
+    el.innerHTML = `<span id="out"></span><svg id="pic"><clipPath id="clip"></clipPath><g><mask id="mask"></mask></g></svg>`;
+    leaveCopy(el, "gone");
+    expect([...copy()!.querySelectorAll("[id]")].map((n) => n.id)).toEqual(["clip", "mask"]);
+  });
+
+  it("is scrolled as the original, the box itself and what is in it", () => {
+    start();
+    const el = document.body.appendChild(document.createElement("div"));
+    el.innerHTML = `<div></div>`;
+    el.scrollTop = 40;
+    el.scrollLeft = 5;
+    el.firstElementChild!.scrollTop = 7;
+    leaveCopy(el, "gone");
+    const made = copy()!;
+    expect([made.scrollTop, made.scrollLeft, made.firstElementChild!.scrollTop]).toEqual([40, 5, 7]);
   });
 
   it("is gone after 120 ms", () => {

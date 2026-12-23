@@ -9,7 +9,7 @@ const LEAVE_MS = 120;
  * What would make a copy count as the real thing: a menu, a dialog, a pane.
  * Styles that go by role match `data-role` on a copy.
  */
-const IDENTITY = ["id", "aria-modal", "data-cockpit-overlay", "data-pane-id", "data-terminal-pane"];
+const IDENTITY = ["aria-modal", "data-cockpit-overlay", "data-pane-id", "data-terminal-pane"];
 const FIELDS = "input, textarea, select";
 
 const listeners = new Set<() => void>();
@@ -76,6 +76,8 @@ function strip(el: Element) {
     el.removeAttribute("role");
   }
   for (const name of IDENTITY) el.removeAttribute(name);
+  // Inside a drawing, ids are what its clips and masks point to, and the original is about to go.
+  if (!el.parentElement?.closest("svg")) el.removeAttribute("id");
   // A copied radio button would take the choice from one still on the page.
   if (el.matches("input")) el.removeAttribute("name");
 }
@@ -90,8 +92,8 @@ function keepValues(from: Element, to: Element) {
 
 /** Scroll positions can only be set on a copy that is in the page. */
 function keepScroll(from: Element, to: Element) {
-  const copies = to.querySelectorAll("*");
-  from.querySelectorAll("*").forEach((el, i) => {
+  const copies = [to, ...to.querySelectorAll("*")];
+  [from, ...from.querySelectorAll("*")].forEach((el, i) => {
     if (el.scrollTop) copies[i].scrollTop = el.scrollTop;
     if (el.scrollLeft) copies[i].scrollLeft = el.scrollLeft;
   });
