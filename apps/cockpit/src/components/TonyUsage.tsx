@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Box, ChevronDown, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Box, ChevronDown, ChevronRight, Cpu, FolderKanban, MemoryStick, Monitor } from "lucide-react";
 import {
   api,
   type BootstrapSnapshot,
@@ -10,7 +10,7 @@ import {
 } from "../types";
 import { setTelemetry, useTelemetry } from "../lib/telemetryStore";
 import { BlockerList } from "./dialogs/Questions";
-import { Button, Dialog, Meter, Switch } from "./ui";
+import { Button, Dialog, SemiCircleGauge, Switch } from "./ui";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -25,24 +25,33 @@ export function formatBytes(n: number): string {
 export function PcStrip({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
   if (!telemetry) return <p className="pane-heading">Measuring this computer...</p>;
   const { cpu_percent: cpu, ram_used_bytes: used, ram_total_bytes: total, gpu } = telemetry;
-  const graphics = gpu.status === "available" ? gpu.util_percent : null;
-  // Only what is measured: without a readable graphics card there is no number for it.
-  const parts: [name: string, value: string, percent: number | null][] = [
-    ["Processor", cpu === null ? "..." : `${cpu.toFixed(0)}%`, cpu],
-    ["Memory", `${(used / GIB).toFixed(1)} of ${(total / GIB).toFixed(1)} GB`, total > 0 ? (used / total) * 100 : null],
-  ];
-  if (graphics !== null) parts.push(["Graphics", `${graphics.toFixed(0)}%`, graphics]);
+  const ramPercent = total > 0 ? (used / total) * 100 : null;
+  const gpuAvailable = gpu.status === "available";
+  const gpuPercent = gpuAvailable ? gpu.util_percent : null;
+
   return (
     <div role="group" aria-label="Whole PC usage" className="pc-strip">
-      {parts.map(([name, value, percent]) => (
-        <div key={name}>
-          <div className="pc-strip-text">
-            <span>{name}</span>
-            <b>{value}</b>
-          </div>
-          <Meter label={name} value={percent ?? 0} />
-        </div>
-      ))}
+      <SemiCircleGauge
+        label="Processor"
+        value={cpu}
+        displayValue={cpu === null ? "..." : `${cpu.toFixed(0)}%`}
+        icon={<Cpu size={14} />}
+      />
+      <SemiCircleGauge
+        label="Memory"
+        value={ramPercent}
+        displayValue={ramPercent === null ? "..." : `${Math.round(ramPercent)}%`}
+        sublabel={`${(used / GIB).toFixed(1)} / ${(total / GIB).toFixed(1)} GB`}
+        icon={<MemoryStick size={14} />}
+      />
+      <SemiCircleGauge
+        label="Graphics"
+        value={gpuPercent}
+        displayValue={gpuPercent === null ? "N/A" : `${gpuPercent.toFixed(0)}%`}
+        sublabel={gpuAvailable && gpu.name ? gpu.name : undefined}
+        icon={<Monitor size={14} />}
+        unavailable={!gpuAvailable}
+      />
     </div>
   );
 }
@@ -82,7 +91,7 @@ export function ContainerList({ telemetry }: { telemetry: TelemetrySnapshot | nu
           <div key={c.id} className="pane-row" title={`${c.image}, ${c.status}`}>
             <Box size={16} aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">{c.name}</span>
-            <span className="pane-faint">
+            <span className="usage-pill" data-state={running ? "running" : "stopped"}>
               {busy ? (running ? "Stopping..." : "Starting...") : running ? "Running" : "Stopped"}
             </span>
             <Button small disabled={busy} aria-label={`${running ? "Stop" : "Start"} ${c.name}`} onClick={() => void toggle(c.id, running)}>
@@ -96,8 +105,23 @@ export function ContainerList({ telemetry }: { telemetry: TelemetrySnapshot | nu
 }
 
 /** A name that opens what is inside it, or only a name when there is nothing. */
-function Name({ name, open, onToggle }: { name: string; open: boolean; onToggle: (() => void) | null }) {
-  const text = <span className="truncate">{name}</span>;
+function Name({
+  name,
+  open,
+  icon,
+  onToggle,
+}: {
+  name: string;
+  open: boolean;
+  icon?: ReactNode;
+  onToggle: (() => void) | null;
+}) {
+  const text = (
+    <>
+      {icon}
+      <span className="truncate">{name}</span>
+    </>
+  );
   if (!onToggle) return <span className="usage-name pl-8">{text}</span>;
   return (
     <button type="button" aria-expanded={open} onClick={onToggle} className="usage-name">
@@ -107,20 +131,44 @@ function Name({ name, open, onToggle }: { name: string; open: boolean; onToggle:
   );
 }
 
+function MemoryCell({ bytes, totalBytes }: { bytes: number; totalBytes: number }) {
+  const share = totalBytes > 0 && bytes > 0 ? Math.min(100, Math.max(2, Math.round((bytes / totalBytes) * 100))) : 0;
+  return (
+    <span className="usage-mem">
+      {share > 0 && (
+        <span className="usage-bar" aria-hidden="true">
+          <span className="usage-bar-fill" style={{ width: `${share}%` }} />
+        </span>
+      )}
+      <span className="usage-size">{bytes > 0 ? formatBytes(bytes) : ""}</span>
+    </span>
+  );
+}
+
 function DockerSection({ telemetry }: { telemetry: TelemetrySnapshot | null }) {
   const [open, setOpen] = useState(false);
   if (!telemetry) return null;
   const { docker } = telemetry;
   const name = docker.status === "off" ? "Docker is not running" : `Docker containers, ${docker.running_count} running`;
   return (
-    <div className="mt-3">
-      <Name name={name} open={open} onToggle={docker.status === "off" ? null : () => setOpen((v) => !v)} />
+    <section className="usage-card" aria-label="Docker containers">
+      <div className="usage-row">
+        <Name
+          name={name}
+          open={open}
+          icon={<Box size={15} aria-hidden="true" />}
+          onToggle={docker.status === "off" ? null : () => setOpen((v) => !v)}
+        />
+        <span className="usage-pill" data-state={docker.status === "off" ? "stopped" : docker.running_count > 0 ? "running" : "stopped"}>
+          {docker.status === "off" ? "Off" : `${docker.running_count} / ${docker.total_count}`}
+        </span>
+      </div>
       {open && (
         <div className="usage-inside">
           <ContainerList telemetry={telemetry} />
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -144,7 +192,7 @@ function Processes({ of }: { of: TonyUsage["app_core"] }) {
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
-function PaneRow({ pane }: { pane: PaneUsage }) {
+function PaneRow({ pane, totalBytes }: { pane: PaneUsage; totalBytes: number }) {
   const [open, setOpen] = useState(false);
   const tabs = pane.tabs_live + pane.tabs_asleep;
   return (
@@ -161,8 +209,10 @@ function PaneRow({ pane }: { pane: PaneUsage }) {
             {pane.tabs_asleep > 0 && `, ${pane.tabs_asleep} asleep`}
           </span>
         )}
-        <span className="usage-state">{capital(pane.state)}</span>
-        <span className="usage-size">{pane.bytes > 0 && formatBytes(pane.bytes)}</span>
+        <span className="usage-pill" data-state={pane.state === "asleep" ? "asleep" : "awake"}>
+          {capital(pane.state)}
+        </span>
+        <MemoryCell bytes={pane.bytes} totalBytes={totalBytes} />
         <span className="usage-keep" />
         <span className="usage-act" />
       </div>
@@ -300,22 +350,35 @@ export function TonyUsageModal({
       )}
       {!usage && <p className="pane-heading">Measuring Tony...</p>}
       {usage && (
-        <>
+        <section className="usage-card" aria-label="Projects">
+          <div className="usage-card-head">
+            <h3 className="usage-card-title">
+              <FolderKanban size={15} aria-hidden="true" />
+              <span>Projects</span>
+            </h3>
+            <span className="usage-pill usage-total-pill">
+              <span>Total</span>
+              <b>{formatBytes(usage.total_bytes)}</b>
+            </span>
+          </div>
           <div aria-hidden="true" className="usage-row usage-head">
-            <span className="flex-1 pl-2">Projects</span>
-            <span className="usage-size">Memory</span>
+            <span className="flex-1 pl-2">Workspace</span>
+            <span className="usage-mem">Memory</span>
             <span className="usage-keep">Keep awake</span>
             <span className="usage-act" />
           </div>
           <ul>
             {projects.map((ws) => {
               const open = expanded.has(ws.id);
+              const stateKey = ws.asleep ? "asleep" : ws.active ? "open" : "awake";
               return (
                 <li key={ws.id}>
                   <div className="usage-row">
                     <Name name={ws.name} open={open} onToggle={() => toggle(ws.id)} />
-                    <span className="usage-state">{ws.asleep ? "Asleep" : ws.active ? "Open" : "Awake"}</span>
-                    <span className="usage-size">{ws.asleep ? "" : formatBytes(ws.bytes)}</span>
+                    <span className="usage-pill" data-state={stateKey}>
+                      {ws.asleep ? "Asleep" : ws.active ? "Open" : "Awake"}
+                    </span>
+                    <MemoryCell bytes={ws.asleep ? 0 : ws.bytes} totalBytes={usage.total_bytes} />
                     <span className="usage-keep">
                       <Switch
                         label={`Keep awake ${ws.name}`}
@@ -367,7 +430,7 @@ export function TonyUsageModal({
                     <ul className="usage-inside">
                       {ws.panes.length === 0 && <li className="pane-heading">No sessions.</li>}
                       {ws.panes.map((p) => (
-                        <PaneRow key={p.id} pane={p} />
+                        <PaneRow key={p.id} pane={p} totalBytes={usage.total_bytes} />
                       ))}
                     </ul>
                   )}
@@ -375,27 +438,22 @@ export function TonyUsageModal({
               );
             })}
           </ul>
-          <div className="usage-row">
+          <div className="usage-row usage-core">
             <Name
               name="Tony itself"
               open={expanded.has(TONY)}
+              icon={<Cpu size={14} aria-hidden="true" />}
               onToggle={usage.app_core.length > 0 ? () => toggle(TONY) : null}
             />
-            <span className="usage-size">{formatBytes(usage.app_core_bytes)}</span>
+            <MemoryCell bytes={usage.app_core_bytes} totalBytes={usage.total_bytes} />
             <span className="usage-keep" />
             <span className="usage-act" />
           </div>
           {expanded.has(TONY) && <Processes of={usage.app_core} />}
-          <div className="usage-row usage-total">
-            <span className="flex-1 pl-2">Total</span>
-            <span className="usage-size">{formatBytes(usage.total_bytes)}</span>
-            <span className="usage-keep" />
-            <span className="usage-act" />
-          </div>
           {usage.saved_bytes > 0 && (
-            <p className="dialog-note pl-2">Sleeping projects save {formatBytes(usage.saved_bytes)}</p>
+            <p className="dialog-note usage-saved">Sleeping projects save {formatBytes(usage.saved_bytes)}</p>
           )}
-        </>
+        </section>
       )}
     </Dialog>
   );

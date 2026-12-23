@@ -143,6 +143,26 @@ describe("TonyUsageModal", () => {
     expect(api.getTonyUsage).toHaveBeenCalledWith(true);
   });
 
+  it("renders 3 semi-circle gauges and structured Projects and Docker cards", async () => {
+    renderModal();
+    const dialog = await screen.findByRole("dialog", { name: "Usage" });
+    await screen.findByText("Mea Cuisine");
+
+    const meters = within(dialog).getAllByRole("meter");
+    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Processor",
+      "Memory",
+      "Graphics",
+    ]);
+    expect(meters[0]).toHaveAttribute("aria-valuenow", "23");
+    expect(meters[2]).toHaveAttribute("aria-valuenow", "12");
+
+    expect(dialog.querySelectorAll(".usage-card").length).toBeGreaterThanOrEqual(2);
+    expect(within(dialog).getByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Docker containers/)).toBeInTheDocument();
+    expect(dialog.querySelectorAll(".usage-pill").length).toBeGreaterThanOrEqual(3);
+  });
+
   it("sleep with blockers asks for confirmation then forces", async () => {
     const user = userEvent.setup();
     vi.mocked(api.makeWorkspaceIdle)

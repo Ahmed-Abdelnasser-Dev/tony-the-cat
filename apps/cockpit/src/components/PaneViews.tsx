@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Folder, RefreshCw } from "lucide-react";
+import { Activity, ArrowUp, FileText, Folder, RefreshCw } from "lucide-react";
 import { writeClipboardText } from "../lib/clipboard";
 import { basename, isRoot, parentDir, relativePath } from "../lib/paths";
 import {
@@ -9,14 +9,12 @@ import {
   type DraftLoad,
   type LineEnding,
   type TextFile,
-  type TonyUsage,
 } from "../types";
 import { useTelemetry } from "../lib/telemetryStore";
 import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { tell } from "../lib/news";
-import { ContainerList, formatBytes, PcStrip } from "./TonyUsage";
+import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
-import { PaneKindIcon } from "./PaneKindIcon";
 import { Button, IconButton } from "./ui";
 
 function formatSize(bytes: number): string {
@@ -515,25 +513,19 @@ export function TextEditorView({
   );
 }
 
-const SYSTEM_POLL_MS = 3000;
-
 export function SystemView({
-  workspaceId,
-  panes = [],
   focused = false,
   focusRequestSeq = 0,
   onOpenUsage,
 }: {
-  workspaceId: string;
-  /** The sessions of the project, for their icons. */
+  workspaceId?: string;
+  /** The sessions of the project, kept for call-site compatibility. */
   panes?: DesktopPane[];
   focused?: boolean;
   focusRequestSeq?: number;
   onOpenUsage: () => void;
 }) {
   const telemetry = useTelemetry(true);
-  const [usage, setUsage] = useState<TonyUsage | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -541,67 +533,18 @@ export function SystemView({
     rootRef.current?.focus();
   }, [focused, focusRequestSeq]);
 
-  // Chained timeout (never overlapping requests); `cancelled` drops late responses.
-  useEffect(() => {
-    const run = { cancelled: false };
-    let timer: number | undefined;
-    const tick = async (refresh: boolean) => {
-      try {
-        const next = await api.getTonyUsage(refresh);
-        if (!run.cancelled) {
-          setUsage(next);
-          setError(null);
-        }
-      } catch (e) {
-        if (!run.cancelled) setError(String(e));
-      }
-      if (!run.cancelled) timer = window.setTimeout(() => void tick(false), SYSTEM_POLL_MS);
-    };
-    void tick(true);
-    return () => {
-      run.cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [workspaceId]);
-
-  const mine = usage?.workspaces.find((w) => w.id === workspaceId)?.panes ?? [];
-
   return (
     <div ref={rootRef} tabIndex={-1} className="system-pane">
-      <PcStrip telemetry={telemetry} />
-      {error && (
-        <div role="alert" className="pane-strip" data-bad="true">
-          {error}
-        </div>
-      )}
-      <section aria-label="This project">
-        <p className="pane-heading">This project</p>
-        {usage ? (
-          mine.map((session) => {
-            const pane = panes.find((p) => p.id === session.id);
-            return (
-              <div key={session.id} className="pane-row">
-                {pane && <PaneKindIcon kind={pane.kind} />}
-                <span className="min-w-0 flex-1 truncate">{session.title}</span>
-                {(session.state === "asleep" || session.bytes > 0) && (
-                  <span className="pane-faint">{session.state === "asleep" ? "Asleep" : formatBytes(session.bytes)}</span>
-                )}
-              </div>
-            );
-          })
-        ) : (
-          <p className="pane-heading">Measuring...</p>
-        )}
-      </section>
-      <section aria-label="Docker containers">
-        <p className="pane-heading">Docker containers</p>
-        <ContainerList telemetry={telemetry} />
-      </section>
-      <div>
+      <div className="system-pane-head">
+        <span className="system-pane-title">
+          <Activity size={15} aria-hidden="true" />
+          <span>System</span>
+        </span>
         <Button small onClick={onOpenUsage}>
-          Open Tony usage
+          Full monitor
         </Button>
       </div>
+      <PcStrip telemetry={telemetry} />
     </div>
   );
 }

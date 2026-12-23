@@ -362,74 +362,66 @@ describe("PaneViews", () => {
     expect(screen.getByText("Changes saved")).toBeInTheDocument();
   });
 
-  it("system pane shows only its workspace", async () => {
+  it("compact system pane renders 3 semi-circle gauges, N/A for unavailable GPU, and Full monitor button without Docker or project lists", async () => {
     const onOpenUsage = vi.fn();
-    const mk = (id: string, name: string, paneTitle: string) => ({
-      id,
-      name,
-      active: id === "ws-1",
-      asleep: false,
-      keep_awake: false,
-      bytes: 100 * 1024 * 1024,
-      panes: [
-        {
-          id: `${id}-p`,
-          title: paneTitle,
-          kind: "terminal",
-          state: "idle",
-          bytes: 100 * 1024 * 1024,
-          processes: [],
-          tabs_live: 0,
-          tabs_asleep: 0,
-        },
-        { id: `${id}-f`, title: `${name.toLowerCase()}-files`, kind: "files", state: "live", bytes: 0, processes: [], tabs_live: 0, tabs_asleep: 0 },
-      ],
-    });
-    vi.mocked(api.getTonyUsage).mockResolvedValue({
-      total_bytes: 0,
-      saved_bytes: 0,
-      app_core_bytes: 0,
-      app_core: [],
-      sampled_ms_ago: 0,
-      workspaces: [mk("ws-1", "Alpha", "alpha-shell"), mk("ws-2", "Bravo", "bravo-shell")],
-    } as never);
+    vi.mocked(api.getTonyUsage).mockClear();
+    const container = { id: "c1", name: "shop-db", image: "postgres", status: "Up", state: "running", ports: "" };
     const telemetry: TelemetrySnapshot = {
-      cpu_percent: 10,
-      ram_used_bytes: 1024 * 1024 * 1024,
-      ram_total_bytes: 2 * 1024 * 1024 * 1024,
+      cpu_percent: 34,
+      ram_used_bytes: 16 * 1024 * 1024 * 1024,
+      ram_total_bytes: 32 * 1024 * 1024 * 1024,
       gpu: { status: "unavailable" },
+      net_rx_bytes_per_sec: 0,
+      net_tx_bytes_per_sec: 0,
+      docker: { status: "running", running_count: 1, total_count: 1, containers: [container] },
+      top_processes: [],
+    };
+    vi.spyOn(api, "getTelemetry").mockResolvedValue(telemetry);
+
+    render(<SystemView workspaceId="ws-2" onOpenUsage={onOpenUsage} />);
+
+    expect(await screen.findByLabelText("Whole PC usage")).toBeInTheDocument();
+    const meters = screen.getAllByRole("meter");
+    expect(meters.map((m) => m.getAttribute("aria-label"))).toEqual([
+      "Processor",
+      "Memory",
+      "Graphics",
+    ]);
+    expect(meters[0]).toHaveAttribute("aria-valuenow", "34");
+    expect(meters[1]).toHaveAttribute("aria-valuenow", "50");
+    expect(meters[2]).toHaveAttribute("data-unavailable", "true");
+    expect(meters[2]).toHaveTextContent("N/A");
+
+    // Compact pane omits bulky Docker container and project session lists and skips getTonyUsage polling.
+    expect(screen.queryByText("Docker containers")).not.toBeInTheDocument();
+    expect(screen.queryByText("shop-db")).not.toBeInTheDocument();
+    expect(screen.queryByText("This project")).not.toBeInTheDocument();
+    expect(api.getTonyUsage).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Full monitor" }));
+    expect(onOpenUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("compact system pane renders available GPU utilization", async () => {
+    const telemetry: TelemetrySnapshot = {
+      cpu_percent: 92,
+      ram_used_bytes: 8 * 1024 * 1024 * 1024,
+      ram_total_bytes: 32 * 1024 * 1024 * 1024,
+      gpu: { status: "available", name: "RTX 4090", util_percent: 48, vram_used_mb: 2048, vram_total_mb: 24576 },
       net_rx_bytes_per_sec: 0,
       net_tx_bytes_per_sec: 0,
       docker: { status: "off" },
       top_processes: [],
     };
     vi.spyOn(api, "getTelemetry").mockResolvedValue(telemetry);
-    render(<SystemView workspaceId="ws-2" onOpenUsage={onOpenUsage} />);
-    expect(await screen.findByLabelText("Whole PC usage")).toBeInTheDocument();
-    expect(await screen.findByText("bravo-shell")).toBeInTheDocument();
-    expect(screen.queryByText("alpha-shell")).not.toBeInTheDocument();
-    // Files live in the app itself and have no memory of their own.
-    expect(screen.getByText("bravo-files").parentElement).toHaveTextContent(/^bravo-files$/);
-    // Only what is measured: no graphics card here, so no number for it.
-    expect(screen.getAllByRole("meter").map((m) => m.getAttribute("aria-label"))).toEqual(["Processor", "Memory"]);
-    await userEvent.click(screen.getByRole("button", { name: "Open Tony usage" }));
-    expect(onOpenUsage).toHaveBeenCalledTimes(1);
-  });
 
-  it("the system pane starts and stops containers", async () => {
-    const container = { id: "c1", name: "shop-db", image: "postgres", status: "Up", state: "running", ports: "" };
-    const at = (state: string) =>
-      ({
-        cpu_percent: 1, ram_used_bytes: 1, ram_total_bytes: 2, gpu: { status: "unavailable" },
-        net_rx_bytes_per_sec: 0, net_tx_bytes_per_sec: 0, top_processes: [],
-        docker: { status: "available", running_count: 1, containers: [{ ...container, state }] },
-      }) as unknown as TelemetrySnapshot;
-    vi.spyOn(api, "getTelemetry").mockResolvedValue(at("running"));
-    const stop = vi.spyOn(api, "stopContainer").mockResolvedValue(at("exited"));
     render(<SystemView workspaceId="ws-2" onOpenUsage={() => {}} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Stop shop-db" }));
-    expect(stop).toHaveBeenCalledWith("c1");
-    expect(await screen.findByRole("button", { name: "Start shop-db" })).toBeInTheDocument();
+
+    const gpuMeter = await screen.findByRole("meter", { name: "Graphics" });
+    expect(gpuMeter).toHaveAttribute("aria-valuenow", "48");
+    expect(gpuMeter).not.toHaveAttribute("data-unavailable", "true");
+    expect(gpuMeter).toHaveTextContent("48%");
+    expect(screen.getByRole("meter", { name: "Processor" })).toHaveAttribute("data-high", "true");
   });
 
   it("the path starts at the project, and is whole outside of it", async () => {

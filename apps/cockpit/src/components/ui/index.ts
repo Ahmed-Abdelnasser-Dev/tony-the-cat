@@ -4,6 +4,7 @@ export { Field } from "./Field";
 export { IconButton } from "./IconButton";
 export { Menu, type MenuEntry, type MenuItem } from "./Menu";
 export { Meter } from "./Meter";
+export { SemiCircleGauge, type SemiCircleGaugeProps } from "./SemiCircleGauge";
 export { Segmented } from "./Segmented";
 export { markName, StatusMark, type SessionMark } from "./StatusMark";
 export { Switch } from "./Switch";
