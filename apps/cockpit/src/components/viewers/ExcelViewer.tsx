@@ -79,7 +79,8 @@ function Workbook({ filePath }: { filePath: string }) {
         )}
         <span className="pane-faint viewer-meta">
           {sheet && !sheet.error && !failure
-            ? tableSize(body.length, Math.max(0, sheet.total_rows - 1), sheet.total_columns)
+            ? tableSize(body.length, Math.max(0, sheet.total_rows - 1), sheet.total_columns) +
+              (sheet.text_cut ? ", some long text is cut" : "")
             : ""}
         </span>
         <WrapButton on={wrap} onToggle={() => setWrap(!wrap)} />

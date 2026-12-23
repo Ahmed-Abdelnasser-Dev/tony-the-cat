@@ -105,6 +105,8 @@ export interface SpreadsheetData {
   total_columns: number;
   /** Why this sheet has no rows. */
   error: string | null;
+  /** Some cells were cut to keep the sheet small. */
+  text_cut: boolean;
 }
 
 export interface ContainerSummary {

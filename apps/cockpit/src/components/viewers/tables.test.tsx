@@ -172,6 +172,7 @@ const sheet = (name: string, extra: Partial<SpreadsheetData> = {}): SpreadsheetD
   total_rows: 3,
   total_columns: 1,
   error: null,
+  text_cut: false,
   ...extra,
 });
 
@@ -266,6 +267,12 @@ describe("spreadsheet table", () => {
     await waitFor(() =>
       expect(screen.getByText("Showing first 2 of 9,000 rows, showing first 200 of 240 columns")).toBeInTheDocument()
     );
+  });
+
+  it("says when long text was cut to keep the sheet small", async () => {
+    vi.mocked(api.readSpreadsheet).mockResolvedValue(sheet("One", { text_cut: true }));
+    render(<ExcelViewer filePath="/f/b.xlsx" />);
+    expect(await screen.findByText("2 rows, some long text is cut")).toBeInTheDocument();
   });
 
   it("offers the default app for a file that is too large", async () => {

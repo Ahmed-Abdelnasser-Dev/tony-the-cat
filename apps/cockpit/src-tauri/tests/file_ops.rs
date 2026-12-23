@@ -446,18 +446,25 @@ fn ods_sheets(path: &std::path::Path, sheets: &[&str]) {
     zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
     zip.start_file("META-INF/manifest.xml", stored).unwrap();
     zip.write_all(b"<manifest:manifest/>").unwrap();
-    zip.start_file("content.xml", stored).unwrap();
     let tables: String = sheets
         .iter()
         .enumerate()
         .map(|(i, rows)| format!(r#"<table:table table:name="{}">{rows}</table:table>"#, "S".repeat(i + 1)))
         .collect();
+    ods_content(&mut zip, &tables);
+    zip.finish().unwrap();
+}
+
+/// The `content.xml` of an `.ods` holding these tables.
+fn ods_content(zip: &mut zip::ZipWriter<fs::File>, tables: &str) {
+    use std::io::Write as _;
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("content.xml", stored).unwrap();
     write!(
         zip,
         "<office:document-content><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"
     )
     .unwrap();
-    zip.finish().unwrap();
 }
 
 const ODS_CELL: &str = r#"<table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell>"#;
@@ -483,51 +490,192 @@ fn huge_row(rows: &str, cell: &str) -> String {
 }
 
 #[test]
-fn an_ods_that_would_unfold_to_millions_of_cells_is_refused() {
+fn an_ods_that_unfolds_to_millions_of_cells_gives_a_small_answer() {
     let dir = tempdir().unwrap();
+    let path = dir.path().join("bomb.ods");
     let number = r#"office:value-type="float" office:value="1""#;
-    let apart = format!(
-        r#"<table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="100000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="89"/>{ODS_CELL}</table:table-row>"#
-    );
-    // calamine stops a text cell at the first end of a cell, so it reads the second cell here.
-    let nested = r#"<table:table-row table:number-rows-repeated="20000"><table:table-cell office:value-type="string"><table:table-cell></table:table-cell><table:table-cell office:value="1" table:number-columns-repeated="1000"/></table:table-row>"#;
-    let cases: Vec<(&str, Vec<String>)> = vec![
-        ("apart", vec![apart]),
-        ("repeated", vec![huge_row("20000", number)]),
-        ("no-value-type", vec![huge_row("20000", r#"office:value="1""#)]),
-        ("string-value", vec![huge_row("20000", r#"office:string-value="a""#)]),
-        ("date-value", vec![huge_row("20000", r#"office:date-value="2026-01-01""#)]),
-        ("time-value", vec![huge_row("20000", r#"office:time-value="PT1H""#)]),
-        ("boolean-value", vec![huge_row("20000", r#"office:boolean-value="true""#)]),
-        ("formula", vec![huge_row("20000", r#"table:formula="of:=1""#)]),
-        ("escaped-repeat", vec![huge_row("&#50;0000", number)]),
-        ("nested-cell", vec![nested.to_string()]),
-        // Each sheet is under the limit; calamine holds them all.
-        ("two-sheets", vec![huge_row("3000", number), huge_row("3000", number)]),
+    let long = "x".repeat(32_000);
+    let far = r#"<table:table-cell table:number-columns-repeated="89"/>"#;
+    let empty_rows = r#"<table:table-row table:number-rows-repeated="100000"><table:table-cell/></table:table-row>"#;
+    // Name, sheets, and the total rows and columns of the first.
+    let mut cases: Vec<(&str, Vec<String>, (usize, usize))> = vec![
+        ("apart", vec![format!("<table:table-row>{ODS_CELL}</table:table-row>{empty_rows}<table:table-row>{far}{ODS_CELL}</table:table-row>")], (100_002, 90)),
+        ("repeated", vec![huge_row("20000", number)], (20_000, 1_000)),
+        ("no-value-type", vec![huge_row("20000", r#"office:value="1""#)], (20_000, 1_000)),
+        ("string-value", vec![huge_row("20000", r#"office:string-value="a""#)], (20_000, 1_000)),
+        ("boolean-value", vec![huge_row("20000", r#"office:boolean-value="true""#)], (20_000, 1_000)),
+        ("escaped-repeat", vec![huge_row("&#50;0000", number)], (20_000, 1_000)),
+        ("two-sheets", vec![huge_row("3000", number), huge_row("3000", number)], (3_000, 1_000)),
+        ("past-the-sheet", vec![huge_row("99999999999", number).replace("\"1000\"", "\"99999999999\"")], (1_048_576, 16_384)),
+        // Runs of empty cells with another cell after them: nothing, or cells far from the first.
+        ("empty-runs", vec![r#"<table:table-row><table:table-cell table:number-columns-repeated="16384"/><table:table-cell/></table:table-row>"#.repeat(2_000)], (0, 0)),
+        ("empty-runs-then-value", vec![format!(r#"<table:table-row><table:table-cell table:number-columns-repeated="16000"/><table:table-cell {number}/></table:table-row>"#).repeat(2_000)], (2_000, 1)),
+        ("text-repeated", vec![format!(r#"<table:table-row table:number-rows-repeated="2000"><table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p>{long}</text:p></table:table-cell></table:table-row>"#)], (2_000, 200)),
+        ("spaces-repeated", vec![r#"<table:table-row table:number-rows-repeated="2000"><table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p><text:s text:c="32000"/></text:p></table:table-cell></table:table-row>"#.to_string()], (2_000, 200)),
     ];
-    for (name, sheets) in cases {
-        let path = dir.path().join(format!("{name}.ods"));
+    // Each row starts further left, so the columns that are shown keep moving.
+    let stairs: String = (0..3_000)
+        .map(|i| format!(r#"<table:table-row><table:table-cell table:number-columns-repeated="{}"/><table:table-cell {number} table:number-columns-repeated="200"/></table:table-row>"#, 15_000 - i * 5))
+        .collect();
+    cases.push(("stairs", vec![stairs], (3_000, 15_195)));
+    for (name, sheets, totals) in cases {
         ods_sheets(&path, &sheets.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.", "{name}");
+        let data = read_spreadsheet(&path, None, 2_001).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((data.total_rows, data.total_columns), totals, "{name}");
+        assert!(data.rows.len() <= 2_001 && data.rows.iter().all(|row| row.len() <= 200), "{name}");
+        let bytes: usize = data.rows.iter().flatten().map(String::len).sum();
+        assert!(bytes < 80 * 1024 * 1024, "{name}: {bytes}");
     }
-    let path = dir.path().join("unreadable-repeat.ods");
-    ods(&path, &huge_row("many", number));
-    assert!(read_spreadsheet(&path, None, 10).is_err());
+
+    let text_cell = |inner: &str| format!(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{inner}</text:p></table:table-cell></table:table-row>"#);
+    for (name, rows, message) in [
+        ("unreadable-repeat", huge_row("many", number), "This workbook could not be read."),
+        ("one-huge-text", text_cell(&"x".repeat(20 * 1024 * 1024)), "This workbook is too large to preview."),
+        ("deeply-nested", text_cell(&"<text:span>".repeat(100_000)), "This workbook is too large to preview."),
+        ("cut-short", r#"<table:table-row><table:table-cell office:value-type="string"><text:p>x"#.to_string(), "This workbook could not be read."),
+    ] {
+        ods(&path, &rows);
+        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), message, "{name}");
+    }
+}
+
+/// What calamine, which read `.ods` files before, makes of one sheet.
+fn calamine_rows(path: &std::path::Path, sheet: &str) -> Vec<Vec<String>> {
+    use calamine::Reader as _;
+    let mut book: calamine::Ods<_> = calamine::open_workbook(path).unwrap();
+    let range = book.worksheet_range(sheet).unwrap();
+    range.rows().map(|row| row.iter().map(cell_text).collect()).collect()
+}
+
+/// A cell of a value type, with further attributes and what office apps display.
+fn value_cell(kind: &str, attributes: &str, shown: &str) -> String {
+    format!(r#"<table:table-cell office:value-type="{kind}" {attributes}><text:p>{shown}</text:p></table:table-cell>"#)
 }
 
 #[test]
-fn an_ods_with_much_repeated_text_is_refused() {
+fn an_ods_shows_the_same_values_as_calamine_did() {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("text.ods");
-    let long = "x".repeat(32_000);
-    for cell in [
-        format!(r#"<table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p>{long}</text:p></table:table-cell>"#),
-        format!(r#"<table:table-cell office:string-value="{long}" table:number-columns-repeated="200"/>"#),
-        r#"<table:table-cell office:value-type="string" table:number-columns-repeated="200"><text:p><text:s text:c="32000"/></text:p></table:table-cell>"#.to_string(),
-    ] {
-        ods(&path, &format!(r#"<table:table-row table:number-rows-repeated="2000">{cell}</table:table-row>"#));
-        assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is too large to preview.");
+    let path = dir.path().join("same.ods");
+    let row = |cells: &[String]| format!("<table:table-row>{}</table:table-row>", cells.concat());
+    let text = |inner: &str| format!(r#"<table:table-cell office:value-type="string">{inner}</table:table-cell>"#);
+    let raw = |cell: &str| cell.to_string();
+    let fixtures: Vec<(&str, String)> = vec![
+        ("numbers", row(&[
+            value_cell("float", r#"office:value="12.50""#, "12.50"),
+            value_cell("float", r#"office:value="-3""#, "-3"),
+            value_cell("float", r#"office:value="1.5e3""#, "1,500"),
+            value_cell("float", r#"office:value="0.1000000000000000055""#, "0.1"),
+            value_cell("percentage", r#"office:value="0.25""#, "25%"),
+            value_cell("currency", r#"office:currency="EUR" office:value="9.99""#, "9,99 €"),
+        ])),
+        ("booleans", row(&[
+            value_cell("boolean", r#"office:boolean-value="true""#, "TRUE"),
+            value_cell("boolean", r#"office:boolean-value="false""#, "FALSE"),
+            value_cell("boolean", r#"office:boolean-value="TRUE""#, "yes"),
+        ])),
+        ("dates", row(&[
+            value_cell("date", r#"office:date-value="2026-12-24""#, "24/12/26"),
+            value_cell("date", r#"office:date-value="2026-12-24T13:45:00""#, "24/12/26 13:45"),
+            value_cell("time", r#"office:time-value="PT13H45M00S""#, "13:45"),
+        ])),
+        ("formulas", row(&[
+            value_cell("float", r#"table:formula="of:=1+1" office:value="2""#, "2"),
+            raw(r#"<table:table-cell table:formula="of:=A1"/>"#),
+            value_cell("string", r#"table:formula="of:=&quot;a&quot;""#, "a"),
+            value_cell("string", r#"table:formula="of:=T(1)" office:string-value="kept &amp; decoded""#, "other"),
+        ])),
+        ("errors", row(&[
+            value_cell("string", r#"table:formula="of:=1/0" office:string-value="" calcext:value-type="error""#, "#DIV/0!"),
+            value_cell("error", "", "#N/A"),
+            value_cell("string", r#"calcext:value-type="error""#, "Err:502"),
+        ])),
+        ("text", row(&[
+            text("<text:p>one</text:p><text:p>two</text:p><text:p/><text:p>four</text:p>"),
+            text(r#"<text:p>a <text:span text:style-name="T1">bold<text:span> deep</text:span></text:span><text:a xlink:href="x"> link</text:a></text:p>"#),
+            text(r#"<text:p>a<text:s/>b<text:s text:c="3"/>c<text:tab/>d<text:line-break/>e</text:p>"#),
+            text("<text:p>&lt;&amp;&gt;&quot;&apos; &#233; &#x4E2D; café</text:p>"),
+            text("<text:p>line\r\nends</text:p>"),
+        ])),
+        ("annotations", row(&[
+            text("<office:annotation><dc:creator>me</dc:creator><text:p>a note</text:p></office:annotation><text:p>kept</text:p>"),
+            raw("<table:table-cell><office:annotation><text:p>only a note</text:p></office:annotation></table:table-cell>"),
+            value_cell("float", r#"office:value="1""#, "1"),
+        ])),
+        ("merged", row(&[
+            raw(r#"<table:table-cell table:number-columns-spanned="2" office:value-type="string"><text:p>wide</text:p></table:table-cell>"#),
+            raw("<table:covered-table-cell/>"),
+            value_cell("float", r#"office:value="3""#, "3"),
+        ]) + &row(&[raw(r#"<table:covered-table-cell office:value-type="float" office:value="4"/>"#)])),
+        ("origin", format!(
+            r#"<table:table-column table:number-columns-repeated="5"/><table:table-header-rows><table:table-row table:number-rows-repeated="3"><table:table-cell table:number-columns-repeated="5"/></table:table-row></table:table-header-rows><table:table-row-group><table:table-row><table:table-cell table:number-columns-repeated="3"/>{0}</table:table-row></table:table-row-group><table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row><table:table-cell/>{0}<table:table-cell table:number-columns-repeated="2"/><table:table-cell/>{0}<table:table-cell table:number-columns-repeated="900"/></table:table-row><table:table-row table:number-rows-repeated="1000"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>"#,
+            ODS_CELL
+        )),
+        ("repeated", format!(
+            r#"<table:table-row table:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="7" table:number-columns-repeated="2"/><table:table-cell table:number-columns-repeated="2"/><table:table-cell table:number-columns-repeated="3"/>{ODS_CELL}</table:table-row>"#
+        )),
+        ("empty-strings", row(&[
+            raw(r#"<table:table-cell/>"#),
+            raw(r#"<table:table-cell office:value-type="string"/>"#),
+            raw(r#"<table:table-cell office:string-value=""/>"#),
+            raw(r#"<table:table-cell office:value-type="float"/>"#),
+        ])),
+        ("empty", r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#.to_string()),
+    ];
+    for (name, rows) in fixtures {
+        ods(&path, &rows);
+        let data = read_spreadsheet(&path, None, 1_000).unwrap();
+        let expected = calamine_rows(&path, "S");
+        assert_eq!(data.rows, expected, "{name}");
+        assert_eq!(data.total_rows, expected.len(), "{name}");
+        assert_eq!(data.total_columns, expected.first().map_or(0, Vec::len), "{name}");
     }
+}
+
+#[test]
+fn an_ods_lists_every_sheet_and_reads_the_chosen_one() {
+    use std::io::Write as _;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("sheets.ods");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("mimetype", stored).unwrap();
+    zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+    zip.start_file("META-INF/manifest.xml", stored).unwrap();
+    zip.write_all(b"<manifest:manifest/>").unwrap();
+    let style = r#"<office:automatic-styles><style:style style:name="hidden"><style:table-properties table:display="false"/></style:style></office:automatic-styles>"#;
+    let tables = format!(
+        r#"<table:table table:name="A &amp; B"><table:table-row>{ODS_CELL}</table:table-row></table:table><table:table table:name="Secret" table:style-name="hidden"><table:table-row>{}</table:table-row></table:table><table:table table:name="Empty"/>"#,
+        value_cell("float", r#"office:value="5""#, "5")
+    );
+    ods_content(&mut zip, &format!("{style}{tables}"));
+    zip.finish().unwrap();
+
+    let first = read_spreadsheet(&path, None, 10).unwrap();
+    assert_eq!(first.sheets, ["A & B", "Secret", "Empty"]);
+    assert_eq!((first.sheet.as_str(), first.rows), ("A & B", vec![vec!["x".to_string()]]));
+    let hidden = read_spreadsheet(&path, Some("Secret"), 10).unwrap();
+    assert_eq!(hidden.rows, calamine_rows(&path, "Secret"));
+    let empty = read_spreadsheet(&path, Some("Empty"), 10).unwrap();
+    assert_eq!((empty.total_rows, empty.error), (0, None));
+    let gone = read_spreadsheet(&path, Some("Gone"), 10).unwrap();
+    assert_eq!(gone.error.as_deref(), Some("This sheet could not be read."));
+}
+
+#[test]
+fn an_encrypted_ods_says_it_has_a_password() {
+    use std::io::Write as _;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("locked.ods");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("mimetype", stored).unwrap();
+    zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+    zip.start_file("META-INF/manifest.xml", stored).unwrap();
+    zip.write_all(br#"<manifest:manifest><manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data manifest:checksum="x"/></manifest:file-entry></manifest:manifest>"#).unwrap();
+    zip.start_file("content.xml", stored).unwrap();
+    zip.write_all(&[0x8f, 0x03, 0xfe, 0x00, 0x91]).unwrap();
+    zip.finish().unwrap();
+    assert_eq!(read_spreadsheet(&path, None, 10).unwrap_err(), "This workbook is password protected.");
 }
 
 #[test]
@@ -553,7 +701,10 @@ fn long_cell_text_is_cut_at_10_000_characters() {
     let inline = format!(r#"<c t="inlineStr"><is><t>{long}</t></is></c>"#);
     let sheet = format!("<worksheet><sheetData><row>{row}{inline}</row></sheetData></worksheet>");
     workbook_with_strings(&path, &[("S", "worksheet", sheet)], &[&long, &exact]);
-    assert_eq!(read_spreadsheet(&path, None, 10).unwrap().rows, [[cut.clone(), exact.clone(), cut.clone()]]);
+    let data = read_spreadsheet(&path, None, 10).unwrap();
+    // The notice is for the sheet's budget, not for the 10,000 of one cell.
+    assert!(!data.text_cut);
+    assert_eq!(data.rows, [[cut.clone(), exact.clone(), cut.clone()]]);
 
     let path = dir.path().join("long.ods");
     ods(&path, &format!(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{long}</text:p></table:table-cell></table:table-row>"#));
@@ -571,8 +722,23 @@ fn one_long_string_in_every_cell_stays_small() {
     let data = read_spreadsheet(&path, None, 2_001).unwrap();
     assert_eq!((data.rows.len(), data.rows[0].len()), (2_000, 200));
     let bytes: usize = data.rows.iter().flatten().map(String::len).sum();
-    assert!(bytes < 32 * 1024 * 1024, "{bytes}");
+    assert!(bytes < 80 * 1024 * 1024, "{bytes}");
     assert!(data.rows.iter().flatten().all(|cell| cell.starts_with('x') && cell.ends_with('…')));
+    assert!(data.text_cut);
+}
+
+#[test]
+fn an_ordinary_full_sheet_is_never_cut() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("ordinary.xlsx");
+    let text = "a cell of sixty characters, as a comment or an address has..";
+    assert_eq!(text.len(), 60);
+    let row = format!("<row>{}</row>", r#"<c t="s"><v>0</v></c>"#.repeat(200));
+    let sheet = format!("<worksheet><sheetData>{}</sheetData></worksheet>", row.repeat(2_001));
+    workbook_with_strings(&path, &[("S", "worksheet", sheet)], &[text]);
+    let data = read_spreadsheet(&path, None, 2_001).unwrap();
+    assert!(!data.text_cut);
+    assert!(data.rows.iter().flatten().all(|cell| cell == text));
 }
 
 /// A BIFF8 `.xls` with one sheet holding the number 1 in these cells.

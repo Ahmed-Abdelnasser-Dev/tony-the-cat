@@ -174,6 +174,7 @@ describe("FileViewerPane", () => {
         total_rows: sheet ? 2 : 5000,
         total_columns: sheet ? 1 : 2,
         error: null,
+        text_cut: false,
       })
     );
 

@@ -34,7 +34,7 @@ tokio = { version = "1.54", features = ["full"] }
 sysinfo.workspace = true
 trash = "5"
 calamine = "0.40"
-# The versions calamine reads with: the size of an .ods is checked before it is opened.
+# The versions calamine reads with. .ods files are read with them directly (ods.rs).
 quick-xml = "0.42"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

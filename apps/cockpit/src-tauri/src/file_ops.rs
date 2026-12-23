@@ -7,11 +7,9 @@ use std::io::{BufReader, Read as _};
 use std::path::{Path, PathBuf};
 
 use calamine::{
-    Cell, Data, DataRef, Ods, Range, Reader, SheetType, Xls, XlsError, XlsOptions, Xlsb, Xlsx,
+    Cell, Data, DataRef, Range, Reader, SheetType, Xls, XlsError, XlsOptions, Xlsb, Xlsx,
     XlsxError, open_workbook,
 };
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::QName;
 use serde::Serialize;
 
 /// Hard cap for `read_binary_file` (25 MiB).
@@ -21,22 +19,14 @@ pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
 pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
 /// Columns of a sheet that `read_spreadsheet` sends; the table draws no more.
 pub const MAX_SPREADSHEET_COLUMNS: usize = 200;
-/// Cells an `.xls` or `.ods` may unfold to: calamine holds all its sheets as full rectangles.
+/// Cells an `.xls` may unfold to: calamine holds all its sheets as full rectangles.
 const MAX_UNFOLDED_CELLS: usize = 5_000_000;
-/// Bytes of text that the cells of an `.ods` may unfold to, for the same reason.
-const MAX_UNFOLDED_TEXT: u64 = 50 * 1024 * 1024;
-/// A longer cell is cut. Once a sheet has this much text, later cells are cut to what a column
-/// shows, so that one long string in every cell stays small.
-const MAX_CELL_CHARS: usize = 10_000;
-const FULL_TEXT_BYTES: usize = 10 * 1024 * 1024;
-const SHORT_CELL_CHARS: usize = 40;
-const UNREADABLE: &str = "This workbook could not be read.";
-const TOO_LARGE: &str = "This workbook is too large to preview.";
-/// The size of a sheet, as office apps have it.
-const SHEET_ROWS: u64 = 1_048_576;
-const SHEET_COLUMNS: u64 = 16_384;
-/// The spaces calamine writes for one cell of an `.ods`, at most.
-const MAX_CELL_SPACES: u64 = 32_767;
+/// A longer cell is cut. Once a sheet has this much text, later cells are cut shorter, so that one
+/// long string in every cell stays small. An ordinary full sheet never gets there.
+pub(crate) const MAX_CELL_CHARS: usize = 10_000;
+const FULL_TEXT_BYTES: usize = 32 * 1024 * 1024;
+const SHORT_CELL_CHARS: usize = 100;
+pub(crate) const TOO_LARGE: &str = "This workbook is too large to preview.";
 
 /// The names of all sheets, and the rows of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,6 +38,35 @@ pub struct SpreadsheetData {
     pub total_columns: usize,
     /// Why this sheet has no rows.
     pub error: Option<String>,
+    /// Some cells were cut shorter than one cell may be, to keep the sheet small.
+    pub text_cut: bool,
+}
+
+impl SpreadsheetData {
+    /// The sheet names and the chosen sheet (the first without a name), with nothing read yet.
+    pub(crate) fn new(sheets: Vec<String>, sheet: Option<&str>) -> Self {
+        Self {
+            sheet: sheet.map(str::to_owned).or_else(|| sheets.first().cloned()).unwrap_or_default(),
+            sheets,
+            rows: Vec::new(),
+            total_rows: 0,
+            total_columns: 0,
+            error: None,
+            text_cut: false,
+        }
+    }
+
+    /// Takes what was read of the sheet, or says that it could not be.
+    pub(crate) fn show(&mut self, cells: Option<SheetCells>) {
+        let Some(cells) = cells else {
+            self.error = Some("This sheet could not be read.".into());
+            return;
+        };
+        self.rows = cells.rows;
+        self.total_rows = cells.total_rows;
+        self.total_columns = cells.total_columns;
+        self.text_cut = cells.text_cut;
+    }
 }
 
 /// Validates a single file or folder name (no path traversal, separators, or empty names).
@@ -419,24 +438,19 @@ pub fn read_spreadsheet(
                 book.worksheet_range(name).ok().map(|range| range_cells(&range, max_rows))
             }))
         }
-        Some("ods") => {
-            check_ods_size(path)?;
-            let mut book: Ods<_> =
-                open_workbook(path).map_err(|e: calamine::OdsError| e.to_string())?;
-            Ok(read_sheet(&mut book, sheet, |book, name| {
-                book.worksheet_range(name).ok().map(|range| range_cells(&range, max_rows))
-            }))
-        }
+        // Not through calamine, which unfolds every repeated cell of every sheet as it opens one.
+        Some("ods") => crate::ods::read(path, sheet, max_rows),
         _ => Err("Not a spreadsheet".into()),
     }
 }
 
 /// What is shown of one sheet. Rows, columns and totals count from its first used cell.
 #[derive(Default)]
-struct SheetCells {
+pub(crate) struct SheetCells {
     rows: Vec<Vec<String>>,
     total_rows: usize,
     total_columns: usize,
+    text_cut: bool,
 }
 
 /// The sheet names, and what `read` finds in the chosen sheet.
@@ -446,14 +460,7 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
     read: impl FnOnce(&mut R, &str) -> Option<SheetCells>,
 ) -> SpreadsheetData {
     let sheets = book.sheet_names();
-    let mut data = SpreadsheetData {
-        sheet: sheet.map(str::to_owned).or_else(|| sheets.first().cloned()).unwrap_or_default(),
-        sheets,
-        rows: Vec::new(),
-        total_rows: 0,
-        total_columns: 0,
-        error: None,
-    };
+    let mut data = SpreadsheetData::new(sheets, sheet);
     if data.sheets.is_empty() {
         return data;
     }
@@ -463,12 +470,9 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
         .any(|s| s.name == data.sheet && s.typ == SheetType::ChartSheet);
     if is_chart {
         data.error = Some("This sheet is a chart. Open the file in its app to see it.".into());
-    } else if let Some(cells) = read(book, &data.sheet) {
-        data.rows = cells.rows;
-        data.total_rows = cells.total_rows;
-        data.total_columns = cells.total_columns;
     } else {
-        data.error = Some("This sheet could not be read.".into());
+        let cells = read(book, &data.sheet);
+        data.show(cells);
     }
     data
 }
@@ -477,6 +481,8 @@ fn read_sheet<R: Reader<BufReader<fs::File>>>(
 #[derive(Default)]
 struct Clip {
     bytes: usize,
+    /// A cell was cut shorter than `MAX_CELL_CHARS`.
+    short: bool,
 }
 
 impl Clip {
@@ -488,7 +494,10 @@ impl Clip {
             .flatten()
             .filter(|&(at, last)| at + last.len_utf8() < text.len());
         let out = match cut {
-            Some((at, _)) => format!("{}…", &text[..at]),
+            Some((at, _)) => {
+                self.short |= most < MAX_CELL_CHARS;
+                format!("{}…", &text[..at])
+            }
             None => text.to_owned(),
         };
         self.bytes += out.len();
@@ -498,7 +507,7 @@ impl Clip {
 
 fn range_cells(range: &Range<Data>, max_rows: usize) -> SheetCells {
     let mut clip = Clip::default();
-    SheetCells {
+    let mut cells = SheetCells {
         rows: range
             .rows()
             .take(max_rows)
@@ -514,6 +523,83 @@ fn range_cells(range: &Range<Data>, max_rows: usize) -> SheetCells {
             .collect(),
         total_rows: range.height(),
         total_columns: range.width(),
+        text_cut: false,
+    };
+    cells.text_cut = clip.short;
+    cells
+}
+
+/// The part of a sheet that is shown, filled cell by cell in any order.
+pub(crate) struct Window {
+    max_rows: usize,
+    /// The first and last used row and column.
+    first: (u32, u32),
+    last: (u32, u32),
+    kept: HashMap<(u32, u32), String>,
+    clip: Clip,
+}
+
+impl Window {
+    pub(crate) fn new(max_rows: usize) -> Self {
+        let kept = HashMap::new();
+        Self { max_rows, first: (u32::MAX, u32::MAX), last: (0, 0), kept, clip: Clip::default() }
+    }
+
+    fn inside(&self, (row, column): (u32, u32)) -> bool {
+        ((row - self.first.0) as usize) < self.max_rows
+            && ((column - self.first.1) as usize) < MAX_SPREADSHEET_COLUMNS
+    }
+
+    /// Counts a block of used cells (neither range empty), and gives the part of it to fill. The
+    /// first row and column only move back, so what is outside now stays outside.
+    pub(crate) fn cover(
+        &mut self,
+        rows: std::ops::Range<u32>,
+        columns: std::ops::Range<u32>,
+    ) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+        self.first = (self.first.0.min(rows.start), self.first.1.min(columns.start));
+        self.last = (self.last.0.max(rows.end - 1), self.last.1.max(columns.end - 1));
+        let most_rows = u32::try_from(self.max_rows).unwrap_or(u32::MAX);
+        let row_end = rows.end.min(self.first.0.saturating_add(most_rows));
+        let column_end = columns.end.min(self.first.1.saturating_add(MAX_SPREADSHEET_COLUMNS as u32));
+        (rows.start..row_end.max(rows.start), columns.start..column_end.max(columns.start))
+    }
+
+    /// Puts `text` in every cell of a block that `cover` gave.
+    pub(crate) fn fill(
+        &mut self,
+        rows: std::ops::Range<u32>,
+        columns: std::ops::Range<u32>,
+        text: &str,
+    ) {
+        for row in rows {
+            for column in columns.clone() {
+                let text = self.clip.text(text);
+                self.kept.insert((row, column), text);
+            }
+            // Cells fall out when a later one is further left.
+            if self.kept.len() > self.max_rows.saturating_mul(2 * MAX_SPREADSHEET_COLUMNS) {
+                let mut kept = std::mem::take(&mut self.kept);
+                kept.retain(|&at, _| self.inside(at));
+                self.kept = kept;
+            }
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> SheetCells {
+        if self.first.0 == u32::MAX {
+            return SheetCells::default();
+        }
+        let total_rows = (self.last.0 - self.first.0) as usize + 1;
+        let total_columns = (self.last.1 - self.first.1) as usize + 1;
+        let width = total_columns.min(MAX_SPREADSHEET_COLUMNS);
+        let mut rows = vec![vec![String::new(); width]; total_rows.min(self.max_rows)];
+        for (at, text) in std::mem::take(&mut self.kept) {
+            if self.inside(at) {
+                rows[(at.0 - self.first.0) as usize][(at.1 - self.first.1) as usize] = text;
+            }
+        }
+        SheetCells { rows, total_rows, total_columns, text_cut: self.clip.short }
     }
 }
 
@@ -522,268 +608,22 @@ fn used_cells<'a, E>(
     max_rows: usize,
     mut next: impl FnMut() -> Result<Option<Cell<DataRef<'a>>>, E>,
 ) -> Result<SheetCells, E> {
-    let inside = |(row, column): (u32, u32), first: (u32, u32)| {
-        ((row - first.0) as usize) < max_rows
-            && ((column - first.1) as usize) < MAX_SPREADSHEET_COLUMNS
-    };
-    let mut kept = HashMap::new();
-    let mut clip = Clip::default();
-    let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
+    let mut window = Window::new(max_rows);
     while let Some(cell) = next()? {
         if *cell.get_value() == DataRef::Empty {
             continue;
         }
-        let at = cell.get_position();
-        first = (first.0.min(at.0), first.1.min(at.1));
-        last = (last.0.max(at.0), last.1.max(at.1));
-        // The first row and column only move back, so what is outside now stays outside.
-        if inside(at, first) {
-            let text = match cell.get_value() {
-                DataRef::SharedString(text) => clip.text(text),
-                DataRef::String(text) => clip.text(text),
-                other => clip.text(&cell_text(&Data::from(other.clone()))),
-            };
-            kept.insert(at, text);
-            if kept.len() > max_rows.saturating_mul(2 * MAX_SPREADSHEET_COLUMNS) {
-                kept.retain(|&at, _| inside(at, first));
-            }
+        let (row, column) = cell.get_position();
+        let (rows, columns) =
+            window.cover(row..row.saturating_add(1), column..column.saturating_add(1));
+        if rows.is_empty() || columns.is_empty() {
+            continue;
+        }
+        match cell.get_value() {
+            DataRef::SharedString(text) => window.fill(rows, columns, text),
+            DataRef::String(text) => window.fill(rows, columns, text),
+            other => window.fill(rows, columns, &cell_text(&Data::from(other.clone()))),
         }
     }
-    if first.0 == u32::MAX {
-        return Ok(SheetCells::default());
-    }
-    let total_rows = (last.0 - first.0) as usize + 1;
-    let total_columns = (last.1 - first.1) as usize + 1;
-    let mut rows =
-        vec![vec![String::new(); total_columns.min(MAX_SPREADSHEET_COLUMNS)]; total_rows.min(max_rows)];
-    for (at, text) in kept {
-        if inside(at, first) {
-            rows[(at.0 - first.0) as usize][(at.1 - first.1) as usize] = text;
-        }
-    }
-    Ok(SheetCells { rows, total_rows, total_columns })
-}
-
-type Xml<R> = quick_xml::Reader<BufReader<R>>;
-
-/// The attributes of an element, raw, split as calamine splits them.
-fn attributes<'a>(element: &'a BytesStart) -> Result<Vec<(&'a str, &'a str)>, String> {
-    let mut rest = element.attributes_raw().trim_ascii_start();
-    let mut found = Vec::new();
-    while !rest.is_empty() {
-        let (key, value) = rest.split_once('=').ok_or(UNREADABLE)?;
-        let value = value.trim_ascii_start();
-        let quote = value.chars().next().filter(|&c| c == '"' || c == '\'').ok_or(UNREADABLE)?;
-        let value = &value[1..];
-        let (value, after) = value.split_once(quote).unwrap_or((value, ""));
-        found.push((key.trim_ascii_end(), value));
-        rest = after.trim_ascii_start();
-    }
-    Ok(found)
-}
-
-/// A repeat or space count: absent is one, and what calamine cannot parse is refused.
-fn count(element: &BytesStart, name: &str) -> Result<u64, String> {
-    let Some(&(_, raw)) = attributes(element)?.iter().find(|(key, _)| *key == name) else {
-        return Ok(1);
-    };
-    let value = quick_xml::escape::unescape(raw).map_err(|_| UNREADABLE)?;
-    value.parse().map_err(|_| UNREADABLE.to_string())
-}
-
-fn next_event<'b, R: std::io::Read>(
-    xml: &mut Xml<R>,
-    buf: &'b mut Vec<u8>,
-) -> Result<Event<'b>, String> {
-    buf.clear();
-    match xml.read_event_into(buf) {
-        Ok(Event::Eof) | Err(_) => Err(UNREADABLE.into()),
-        Ok(event) => Ok(event),
-    }
-}
-
-fn is_cell(name: QName) -> bool {
-    matches!(name.as_ref(), "table:table-cell" | "table:covered-table-cell")
-}
-
-/// The sheets of an `.ods` seen so far, as calamine will hold them.
-#[derive(Default)]
-struct Unfolded {
-    cells_before: u64,
-    text: u64,
-    /// Of the sheet at hand: its used rows and columns (start, end) and the cells as written.
-    rows: Option<(u64, u64)>,
-    columns: Option<(u64, u64)>,
-    written: u64,
-}
-
-impl Unfolded {
-    fn cells(&self) -> u64 {
-        let area = self.rows.zip(self.columns).map_or(0, |((top, bottom), (left, right))| {
-            (bottom - top) * (right - left)
-        });
-        area.max(self.written)
-    }
-
-    fn row(&mut self, row: u64, repeats: u64, width: u64) -> Result<(), String> {
-        let top = self.rows.map_or(row, |(top, _)| top);
-        self.rows = Some((top, (row + repeats.max(1)).min(SHEET_ROWS)));
-        self.written += width;
-        if self.cells_before + self.cells() > MAX_UNFOLDED_CELLS as u64 {
-            return Err(TOO_LARGE.into());
-        }
-        Ok(())
-    }
-
-    fn add_text(&mut self, bytes: u64) -> Result<(), String> {
-        self.text = self.text.saturating_add(bytes);
-        if self.text > MAX_UNFOLDED_TEXT {
-            return Err(TOO_LARGE.into());
-        }
-        Ok(())
-    }
-}
-
-/// calamine unfolds every sheet of an `.ods` as it opens it, and repeated rows and columns make a
-/// small file huge. Reads the XML the way calamine 0.40's `ods.rs` does and counts the cells and
-/// text it would hold, without keeping them. Where in doubt a cell counts as used.
-fn check_ods_size(path: &Path) -> Result<(), String> {
-    let file = BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-    let content = zip.by_name("content.xml").map_err(|e| e.to_string())?;
-    let mut xml = quick_xml::Reader::from_reader(BufReader::new(content));
-    let config = xml.config_mut();
-    config.check_end_names = false;
-    config.check_comments = false;
-    config.expand_empty_elements = true;
-
-    let mut sheets = Unfolded::default();
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match xml.read_event_into(&mut buf).map_err(|_| UNREADABLE)? {
-            Event::Start(element)
-                if element.name().as_ref() == "table:table"
-                    && attributes(&element)?.iter().any(|(key, _)| *key == "table:name") =>
-            {
-                check_table(&mut xml, &mut sheets)?;
-                sheets.cells_before += sheets.cells();
-                (sheets.rows, sheets.columns, sheets.written) = (None, None, 0);
-            }
-            Event::Eof => return Ok(()),
-            _ => {}
-        }
-    }
-}
-
-fn check_table<R: std::io::Read>(xml: &mut Xml<R>, sheets: &mut Unfolded) -> Result<(), String> {
-    let mut buf = Vec::new();
-    let mut row = 0;
-    loop {
-        let repeats = match next_event(xml, &mut buf)? {
-            Event::Start(element) if element.name().as_ref() == "table:table-row" => {
-                count(&element, "table:number-rows-repeated")?.min(SHEET_ROWS - row)
-            }
-            Event::End(element) if element.name().as_ref() == "table:table" => return Ok(()),
-            _ => continue,
-        };
-        check_row(xml, sheets, row, repeats)?;
-        row += repeats;
-    }
-}
-
-fn check_row<R: std::io::Read>(
-    xml: &mut Xml<R>,
-    sheets: &mut Unfolded,
-    row: u64,
-    row_repeats: u64,
-) -> Result<(), String> {
-    let mut buf = Vec::new();
-    let mut inner = Vec::new();
-    let (mut column, mut width) = (0, 0);
-    loop {
-        let element = match next_event(xml, &mut buf)? {
-            Event::Start(element) if is_cell(element.name()) => element,
-            Event::End(element) if element.name().as_ref() == "table:table-row" => break,
-            Event::Text(text) if text.bytes().all(|b| b" \t\r\n".contains(&b)) => continue,
-            _ => return Err(UNREADABLE.into()),
-        };
-        let repeats = count(&element, "table:number-columns-repeated")?
-            .min(SHEET_COLUMNS - column);
-        // As `get_datatype`: the first value attribute wins, and only without one is the text of
-        // a "string" cell (or of an error cell with an empty string) read from its content.
-        let mut value: Option<(&str, &str)> = None;
-        let (mut is_string, mut is_error, mut used, mut bytes) = (false, false, false, 0);
-        for (key, raw) in attributes(&element)? {
-            match key {
-                "office:value" | "office:string-value" | "office:date-value"
-                | "office:time-value" | "office:boolean-value" => {
-                    value = value.or(Some((key, raw)));
-                    used = true;
-                    bytes += raw.len() as u64;
-                }
-                "office:value-type" => {
-                    is_string = if value.is_none() { raw == "string" } else { is_string };
-                    is_error |= raw == "error";
-                    used = true;
-                }
-                "calcext:value-type" => is_error |= raw == "error",
-                "table:formula" => {
-                    used = true;
-                    bytes += raw.len() as u64;
-                }
-                _ => {}
-            }
-        }
-        let reads_content = (value.is_none() && is_string)
-            || (is_error && matches!(value, Some(("office:string-value", ""))));
-        if reads_content {
-            used = true;
-            bytes += content_bytes(xml, &mut inner)?;
-        } else {
-            xml.read_to_end_into(element.name(), &mut inner).map_err(|_| UNREADABLE)?;
-        }
-        if used && repeats > 0 {
-            let (left, right) = sheets.columns.unwrap_or((column, 0));
-            width = column + repeats;
-            sheets.columns = Some((left.min(column), right.max(width)));
-            sheets.add_text(bytes.saturating_mul(repeats * row_repeats.max(1)))?;
-        }
-        column += repeats;
-    }
-    if width > 0 {
-        sheets.row(row, row_repeats, width)?;
-    }
-    Ok(())
-}
-
-/// The bytes of text in a cell, up to the first end of a cell, as calamine reads it.
-fn content_bytes<R: std::io::Read>(xml: &mut Xml<R>, buf: &mut Vec<u8>) -> Result<u64, String> {
-    let (mut bytes, mut spaces) = (0, 0);
-    loop {
-        bytes += match next_event(xml, buf)? {
-            Event::Text(text) => text.len() as u64,
-            // A reference stands for no more bytes than it is written with.
-            Event::GeneralRef(name) => name.len() as u64,
-            Event::End(element) if is_cell(element.name()) => return Ok(bytes),
-            Event::Start(element) => match element.name().as_ref() {
-                "office:annotation" => {
-                    while !matches!(next_event(xml, buf)?, Event::End(end) if end.name().as_ref() == "office:annotation")
-                    {}
-                    0
-                }
-                "text:s" => {
-                    let more = count(&element, "text:c")?.min(MAX_CELL_SPACES - spaces);
-                    spaces += more;
-                    more
-                }
-                "text:p" | "text:tab" | "text:line-break" => 1,
-                _ => 0,
-            },
-            _ => 0,
-        };
-        if bytes > MAX_UNFOLDED_TEXT {
-            return Err(TOO_LARGE.into());
-        }
-    }
+    Ok(window.finish())
 }
