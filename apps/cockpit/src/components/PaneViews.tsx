@@ -63,6 +63,7 @@ export function TextEditorView({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
+  const [plainForSize, setPlainForSize] = useState(false);
   const emptyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -240,8 +241,9 @@ export function TextEditorView({
       setConflict(false);
       setMixedEndings(false);
       setSavedText(text);
-      // The editor, when shown, then says whether this text was typed back to the saved one.
-      markDirty(docRef.current !== doc);
+      // Typing during the write may have been undone again, so compare the text, not the object.
+      const now = docRef.current;
+      markDirty(now !== null && now !== doc && (doc ? !now.eq(doc) : now.toString() !== text));
       syncDraft();
       setStatus("Changes saved");
       if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
@@ -304,6 +306,7 @@ export function TextEditorView({
             <WrapText size={14} aria-hidden="true" />
           </IconButton>
         )}
+        {plainForSize && !preview && <span className="pane-faint pane-status">Large file: plain text</span>}
         <span aria-live="polite" className="pane-faint pane-status">
           {dirty ? (status === RESTORED ? status : "Unsaved") : status}
         </span>
@@ -364,6 +367,7 @@ export function TextEditorView({
               }}
               onSave={() => void save()}
               focusSeq={focused ? focusRequestSeq : 0}
+              onPlainForSize={setPlainForSize}
             />
           </Suspense>
         </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
 import {
   EditorView,
@@ -39,6 +39,8 @@ export interface CodeMirrorEditorProps {
   onEdit: (doc: Text, dirty: boolean) => void;
   onSave: () => void;
   focusSeq?: number;
+  /** Told when highlighting is left out because of the document's size, and when it is back. */
+  onPlainForSize?: (plain: boolean) => void;
 }
 
 const tonyEditorTheme = EditorView.theme({
@@ -151,8 +153,7 @@ async function loadLanguageExtension(filePath: string): Promise<Extension | null
     case "zsh":
     case "fish":
       return stream((await import("@codemirror/legacy-modes/mode/shell")).shell);
-    case "dockerfile":
-      {
+    case "dockerfile": {
       const { dockerFile } = await import("@codemirror/legacy-modes/mode/dockerfile");
       return stream({ ...dockerFile, name: "dockerfile" });
     }
@@ -291,6 +292,7 @@ export default function CodeMirrorEditor({
   onEdit,
   onSave,
   focusSeq = 0,
+  onPlainForSize,
 }: CodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -300,6 +302,9 @@ export default function CodeMirrorEditor({
   // What the editor already holds, so that only a change from outside is applied.
   const sourceRef = useRef(source);
   const savedTextRef = useRef(savedText);
+  const onPlainForSizeRef = useRef(onPlainForSize);
+  onPlainForSizeRef.current = onPlainForSize;
+  const [large, setLarge] = useState(() => (resume?.length ?? source.text.length) > HIGHLIGHT_LIMIT);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const syncingRef = useRef(false);
@@ -352,6 +357,7 @@ export default function CodeMirrorEditor({
           ...foldKeymap,
         ]),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged) setLarge(update.state.doc.length > HIGHLIGHT_LIMIT);
           if (update.docChanged && !syncingRef.current) {
             const { doc } = update.state;
             onEditRef.current(doc, !doc.eq(savedDocRef.current!));
@@ -420,22 +426,22 @@ export default function CodeMirrorEditor({
     });
   }, [readOnly]);
 
-  const plain = source.text.length > HIGHLIGHT_LIMIT;
-
   useEffect(() => {
     let cancelled = false;
-    void (plain ? Promise.resolve(null) : loadLanguageExtension(filePath))
+    // Loaded even when the document is too large, to know whether there was anything to leave out.
+    void loadLanguageExtension(filePath)
       .then((ext) => {
         if (cancelled) return;
         viewRef.current?.dispatch({
-          effects: langCompRef.current.reconfigure(ext ?? []),
+          effects: langCompRef.current.reconfigure((!large && ext) || []),
         });
+        onPlainForSizeRef.current?.(large && ext !== null);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [filePath, plain]);
+  }, [filePath, large]);
 
   useEffect(() => {
     if (focusSeq > 0) {

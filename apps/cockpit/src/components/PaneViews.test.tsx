@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
+import { language } from "@codemirror/language";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FileExplorerView,
+  markDraftDiscarded,
   SystemView,
   TextEditorView,
   WebpageView,
@@ -453,6 +455,65 @@ describe("PaneViews", () => {
       type(back, "c");
       unmount();
       expect(api.draftSave).toHaveBeenLastCalledWith("ws1", "/tmp/n.md", "abc", "v1");
+    });
+
+    it.each([
+      ["a clean file", ""],
+      ["edited text", "b"],
+    ])("stays saved when a character is typed and deleted while %s is written", async (_, edit) => {
+      let finish!: (o: SaveOutcome) => void;
+      vi.mocked(api.writeTextFile).mockReturnValueOnce(new Promise((r) => (finish = r)));
+      const { editor } = await open();
+      if (edit) type(editor, edit);
+      fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+      type(editor, "c");
+      act(() => {
+        const view = EditorView.findFromDOM(editor)!;
+        view.dispatch({ changes: { from: view.state.doc.length - 1, to: view.state.doc.length }, userEvent: "delete" });
+      });
+      await act(async () => finish({ status: "saved", version: "v2" }));
+      expect(screen.queryByText("Unsaved")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
+
+    const pause = () => act(() => new Promise((r) => setTimeout(r, 700)));
+
+    it("writes no draft when the text is discarded while one is still waiting", async () => {
+      const { editor, unmount } = await open();
+      type(editor, "b");
+      markDraftDiscarded("ws1", "/tmp/n.md", true);
+      unmount();
+      await pause();
+      expect(api.draftSave).not.toHaveBeenCalled();
+    });
+
+    it("writes the draft once when closed while one is still waiting", async () => {
+      const { editor, unmount } = await open();
+      type(editor, "b");
+      unmount();
+      await pause();
+      expect(api.draftSave).toHaveBeenCalledTimes(1);
+      expect(api.draftSave).toHaveBeenCalledWith("ws1", "/tmp/n.md", "ab", "v1");
+    });
+
+    it("says that a large file is plain text, also once a paste makes it large", async () => {
+      const note = "Large file: plain text";
+      const { editor } = await open({ filePath: "/tmp/n.ts" });
+      expect(screen.queryByText(note)).toBeNull();
+      type(editor, "x\n".repeat(500_000));
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      const view = EditorView.findFromDOM(editor)!;
+      await waitFor(() => expect(view.state.facet(language)).toBeNull());
+      act(() => void undo(view));
+      await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+      await waitFor(() => expect(view.state.facet(language)?.name).toBe("typescript"));
+    });
+
+    it("has no plain text note for a large file that is never highlighted", async () => {
+      vi.mocked(api.readTextFile).mockResolvedValue(textFile("a\n".repeat(600_000)));
+      await open({ filePath: "/tmp/n.txt" });
+      await pause();
+      expect(screen.queryByText("Large file: plain text")).toBeNull();
     });
 
     it("saves from the preview", async () => {
