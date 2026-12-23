@@ -1095,6 +1095,7 @@ function PaneContainer({
         )}
         {pane.kind.type === "editor" && (
           <FileViewerPane
+            paneId={pane.id}
             workspaceId={workspaceId}
             filePath={pane.kind.file_path}
             onOpenFile={onOpenFile}

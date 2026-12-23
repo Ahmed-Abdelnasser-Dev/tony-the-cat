@@ -1,41 +1,17 @@
-import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button } from "../ui";
+import { ScrollArea } from "./ScrollArea";
 import { UnsupportedFileView } from "./UnsupportedFileView";
+import { useMediaStream } from "./useMediaStream";
 
-export default function VideoViewer({ filePath }: { filePath: string }) {
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    let activeUrl: string | null = null;
-    setMediaUrl(null);
-    setError(null);
-
-    api
-      .authorizeMediaPath(filePath)
-      .then((url) => {
-        if (cancelled) {
-          void api.revokeMediaPath(url).catch(() => {});
-          return;
-        }
-        activeUrl = url;
-        setMediaUrl(url);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
-      });
-
-    return () => {
-      cancelled = true;
-      if (activeUrl) {
-        void api.revokeMediaPath(activeUrl).catch(() => {});
-      }
-    };
-  }, [filePath]);
+export default function VideoViewer({ paneId, filePath }: { paneId: string; filePath: string }) {
+  const { url, error, events } = useMediaStream(
+    paneId,
+    filePath,
+    "Could not decode or stream this video in the built-in player."
+  );
 
   if (error) {
     return <UnsupportedFileView filePath={filePath} reason={error} />;
@@ -55,18 +31,13 @@ export default function VideoViewer({ filePath }: { filePath: string }) {
           Open in default app
         </Button>
       </div>
-      <div className="viewer-stage">
-        {!mediaUrl ? (
+      <ScrollArea className="viewer-stage">
+        {!url ? (
           <span className="pane-faint">Opening video stream...</span>
         ) : (
-          <video
-            controls
-            src={mediaUrl}
-            className="viewer-video"
-            onError={() => setError("Could not decode or stream this video in the built-in player.")}
-          />
+          <video controls src={url} className="viewer-video" {...events} />
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

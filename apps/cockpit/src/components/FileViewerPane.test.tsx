@@ -22,6 +22,7 @@ vi.mock("../types", async (importOriginal) => {
       readSpreadsheet: vi.fn(),
       authorizeMediaPath: vi.fn(),
       revokeMediaPath: vi.fn().mockResolvedValue(undefined),
+      reportMediaPlaying: vi.fn().mockResolvedValue(undefined),
       openExternalUrl: vi.fn().mockResolvedValue(undefined),
       openPathDefault: vi.fn().mockResolvedValue(undefined),
       draftLoad: vi.fn().mockResolvedValue(null),
@@ -31,17 +32,18 @@ vi.mock("../types", async (importOriginal) => {
   };
 });
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
-}
-
 describe("FileViewerPane", () => {
   let createObjectURL: ReturnType<typeof vi.spyOn>;
   let revokeObjectURL: ReturnType<typeof vi.spyOn>;
 
+  let sizes: { mockRestore(): void }[] = [];
+
   beforeEach(() => {
+    // jsdom has no layout: without a height, the tables draw no rows.
+    sizes = [
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(280),
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(800),
+    ];
     vi.clearAllMocks();
     createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-url");
     revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -51,6 +53,7 @@ describe("FileViewerPane", () => {
     cleanup();
     createObjectURL.mockRestore();
     revokeObjectURL.mockRestore();
+    sizes.forEach((spy) => spy.mockRestore());
   });
 
   it("renders SVG safely via <img src=blob:> without script execution, revokes URL, and toggles to Edit code", async () => {
@@ -63,7 +66,7 @@ describe("FileViewerPane", () => {
     });
 
     const { container, unmount } = render(
-      <FileViewerPane workspaceId="ws1" filePath="/proj/logo.svg" />
+      <FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/logo.svg" />
     );
 
     const img = await screen.findByRole("img", { name: "logo.svg" });
@@ -87,7 +90,7 @@ describe("FileViewerPane", () => {
     });
 
     const { container } = render(
-      <FileViewerPane workspaceId="ws1" filePath="/proj/README.md" />
+      <FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/README.md" />
     );
 
     expect(await screen.findByRole("heading", { name: "Hello" })).toBeInTheDocument();
@@ -105,14 +108,10 @@ describe("FileViewerPane", () => {
       value: '<p>Quarterly Report</p><script>alert("xss")</script><img src="x" onerror="bad()">',
       messages: [],
     });
-    vi.mocked(api.readBinaryFile).mockResolvedValue({
-      data_b64: btoa("fake-docx"),
-      size_bytes: 9,
-      mime_hint: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
+    vi.mocked(api.readBinaryFile).mockResolvedValue(new TextEncoder().encode("fake-docx"));
 
     const { container } = render(
-      <FileViewerPane workspaceId="ws1" filePath="/proj/report.docx" />
+      <FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/report.docx" />
     );
 
     expect(await screen.findByText("Quarterly Report")).toBeInTheDocument();
@@ -129,7 +128,7 @@ describe("FileViewerPane", () => {
       mixed_endings: false,
     });
 
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/scores.csv" />);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/scores.csv" />);
     expect(await screen.findByText("Tony")).toBeInTheDocument();
     expect(screen.getByText("Mochi")).toBeInTheDocument();
 
@@ -141,7 +140,7 @@ describe("FileViewerPane", () => {
     vi.mocked(api.authorizeMediaPath).mockResolvedValue("http://127.0.0.1:4567/tok-123");
 
     const { container, unmount } = render(
-      <FileViewerPane workspaceId="ws1" filePath="/proj/demo.mp4" />
+      <FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/demo.mp4" />
     );
 
     await waitFor(() => {
@@ -158,7 +157,7 @@ describe("FileViewerPane", () => {
     const user = userEvent.setup();
     vi.mocked(api.readBinaryFile).mockRejectedValue("File exceeds 25 MB limit");
 
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/huge.png" />);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/huge.png" />);
     expect(await screen.findByText(/File exceeds 25 MB limit/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Open in default app" }));
@@ -167,35 +166,24 @@ describe("FileViewerPane", () => {
 
   it("renders Excel sheet tabs, rows, and truncation notice", async () => {
     const user = userEvent.setup();
-    vi.mocked(api.readSpreadsheet).mockResolvedValue({
-      sheets: [
-        {
-          name: "Summary",
-          rows: [
-            ["Item", "Cost"],
-            ["Treats", "12"],
-          ],
-          total_rows: 5000,
-          truncated: true,
-        },
-        {
-          name: "Details",
-          rows: [
-            ["Note"],
-            ["Extra details"],
-          ],
-          total_rows: 2,
-          truncated: false,
-        },
-      ],
-    });
+    vi.mocked(api.readSpreadsheet).mockImplementation((_, sheet) =>
+      Promise.resolve({
+        sheets: ["Summary", "Details"],
+        sheet: sheet ?? "Summary",
+        rows: sheet ? [["Note"], ["Extra details"]] : [["Item", "Cost"], ["Treats", "12"]],
+        total_rows: sheet ? 2 : 5000,
+        total_columns: sheet ? 1 : 2,
+        error: null,
+        text_cut: false,
+      })
+    );
 
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/budget.xlsx" />);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/budget.xlsx" />);
     expect(await screen.findByText("Treats")).toBeInTheDocument();
-    expect(screen.getByText(/Showing first 2 of 5,000 rows/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing first 1 of 4,999 rows/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Details" }));
-    expect(screen.getByText("Extra details")).toBeInTheDocument();
+    expect(await screen.findByText("Extra details")).toBeInTheDocument();
   });
 
   it("extracts slide text from PPTX archive and provides Open in default app", async () => {
@@ -205,13 +193,9 @@ describe("FileViewerPane", () => {
         '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Welcome to Tony</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
       ),
     });
-    vi.mocked(api.readBinaryFile).mockResolvedValue({
-      data_b64: bytesToBase64(pptxZip),
-      size_bytes: pptxZip.byteLength,
-      mime_hint: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    });
+    vi.mocked(api.readBinaryFile).mockResolvedValue(pptxZip);
 
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/deck.pptx" />);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/deck.pptx" />);
     expect(await screen.findByText("Welcome to Tony")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Open in default app" }));
@@ -230,7 +214,7 @@ describe("FileViewerPane", () => {
     const open = async (md: string) => {
       textFile(md);
       const onOpenFile = vi.fn();
-      render(<FileViewerPane workspaceId="ws1" filePath="/proj/docs/a.md" onOpenFile={onOpenFile} />);
+      render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/docs/a.md" onOpenFile={onOpenFile} />);
       // fireEvent returns false when the click was stopped from navigating.
       return { onOpenFile, stayed: !fireEvent.click(await screen.findByRole("link")) };
     };
@@ -257,7 +241,7 @@ describe("FileViewerPane", () => {
 
   it("does not let a Markdown file restyle the app", async () => {
     textFile('# Hi\n\n<style>.explorer-bar{color:red}</style>\n\n<div class="ui-veil" style="position:fixed">x</div>\n\n<form action="/x"><button>go</button></form>');
-    const { container } = render(<FileViewerPane workspaceId="ws1" filePath="/proj/a.md" />);
+    const { container } = render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/a.md" />);
     await screen.findByRole("heading", { name: "Hi" });
     const doc = container.querySelector(".viewer-prose")!;
     expect(doc.querySelector("style, form, [style], [class]")).toBeNull();
@@ -268,7 +252,7 @@ describe("FileViewerPane", () => {
       textFile("# On disk");
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "# My draft", file_changed: false });
       const onDirtyChange = vi.fn();
-      render(<FileViewerPane workspaceId="ws1" filePath="/proj/a.md" onDirtyChange={onDirtyChange} />);
+      render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/a.md" onDirtyChange={onDirtyChange} />);
       expect(await screen.findByRole("heading", { name: "My draft" })).toBeInTheDocument();
       expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
       expect(onDirtyChange).toHaveBeenLastCalledWith(true);
@@ -279,7 +263,7 @@ describe("FileViewerPane", () => {
       textFile("# On disk");
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "# My draft", file_changed: false });
       const onDirtyChange = vi.fn();
-      render(<FileViewerPane workspaceId="ws1" filePath="/proj/a.md" onDirtyChange={onDirtyChange} />);
+      render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/a.md" onDirtyChange={onDirtyChange} />);
       await user.click(await screen.findByRole("button", { name: "Edit markdown" }));
       await screen.findByRole("textbox", { name: "File editor" });
       await user.click(screen.getByRole("button", { name: "Preview" }));
@@ -291,7 +275,7 @@ describe("FileViewerPane", () => {
 
   it("offers the default app for a file that is not text", async () => {
     vi.mocked(api.readTextFile).mockRejectedValue("file is not valid UTF-8 text");
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/blob.xyz" />);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/blob.xyz" />);
     expect(await screen.findByRole("button", { name: "Open in default app" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "File editor" })).toBeNull();
   });
@@ -305,16 +289,16 @@ describe("FileViewerPane", () => {
       "ppt/slides/slide1.xml": slide("Shown second"),
       "ppt/slides/slide2.xml": slide("Shown first"),
     });
-    vi.mocked(api.readBinaryFile).mockResolvedValue({ data_b64: bytesToBase64(zip), size_bytes: 1, mime_hint: "" });
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/deck.pptx" />);
+    vi.mocked(api.readBinaryFile).mockResolvedValue(zip);
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/deck.pptx" />);
     expect(await screen.findByText("Shown first")).toBeInTheDocument();
     expect(screen.getByText("Slide 1")).toBeInTheDocument();
   });
 
   it("zooms an image by its size, so scrolling reaches every edge", async () => {
     const user = userEvent.setup();
-    vi.mocked(api.readBinaryFile).mockResolvedValue({ data_b64: btoa("x"), size_bytes: 1, mime_hint: "image/png" });
-    render(<FileViewerPane workspaceId="ws1" filePath="/proj/pic.png" />);
+    vi.mocked(api.readBinaryFile).mockResolvedValue(new Uint8Array([120]));
+    render(<FileViewerPane workspaceId="ws1" paneId="p1" filePath="/proj/pic.png" />);
     const img = await screen.findByRole("img", { name: "pic.png" });
     Object.defineProperties(img, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } });
     fireEvent.load(img);

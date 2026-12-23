@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, ZoomIn, ZoomOut } from "lucide-react";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
-import { base64ToUint8Array } from "../../lib/base64";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { IconButton } from "../ui";
+import { pageKeys, ScrollArea } from "./ScrollArea";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 
 GlobalWorkerOptions.workerSrc = new URL(
@@ -32,9 +32,8 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
 
     api
       .readBinaryFile(filePath)
-      .then(async (res) => {
+      .then(async (data) => {
         if (cancelled) return;
-        const data = base64ToUint8Array(res.data_b64);
         loadingTask = getDocument({ data });
         const doc = await loadingTask.promise;
         if (cancelled) {
@@ -143,13 +142,17 @@ export default function PdfViewer({ filePath }: { filePath: string }) {
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-stage">
+      <ScrollArea className="viewer-stage"
+        onKeyDown={pageKeys((step) =>
+          setPageNum((p) => Math.max(1, Math.min(numPages || 1, p + step)))
+        )}
+      >
         {loading ? (
           <span className="pane-faint">Loading PDF...</span>
         ) : (
           <canvas ref={canvasRef} className="viewer-pdf-canvas" />
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

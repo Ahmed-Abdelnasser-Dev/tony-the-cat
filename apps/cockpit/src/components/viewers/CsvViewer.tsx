@@ -1,56 +1,83 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Code, ExternalLink } from "lucide-react";
+import { Code, ExternalLink } from "lucide-react";
 import { fileExtension } from "../../lib/fileKind";
 import { tell } from "../../lib/news";
+import { basename } from "../../lib/paths";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
+import { DataTable, MAX_COLUMNS, tableSize, WrapButton } from "./DataTable";
+import { ScrollArea } from "./ScrollArea";
 
-const MAX_PREVIEW_ROWS = 2000;
+const MAX_ROWS = 50_000;
 
-function parseDelimited(text: string, delimiter: string): { rows: string[][]; totalRows: number; truncated: boolean } {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  let totalRows = 0;
-
+/** The separator of a `.csv`: the one its first line has most of, outside quotes. */
+function findDelimiter(text: string): string {
+  const counts: Record<string, number> = { ",": 0, ";": 0, "\t": 0 };
+  let quoted = false;
+  let fieldStart = true;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
+    if (quoted) {
+      // A doubled quote is one quote of the text, and the field goes on.
+      if (ch === '"' && text[i + 1] === '"') i += 1;
+      else if (ch === '"') quoted = false;
       continue;
     }
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === delimiter) {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i += 1;
-      row.push(field);
-      field = "";
-      totalRows += 1;
-      if (rows.length <= MAX_PREVIEW_ROWS) rows.push(row);
-      row = [];
-    } else {
-      field += ch;
+    if ((ch === "\n" || ch === "\r") && Object.values(counts).some(Boolean)) break;
+    quoted = fieldStart && ch === '"';
+    fieldStart = ch in counts || ch === "\n" || ch === "\r";
+    if (ch in counts) counts[ch] += 1;
+  }
+  // The sort is stable, so a tie keeps the comma, then the semicolon.
+  return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+}
+
+/**
+ * The header and the first `MAX_ROWS` rows, without the columns that are never drawn.
+ * `totalRows` and `columns` count all of the file.
+ */
+function parseDelimited(text: string, delimiter: string) {
+  const rows: string[][] = [];
+  const separator = delimiter.charCodeAt(0);
+  let row: string[] = [];
+  let fields = 0;
+  let columns = 0;
+  let totalRows = 0;
+  let i = 0;
+  while (i < text.length || fields > 0) {
+    let field = "";
+    // A quote opens a quoted field only at its start; elsewhere it is text.
+    if (text[i] === '"') {
+      let from = i + 1;
+      let end = text.indexOf('"', from);
+      while (end !== -1 && text[end + 1] === '"') {
+        field += text.slice(from, end + 1);
+        from = end + 2;
+        end = text.indexOf('"', from);
+      }
+      field += text.slice(from, end === -1 ? text.length : end);
+      i = end === -1 ? text.length : end + 1;
     }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
+    let end = i;
+    for (; end < text.length; end += 1) {
+      const code = text.charCodeAt(end);
+      if (code === separator || code === 10 || code === 13) break;
+    }
+    field += text.slice(i, end);
+    fields += 1;
+    if (fields <= MAX_COLUMNS && totalRows <= MAX_ROWS) row.push(field);
+    if (end < text.length && text.charCodeAt(end) === separator) {
+      i = end + 1;
+      continue;
+    }
+    i = end + (text[end] === "\r" && text[end + 1] === "\n" ? 2 : 1);
+    columns = Math.max(columns, fields);
+    if (totalRows <= MAX_ROWS) rows.push(row);
     totalRows += 1;
-    if (rows.length <= MAX_PREVIEW_ROWS) rows.push(row);
+    row = [];
+    fields = 0;
   }
-  return { rows, totalRows, truncated: totalRows > MAX_PREVIEW_ROWS + 1 };
+  return { header: rows[0] ?? [], body: rows.slice(1), totalRows: Math.max(0, totalRows - 1), columns };
 }
 
 export default function CsvViewer({
@@ -62,37 +89,14 @@ export default function CsvViewer({
   filePath: string;
   onEdit: () => void;
 }) {
-  const [sortCol, setSortCol] = useState<number | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-
-  const delimiter = fileExtension(filePath) === "tsv" ? "\t" : ",";
-  const parsed = useMemo(() => parseDelimited(content, delimiter), [content, delimiter]);
-
-  const headers = parsed.rows[0] ?? [];
-  const bodyRows = useMemo(() => {
-    const data = parsed.rows.slice(1);
-    if (sortCol === null) return data;
-    return [...data].sort((a, b) => {
-      const av = a[sortCol] ?? "";
-      const bv = b[sortCol] ?? "";
-      const an = Number(av);
-      const bn = Number(bv);
-      const cmp =
-        av !== "" && bv !== "" && !Number.isNaN(an) && !Number.isNaN(bn)
-          ? an - bn
-          : av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" });
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-  }, [parsed, sortCol, sortDir]);
-
-  const toggleSort = (idx: number) => {
-    if (sortCol === idx) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortCol(idx);
-      setSortDir("asc");
-    }
-  };
+  const isTsv = fileExtension(filePath) === "tsv";
+  const [wrap, setWrap] = useState(false);
+  const table = useMemo(() => {
+    const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
+    const delimiter = isTsv ? "\t" : findDelimiter(text);
+    // Where commas separate, they are not also decimals.
+    return { ...parseDelimited(text, delimiter), decimalComma: delimiter !== "," };
+  }, [content, isTsv]);
 
   return (
     <div className="viewer-shell">
@@ -101,11 +105,10 @@ export default function CsvViewer({
           <Code size={14} aria-hidden="true" />
           Edit raw
         </Button>
-                <span className="pane-faint viewer-meta">
-          {parsed.truncated
-            ? `Showing first ${MAX_PREVIEW_ROWS.toLocaleString()} of ${(parsed.totalRows - 1).toLocaleString()} rows`
-            : `${Math.max(0, parsed.totalRows - 1).toLocaleString()} rows`}
+        <span className="pane-faint viewer-meta">
+          {tableSize(table.body.length, table.totalRows, table.columns)}
         </span>
+        <WrapButton on={wrap} onToggle={() => setWrap(!wrap)} />
         <IconButton
           small
           label="Open in default app"
@@ -116,44 +119,20 @@ export default function CsvViewer({
           <ExternalLink size={15} aria-hidden="true" />
         </IconButton>
       </div>
-      <div className="viewer-table-wrap">
-        {headers.length === 0 ? (
+      {table.columns === 0 ? (
+        <ScrollArea className="viewer-table-wrap">
           <p className="pane-empty">This file is empty.</p>
-        ) : (
-          <table className="viewer-table">
-            <thead>
-              <tr>
-                {headers.map((h, i) => (
-                  <th key={i}>
-                    <button
-                      type="button"
-                      className="viewer-th-btn"
-                      onClick={() => toggleSort(i)}
-                    >
-                      <span>{h || `Col ${i + 1}`}</span>
-                      {sortCol === i &&
-                        (sortDir === "asc" ? (
-                          <ArrowUp size={12} aria-hidden="true" />
-                        ) : (
-                          <ArrowDown size={12} aria-hidden="true" />
-                        ))}
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {bodyRows.map((r, ri) => (
-                <tr key={ri}>
-                  {headers.map((_, ci) => (
-                    <td key={ci}>{r[ci] ?? ""}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+        </ScrollArea>
+      ) : (
+        <DataTable
+          label={basename(filePath)}
+          header={table.header}
+          rows={table.body}
+          columns={table.columns}
+          wrap={wrap}
+          decimalComma={table.decimalComma}
+        />
+      )}
     </div>
   );
 }

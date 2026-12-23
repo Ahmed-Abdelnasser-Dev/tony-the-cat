@@ -1,26 +1,17 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { strFromU8, unzipSync } from "fflate";
-import { base64ToUint8Array } from "../../lib/base64";
+import { imageMime } from "../../lib/fileKind";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button, IconButton } from "../ui";
+import { pageKeys, ScrollArea } from "./ScrollArea";
 import { UnsupportedFileView } from "./UnsupportedFileView";
 
 interface SlideData {
   number: number;
   paragraphs: string[];
   images: string[];
-}
-
-function mimeForMedia(path: string): string {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".gif")) return "image/gif";
-  if (lower.endsWith(".webp")) return "image/webp";
-  if (lower.endsWith(".svg")) return "image/svg+xml";
-  return "application/octet-stream";
 }
 
 function extractSlideParagraphs(xml: string): string[] {
@@ -93,9 +84,9 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
 
     api
       .readBinaryFile(filePath)
-      .then((res) => {
+      .then((bytes) => {
         if (cancelled) return;
-        const archive = unzipSync(base64ToUint8Array(res.data_b64));
+        const archive = unzipSync(bytes);
         const parsed: SlideData[] = slideNames(archive).map((name, at) => {
           const xml = strFromU8(archive[name]);
           const paragraphs = extractSlideParagraphs(xml);
@@ -108,7 +99,7 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
               if (!bytes) continue;
               const copy = new Uint8Array(bytes.byteLength);
               copy.set(bytes);
-              const url = URL.createObjectURL(new Blob([copy], { type: mimeForMedia(mediaPath) }));
+              const url = URL.createObjectURL(new Blob([copy], { type: imageMime(mediaPath) }));
               createdUrls.push(url);
               images.push(url);
             }
@@ -172,7 +163,11 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
           Open in default app
         </Button>
       </div>
-      <div className="viewer-doc-wrap">
+      <ScrollArea className="viewer-doc-wrap"
+        onKeyDown={pageKeys((step) =>
+          setActiveIdx((i) => Math.max(0, Math.min((slides?.length ?? 1) - 1, i + step)))
+        )}
+      >
         {!slides ? (
           <p className="pane-empty">Loading presentation...</p>
         ) : !slide ? (
@@ -200,7 +195,7 @@ export default function PptxViewer({ filePath }: { filePath: string }) {
             )}
           </div>
         )}
-      </div>
+      </ScrollArea>
     </div>
   );
 }

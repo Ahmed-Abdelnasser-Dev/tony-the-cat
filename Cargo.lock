@@ -4809,11 +4809,13 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "calamine",
+ "cfb 0.17.0",
  "dirs",
  "gtk",
  "image",
  "libc",
  "png",
+ "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "sysinfo",
@@ -4834,6 +4836,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "zip",
 ]
 
 [[package]]

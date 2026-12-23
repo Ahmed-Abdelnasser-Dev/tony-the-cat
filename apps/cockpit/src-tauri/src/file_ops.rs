@@ -1,40 +1,14 @@
-//! Safe file & folder operations, 25 MB capped binary reads, and spreadsheet parsing.
+//! Safe file & folder operations, and 25 MB capped binary reads.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use calamine::{Data, Reader as _, open_workbook_auto};
 use serde::{Deserialize, Serialize};
 
 /// Hard cap for `read_binary_file` (25 MiB).
 pub const MAX_BINARY_FILE_BYTES: u64 = 26_214_400;
-
-/// Default maximum rows per sheet for `read_spreadsheet`.
-pub const DEFAULT_SPREADSHEET_MAX_ROWS: usize = 2_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BinaryFileResult {
-    pub data_b64: String,
-    pub size_bytes: u64,
-    pub mime_hint: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SpreadsheetSheet {
-    pub name: String,
-    pub rows: Vec<Vec<String>>,
-    pub total_rows: usize,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SpreadsheetData {
-    pub sheets: Vec<SpreadsheetSheet>,
-}
 
 /// Validates a single file or folder name (no path traversal, separators, or empty names).
 pub fn validate_entry_name(name: &str) -> Result<&str, String> {
@@ -65,9 +39,10 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         Some("avi") => "video/x-msvideo",
         Some("mp3") => "audio/mpeg",
         Some("wav") => "audio/wav",
-        Some("ogg" | "oga") => "audio/ogg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
         Some("flac") => "audio/flac",
         Some("m4a") => "audio/mp4",
+        Some("aac") => "audio/aac",
         Some("pdf") => "application/pdf",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
@@ -612,8 +587,8 @@ pub fn run(
     Ok(())
 }
 
-/// Reads a binary file up to `min(max_bytes, 25 MB)` and returns base64 data + MIME hint.
-pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<BinaryFileResult, String> {
+/// Reads a binary file up to `min(max_bytes, 25 MB)`.
+pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>, String> {
     let limit = max_bytes
         .unwrap_or(MAX_BINARY_FILE_BYTES)
         .min(MAX_BINARY_FILE_BYTES);
@@ -631,11 +606,7 @@ pub fn read_binary_file(path: &Path, max_bytes: Option<u64>) -> Result<BinaryFil
     if bytes.len() as u64 > limit {
         return Err(size_limit_error(limit));
     }
-    Ok(BinaryFileResult {
-        size_bytes: bytes.len() as u64,
-        data_b64: BASE64.encode(&bytes),
-        mime_hint: mime_for_path(path).to_string(),
-    })
+    Ok(bytes)
 }
 
 fn size_limit_error(limit: u64) -> String {
@@ -644,60 +615,6 @@ fn size_limit_error(limit: u64) -> String {
     } else {
         format!("File exceeds {limit} byte limit")
     }
-}
-
-/// The text of a cell. Dates are stored as a number of days, which nobody can read.
-#[must_use]
-pub fn cell_text(cell: &Data) -> String {
-    let Data::DateTime(at) = cell else {
-        return cell.to_string();
-    };
-    if at.is_duration() {
-        let seconds = (at.as_f64().abs() * 86_400.0).round() as u64;
-        let sign = if at.as_f64() < 0.0 { "-" } else { "" };
-        return format!("{sign}{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
-    }
-    let (year, month, day, hour, minute, second, _) = at.to_ymd_hms_milli();
-    let date = format!("{year:04}-{month:02}-{day:02}");
-    let time = format!("{hour:02}:{minute:02}:{second:02}");
-    if at.as_f64() < 1.0 {
-        time
-    } else if at.as_f64().fract() == 0.0 {
-        date
-    } else {
-        format!("{date} {time}")
-    }
-}
-
-/// Reads a spreadsheet (`.xlsx`, `.xls`, `.ods`, `.xlsb`) using `calamine`.
-pub fn read_spreadsheet(path: &Path, max_rows: Option<usize>) -> Result<SpreadsheetData, String> {
-    let cap = max_rows.unwrap_or(DEFAULT_SPREADSHEET_MAX_ROWS);
-    let mut workbook = open_workbook_auto(path).map_err(|e| e.to_string())?;
-    let sheet_names = workbook.sheet_names();
-    let mut sheets = Vec::with_capacity(sheet_names.len());
-    for name in sheet_names {
-        let range = workbook
-            .worksheet_range(&name)
-            .map_err(|e| e.to_string())?;
-        let total_rows = range.height();
-        let truncated = total_rows > cap;
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .take(cap)
-            .map(|row| {
-                row.iter()
-                    .map(cell_text)
-                    .collect()
-            })
-            .collect();
-        sheets.push(SpreadsheetSheet {
-            name,
-            rows,
-            total_rows,
-            truncated,
-        });
-    }
-    Ok(SpreadsheetData { sheets })
 }
 
 #[cfg(test)]

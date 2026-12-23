@@ -4,6 +4,7 @@ pub mod file_jobs;
 pub mod file_ops;
 pub mod media_stream;
 pub mod navigation;
+pub mod spreadsheet;
 pub mod agent_status;
 pub mod browser;
 pub mod browser_keys;
@@ -630,16 +631,37 @@ fn cancel_file_job(jobs: tauri::State<'_, file_jobs::Jobs>, id: String) {
 fn read_binary_file(
     path: String,
     max_bytes: Option<u64>,
-) -> Result<file_ops::BinaryFileResult, String> {
-    file_ops::read_binary_file(&PathBuf::from(path), max_bytes)
+) -> Result<tauri::ipc::Response, String> {
+    file_ops::read_binary_file(&PathBuf::from(path), max_bytes).map(tauri::ipc::Response::new)
+}
+
+/// An editor Pane started or stopped playing audio or video.
+#[tauri::command]
+fn report_media_playing(
+    pane_id: String,
+    playing: bool,
+    state: State<'_, AppState>,
+    mem: State<'_, memory::MemoryManager>,
+) -> Result<(), String> {
+    if !playing {
+        mem.note_media_stopped(&pane_id);
+        return Ok(());
+    }
+    let mgr = state.manager.lock().map_err(|e| e.to_string())?;
+    if let Some(workspace_id) = mgr.workspace_of_pane(&pane_id) {
+        mem.note_media_playing(memory::ResourceId { workspace_id, pane_id, sub_id: None });
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
 fn read_spreadsheet(
     path: String,
+    sheet: Option<String>,
     max_rows: Option<usize>,
-) -> Result<file_ops::SpreadsheetData, String> {
-    file_ops::read_spreadsheet(&PathBuf::from(path), max_rows)
+) -> Result<spreadsheet::SpreadsheetData, String> {
+    let max_rows = max_rows.unwrap_or(spreadsheet::DEFAULT_SPREADSHEET_MAX_ROWS);
+    spreadsheet::read_spreadsheet(&PathBuf::from(path), sheet.as_deref(), max_rows)
 }
 
 #[tauri::command]
@@ -1556,6 +1578,7 @@ pub fn run() {
             start_file_job,
             cancel_file_job,
             read_binary_file,
+            report_media_playing,
             read_spreadsheet,
             thumbnails::thumbnail,
             open_path_default,

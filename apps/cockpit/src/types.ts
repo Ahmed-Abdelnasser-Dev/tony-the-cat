@@ -96,21 +96,17 @@ export interface DirEntryItem {
   is_hidden: boolean;
 }
 
-export interface BinaryFileResult {
-  data_b64: string;
-  size_bytes: number;
-  mime_hint: string;
-}
-
-export interface SpreadsheetSheet {
-  name: string;
+/** The names of all sheets, and the rows of one of them. */
+export interface SpreadsheetData {
+  sheets: string[];
+  sheet: string;
   rows: string[][];
   total_rows: number;
-  truncated: boolean;
-}
-
-export interface SpreadsheetData {
-  sheets: SpreadsheetSheet[];
+  total_columns: number;
+  /** Why this sheet has no rows. */
+  error: string | null;
+  /** Some cells were cut to keep the sheet small. */
+  text_cut: boolean;
 }
 
 export interface ContainerSummary {
@@ -594,9 +590,14 @@ export const api = {
   onFileJob: (handler: (event: FileJobEvent) => void): Promise<UnlistenFn> =>
     listen<FileJobEvent>("file-job", (event) => handler(event.payload)),
   readBinaryFile: (path: string, maxBytes?: number) =>
-    invoke<BinaryFileResult>("read_binary_file", { path, maxBytes: maxBytes ?? null }),
-  readSpreadsheet: (path: string, maxRows?: number) =>
-    invoke<SpreadsheetData>("read_spreadsheet", { path, maxRows: maxRows ?? null }),
+    invoke<ArrayBuffer>("read_binary_file", { path, maxBytes: maxBytes ?? null }).then(
+      (bytes) => new Uint8Array(bytes)
+    ),
+  reportMediaPlaying: (paneId: string, playing: boolean) =>
+    invoke<void>("report_media_playing", { paneId, playing }),
+  /** `sheet: null` reads the first one. */
+  readSpreadsheet: (path: string, sheet: string | null, maxRows: number) =>
+    invoke<SpreadsheetData>("read_spreadsheet", { path, sheet, maxRows }),
   /** The bytes of a small JPEG or PNG. */
   thumbnail: (path: string, modifiedMs: number | null) =>
     invoke<ArrayBuffer>("thumbnail", { path, modifiedMs }),
