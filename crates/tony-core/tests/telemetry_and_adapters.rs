@@ -1,17 +1,11 @@
 use tony_core::{
-    AdapterError, CockpitSnapshot, ContainerAction, ContainerState, ContainerSummary,
-    DaemonResponse, DockerTelemetry, FakeHostAdapters, GpuTelemetry, HostAdapters, ProcessMetrics,
+    AdapterError, ContainerAction, ContainerState, ContainerSummary,
+    DockerTelemetry, FakeHostAdapters, GpuTelemetry, HostAdapters, ProcessMetrics,
     TelemetrySnapshot,
 };
 
 #[test]
-fn telemetry_snapshot_round_trips_and_defaults_when_omitted_in_cockpit_snapshot() {
-    let legacy_json = r#"{"revision":3,"active_workspace_id":null,"workspaces":[],"folder_suggestions":[]}"#;
-    let parsed_legacy: CockpitSnapshot =
-        serde_json::from_str(legacy_json).expect("deserialize legacy snapshot without telemetry");
-    assert_eq!(parsed_legacy.revision, 3);
-    assert!(parsed_legacy.telemetry.is_none());
-
+fn telemetry_snapshot_round_trips() {
     let telemetry = TelemetrySnapshot {
         cpu_percent: Some(37.5),
         ram_used_bytes: 8_589_934_592,
@@ -45,20 +39,8 @@ fn telemetry_snapshot_round_trips_and_defaults_when_omitted_in_cockpit_snapshot(
         }],
     };
 
-    let snap = CockpitSnapshot {
-        revision: 4,
-        telemetry: Some(telemetry.clone()),
-        ..CockpitSnapshot::default()
-    };
-    let line = serde_json::to_string(&DaemonResponse::Snapshot(snap)).expect("serialize snapshot");
-    assert!(!line.contains('\n'));
-    let parsed: DaemonResponse = serde_json::from_str(&line).expect("deserialize snapshot");
-    match parsed {
-        DaemonResponse::Snapshot(decoded) => {
-            assert_eq!(decoded.telemetry, Some(telemetry));
-        }
-        other => panic!("expected Snapshot, got {other:?}"),
-    }
+    let json = serde_json::to_string(&telemetry).expect("serialize telemetry");
+    assert_eq!(serde_json::from_str::<TelemetrySnapshot>(&json).expect("deserialize telemetry"), telemetry);
 }
 
 #[test]

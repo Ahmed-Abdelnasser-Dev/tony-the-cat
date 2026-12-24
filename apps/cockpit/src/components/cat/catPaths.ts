@@ -47,5 +47,3 @@ export const COAT = {
     "M88.5 25C88 30.5 85.5 35.5 81.5 39.5C86.5 37 90.5 33 92 28Z",
     TEMPLE[2],
     TEMPLE[3]]};
-/** An eye hole in the one-color mark. */
-export const MARK_EYE = "M36 45C44 44.5 53 46.5 60 52.5C58.5 59.5 53 63 47.5 62.5C40.5 62 36 55 36 45Z";

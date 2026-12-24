@@ -17,21 +17,7 @@ Status: `idea` (captured), `needs-talk` (open design questions), `ready` (spec-a
 - **Quiet by default, fun by choice.** Every sound, animation, and mascot behavior has an off switch, and reduced-motion is honored.
 - **Plain files over hidden state.** Themes, sounds, skills, and presets are drop-in files that can be versioned and shared. Existing `~/.config/kitty/` configs are never touched.
 
-## Already partly built
-
-Many items extend what exists in `docs/project-idea.md` instead of starting from zero.
-
-| Item | Exists today | Remaining work |
-|---|---|---|
-| 12 Shortcuts | Global shortcuts (`Ctrl+K`, `Ctrl+B`, `Ctrl+Alt+[`/`]`, `Ctrl+Alt+F`, `Ctrl+Alt+R`) | Remapping, Pane navigation, jump to Nth Workspace, cheat sheet |
-| 15 Palette | `Ctrl+K` palette | Cover every action, mode prefixes, show keybindings |
-| 16 Session restore | `workspaces.toml` restores Workspaces, Panes, layout presets | cwd, open files, unsaved buffers, scrollback |
-| 11 AI notifications | Running/attention dots per Pane in the sidebar | Real signals, sound, desktop notification, Workspace-level dot |
-| 7 AI profiles | Claude / Gemini / Codex quick buttons | Configurable profiles (model, mode, args, env) |
-| 10 Monitoring | System & Containers view, status bar telemetry | Per-Workspace and per-Pane attribution |
-| 25 Containers | Docker/Podman status Adapter and view | Compose services, logs, controls |
-| 3 Browser | HTTP/HTTPS preview Pane | DevTools, device emulation, dev-server detection |
-| 4 Rearranging | Resizable split, `70/30`, `50/50`, `Focus` presets | Real docking and free resizing |
+What exists today is in `README.md`. Check there first: several ideas below are partly or fully built.
 
 ## Shared building blocks
 
