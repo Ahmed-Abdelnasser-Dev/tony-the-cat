@@ -186,6 +186,96 @@ html.light .ui-button:hover { filter: brightness(0.95); }
 .ui-meter { height: 6px; overflow: hidden; border-radius: 3px; background: var(--color-pop-hover); }
 .ui-meter > div { height: 100%; border-radius: 3px; background: var(--color-soft); }
 
+.ui-gauge {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-input);
+}
+.ui-gauge-arc {
+  position: relative;
+  width: 100%;
+  max-width: 112px;
+  aspect-ratio: 100 / 60;
+}
+.ui-gauge-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ui-gauge-track,
+.ui-gauge-fill {
+  fill: none;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.ui-gauge-track { stroke: var(--color-line); }
+.ui-gauge-fill {
+  stroke: var(--color-accent);
+  transition: stroke-dashoffset var(--t-move) var(--ease), stroke var(--t-menu) ease;
+}
+.ui-gauge[data-high="true"] .ui-gauge-fill { stroke: var(--color-bad); }
+.ui-gauge[data-unavailable="true"] .ui-gauge-fill { opacity: 0; }
+.ui-gauge-value {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 4px;
+  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+}
+.ui-gauge[data-high="true"] .ui-gauge-value { color: var(--color-bad); }
+.ui-gauge[data-unavailable="true"] .ui-gauge-value { color: var(--color-faint); font-size: 14px; }
+.ui-gauge-meta {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+.ui-gauge-label {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ui-gauge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-gauge-icon {
+  display: inline-flex;
+  color: var(--color-faint);
+}
+.ui-gauge-sub {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-gauge-fill { transition: none; }
+}
+html[data-still] .ui-gauge-fill { transition: none; }
+
 .ui-status { display: block; flex: none; color: var(--color-faint); }
 .ui-status[data-status="needs-you"] { color: var(--color-accent); }
 .ui-status[data-status="failed"] { color: var(--color-bad); }

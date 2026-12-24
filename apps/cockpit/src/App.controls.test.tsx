@@ -93,7 +93,7 @@ it("rename, icon and color, keep awake, idle, sleep, remove: the project's menu"
   await waitFor(() => expect(name).toHaveFocus());
   await user.keyboard("shop{Enter}");
   expect(api.renameWorkspace).toHaveBeenCalledWith("ws-1", "shop");
-  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull());
   await projectMenu(user, "Keep awake");
   expect(api.setWorkspaceKeepAwake).toHaveBeenCalledWith("ws-1", true);
   await projectMenu(user, "Make idle");
@@ -141,4 +141,14 @@ it("hiding the list leaves only the projects and the sessions", async () => {
   expect(screen.getByRole("navigation", { name: "Projects" })).toBeInTheDocument();
   await user.click(button("Show the list"));
   expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+});
+
+it("a file that is already open: its session comes forward instead of a second editor", async () => {
+  vi.mocked(api.listDirEntries).mockResolvedValue([
+    { name: "main.ts", path: "/p/main.ts", is_dir: false, size_bytes: 1, modified_ms: null, is_hidden: false },
+  ]);
+  const user = await start();
+  await user.dblClick(await screen.findByTitle("/p/main.ts"));
+  // `false`: not always a new session.
+  expect(api.openPane).toHaveBeenCalledWith("ws-1", { type: "editor", file_path: "/p/main.ts" }, false, null);
 });

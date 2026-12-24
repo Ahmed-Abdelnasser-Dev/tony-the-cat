@@ -125,7 +125,7 @@ panes = [
         fs::create_dir(dir.path().join("target")).unwrap();
         fs::write(dir.path().join("Cargo.toml"), "[package]").unwrap();
 
-        let items = list_directory(dir.path()).unwrap();
+        let items = list_directory(dir.path(), false).unwrap();
         assert_eq!(items.len(), 2);
         assert!(items[0].is_dir && items[0].name == "src");
         assert!(!items[1].is_dir && items[1].name == "Cargo.toml");

@@ -21,6 +21,7 @@ import { classifyShortcut } from "../lib/shortcuts";
 import { getShortcutConfig } from "../lib/shortcutStore";
 import { noteStarted } from "../lib/agentStatus";
 import { TERMINAL_FONT, terminalContrast, terminalTheme } from "../lib/terminalTheme";
+import { useColorProfile } from "../lib/colorProfiles";
 import { ContextMenu } from "./ContextMenu";
 import { Button } from "./ui";
 import { tell } from "../lib/news";
@@ -70,6 +71,9 @@ export function TerminalPane({
   const ptyReadyRef = useRef(false);
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  const profile = useColorProfile();
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   const size = useTextSize(paneId);
   /** The size the terminal has now. */
   const shownSizeRef = useRef(size);
@@ -174,7 +178,7 @@ export function TerminalPane({
       fontSize: (shownSizeRef.current = textSize(paneId)),
       lineHeight: 1.42,
       fontFamily: TERMINAL_FONT,
-      theme: terminalTheme(theme, focusedRef.current),
+      theme: terminalTheme(theme, focusedRef.current, profileRef.current),
       minimumContrastRatio: terminalContrast(theme),
       scrollback: 5000,
       allowProposedApi: false,
@@ -442,10 +446,10 @@ export function TerminalPane({
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = terminalTheme(theme, focused);
+      termRef.current.options.theme = terminalTheme(theme, focused, profile);
       termRef.current.options.minimumContrastRatio = terminalContrast(theme);
     }
-  }, [theme, focused]);
+  }, [theme, focused, profile]);
 
   useEffect(() => {
     const term = termRef.current;

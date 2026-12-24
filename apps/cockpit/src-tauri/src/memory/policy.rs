@@ -111,7 +111,8 @@ pub fn loss_class(kind: ResourceKind, s: &Signals) -> LossClass {
         }
         ResourceKind::Files | ResourceKind::System => LossClass::Free,
         ResourceKind::Editor => {
-            if s.dirty {
+            // `audio`: the Pane plays an audio or video file.
+            if s.dirty || s.audio {
                 LossClass::NeverAuto
             } else {
                 LossClass::Free
@@ -383,6 +384,26 @@ mod tests {
         for c in cases {
             assert_eq!(run(&[c.clone()], n), vec![], "{:?}", c.kind);
         }
+    }
+
+    #[test]
+    fn a_playing_editor_is_never_auto() {
+        let n = now();
+        let mut s = hidden(n, 3600);
+        assert_eq!(loss_class(ResourceKind::Editor, &s), LossClass::Free);
+        s.audio = true;
+        assert_eq!(loss_class(ResourceKind::Editor, &s), LossClass::NeverAuto);
+        assert!(run(&[snap(ResourceKind::Editor, LifecycleState::Awake, s)], n).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_viewer_pane_is_free_and_sleeps() {
+        let n = now();
+        // A read-only viewer: an editor Resource with nothing unsaved and nothing playing.
+        assert_eq!(loss_class(ResourceKind::Editor, &hidden(n, 6)), LossClass::Free);
+        let at = |secs| snap(ResourceKind::Editor, LifecycleState::Awake, hidden(n, secs));
+        assert_eq!(run(&[at(4)], n), vec![]);
+        assert_eq!(run(&[at(6)], n), vec![Action::Sleep(id("p"))]);
     }
 
     #[test]

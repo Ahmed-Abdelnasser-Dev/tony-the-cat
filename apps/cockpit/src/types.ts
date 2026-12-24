@@ -92,6 +92,21 @@ export interface DirEntryItem {
   path: string;
   is_dir: boolean;
   size_bytes: number;
+  modified_ms: number | null;
+  is_hidden: boolean;
+}
+
+/** The names of all sheets, and the rows of one of them. */
+export interface SpreadsheetData {
+  sheets: string[];
+  sheet: string;
+  rows: string[][];
+  total_rows: number;
+  total_columns: number;
+  /** Why this sheet has no rows. */
+  error: string | null;
+  /** Some cells were cut to keep the sheet small. */
+  text_cut: boolean;
 }
 
 export interface ContainerSummary {
@@ -347,6 +362,29 @@ export interface GraphicsState {
   failed: boolean;
 }
 
+/** Where a raised interface leaves the pointer to the web pages: on `pages`, beside `cards`. */
+export interface PassThrough {
+  pages: { x: number; y: number; width: number; height: number }[];
+  cards: { x: number; y: number; width: number; height: number }[];
+}
+
+export type FileJobKind = "copy" | "move" | "trash";
+
+/** The `file-job` event. */
+export interface FileJobEvent {
+  id: string;
+  kind: FileJobKind;
+  state: "running" | "done" | "failed" | "cancelled";
+  current: string | null;
+  items_done: number;
+  items_total: number;
+  bytes_done: number;
+  bytes_total: number;
+  /** The created or moved paths, on the final event. */
+  results: string[];
+  error: string | null;
+}
+
 export const api = {
   /** Something the user should know from before the window opened. Returned once. */
   takeStartupNotice: () => invoke<string | null>("take_startup_notice"),
@@ -456,7 +494,8 @@ export const api = {
   browserHide: (paneId: string, tabId: string, covered: boolean) =>
     invoke<void>("browser_hide", { paneId, tabId, covered }),
   /** Linux: puts the interface above the web pages, or back below them. */
-  browserCover: (covered: boolean) => invoke<void>("browser_cover", { covered }),
+  browserCover: (covered: boolean, through?: PassThrough) =>
+    invoke<void>("browser_cover", { covered, through: through ?? null }),
   browserHidePane: (paneId: string) => invoke<void>("browser_hide_pane", { paneId }),
   browserNavigate: (paneId: string, tabId: string, url: string) =>
     invoke<void>("browser_navigate", { paneId, tabId, url }),
@@ -539,7 +578,39 @@ export const api = {
     invoke<TelemetrySnapshot>("start_container", { idOrName }),
   stopContainer: (idOrName: string) =>
     invoke<TelemetrySnapshot>("stop_container", { idOrName }),
-  listDirEntries: (path: string) => invoke<DirEntryItem[]>("list_dir_entries", { path }),
+  listDirEntries: (path: string, includeHidden = false) =>
+    invoke<DirEntryItem[]>("list_dir_entries", { path, includeHidden }),
+  createFile: (dir: string, name: string) => invoke<string>("create_file", { dir, name }),
+  createDir: (dir: string, name: string) => invoke<string>("create_dir", { dir, name }),
+  renamePath: (path: string, newName: string) =>
+    invoke<string>("rename_path", { path, newName }),
+  startFileJob: (kind: FileJobKind, sources: string[], destDir: string | null) =>
+    invoke<string>("start_file_job", { kind, sources, destDir }),
+  cancelFileJob: (id: string) => invoke<void>("cancel_file_job", { id }),
+  /** `false`: the path is not there yet. An error: it is not watched. Used by `lib/fileWatch`. */
+  watchPath: (path: string) => invoke<boolean>("watch_path", { path }),
+  unwatchPath: (path: string) => invoke<void>("unwatch_path", { path }),
+  /** Looks whether the watched folders are still where they were. */
+  checkWatches: () => invoke<void>("check_watches"),
+  onPathsChanged: (handler: (payload: { paths: string[] }) => void): Promise<UnlistenFn> =>
+    listen<{ paths: string[] }>("paths-changed", (event) => handler(event.payload)),
+  onFileJob: (handler: (event: FileJobEvent) => void): Promise<UnlistenFn> =>
+    listen<FileJobEvent>("file-job", (event) => handler(event.payload)),
+  readBinaryFile: (path: string, maxBytes?: number) =>
+    invoke<ArrayBuffer>("read_binary_file", { path, maxBytes: maxBytes ?? null }).then(
+      (bytes) => new Uint8Array(bytes)
+    ),
+  reportMediaPlaying: (paneId: string, playing: boolean) =>
+    invoke<void>("report_media_playing", { paneId, playing }),
+  /** `sheet: null` reads the first one. */
+  readSpreadsheet: (path: string, sheet: string | null, maxRows: number) =>
+    invoke<SpreadsheetData>("read_spreadsheet", { path, sheet, maxRows }),
+  /** The bytes of a small JPEG or PNG. */
+  thumbnail: (path: string, modifiedMs: number | null) =>
+    invoke<ArrayBuffer>("thumbnail", { path, modifiedMs }),
+  openPathDefault: (path: string) => invoke<void>("open_path_default", { path }),
+  authorizeMediaPath: (path: string) => invoke<string>("authorize_media_path", { path }),
+  revokeMediaPath: (url: string) => invoke<void>("revoke_media_path", { url }),
   readTextFile: (path: string) => invoke<TextFile>("read_text_file", { path }),
   /** `expectedVersion: null` overwrites whatever is on disk. */
   writeTextFile: (

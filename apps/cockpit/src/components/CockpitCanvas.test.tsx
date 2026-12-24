@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
+import { EditorView } from "@codemirror/view";
 import { noteEnded, noteStarted } from "../lib/agentStatus";
 import { changeTextSize, keepTextSizes, textSize } from "../lib/textSize";
 import { noteKey, startMotion } from "../lib/motion";
@@ -736,8 +737,11 @@ describe("CockpitCanvas", () => {
 
     expect(header("total.ts").queryByRole("button", { name: "Save" })).toBeNull();
     const text = await screen.findByRole("textbox", { name: "File editor" });
-    await waitFor(() => expect(text).toHaveValue("a"));
-    fireEvent.change(text, { target: { value: "ab" } });
+    await waitFor(() => expect(text).toHaveTextContent("a"));
+    const view = EditorView.findFromDOM(text)!;
+    act(() => {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "ab" } });
+    });
     expect(header("total.ts").getByText("Unsaved")).toBeInTheDocument();
     expect(header("total.ts").getByRole("button", { name: "Save" })).toBeEnabled();
   });

@@ -27,11 +27,19 @@ tauri-plugin-clipboard-manager = "2"
 # The plugin cannot read copied files. Same version and features as the plugin uses.
 arboard = { version = "3.6", features = ["wayland-data-control"] }
 png = "0.18"
+# Explorer thumbnails: only the formats that get one.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "=2.7.3"
 url.workspace = true
 tokio = { version = "1.54", features = ["full"] }
 sysinfo.workspace = true
+trash = "5"
+notify = "9"
+calamine = "0.40"
+# The versions calamine reads with. .ods files are read with them directly (spreadsheet/ods.rs).
+quick-xml = "0.42"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Same versions Tauri 2.12 links; used to overlay browser webviews and attach
 # native navigation/error/favicon signals on Linux and Windows.
@@ -42,8 +50,10 @@ webkit2gtk = "2.0"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_UI_Input_KeyboardAndMouse"] }
 windows-core = "0.62"
 
 [dev-dependencies]
 tempfile = "3"
+# The version calamine reads .xls with: tests build one with it.
+cfb = "0.17"

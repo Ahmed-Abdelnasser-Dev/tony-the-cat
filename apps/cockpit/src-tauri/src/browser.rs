@@ -56,6 +56,13 @@ pub const MAX_ZOOM: f64 = 2.5;
 /// without touching Tauri IPC.
 const INITIALIZATION_SCRIPT: &str = include_str!("browser_page.js");
 
+/// Where a raised interface leaves the pointer to the web pages: on `pages`, beside `cards`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PassThrough {
+    pub pages: Vec<Bounds>,
+    pub cards: Vec<Bounds>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct Bounds {
     pub x: f64,
@@ -786,13 +793,22 @@ pub async fn browser_hide(
 /// Puts the main UI above all web pages, or back below them. It leaves holes where they show.
 /// Only Linux can swap them; elsewhere the UI hides a covered page.
 #[tauri::command]
-pub async fn browser_cover(app: AppHandle, covered: bool) -> Result<(), String> {
+pub async fn browser_cover(
+    app: AppHandle,
+    covered: bool,
+    through: Option<PassThrough>,
+) -> Result<(), String> {
     let _guard = SHOW_LOCK.lock().await;
+    // Raised only for cards, the interface takes neither the keyboard nor the pointer beside them.
+    let takes_over = covered && through.is_none();
     #[cfg(target_os = "linux")]
     if let Some(main) = app.get_webview("main") {
-        main.with_webview(move |pv| gtk_layer::cover(&pv.inner(), covered)).map_err(|e| e.to_string())?;
+        main.with_webview(move |pv| gtk_layer::cover(&pv.inner(), covered, through.as_ref()))
+            .map_err(|e| e.to_string())?;
     }
-    if covered {
+    #[cfg(not(target_os = "linux"))]
+    let _ = through;
+    if takes_over {
         focus_main_webview(&app);
     }
     Ok(())
@@ -1863,6 +1879,9 @@ mod gtk_layer {
         static OVERLAY: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
         /// Whether the main webview is above the browser webviews.
         static COVERED: Cell<bool> = const { Cell::new(false) };
+        /// The main webview and where it last let the pointer through, kept for a first page
+        /// that arrives when the interface is raised already.
+        static RAISED: RefCell<Option<(WebView, Option<super::PassThrough>)>> = const { RefCell::new(None) };
         /// Exact overlay allocation rectangles keyed by widget pointer.
         /// Using `connect_get_child_position` avoids `set_size_request` (which
         /// locks GTKApplicationWindow's minimum size on Wayland/X11) and avoids
@@ -1953,15 +1972,46 @@ mod gtk_layer {
         }
         overlay.queue_allocate();
         child.show_all();
+        // Before the first page there were no windows to shape.
+        RAISED.with(|slot| {
+            if let Some((main, through)) = slot.borrow().as_ref() {
+                shape_input(main, through.as_ref());
+            }
+        });
     }
 
-    pub fn cover(main: &WebView, covered: bool) {
+    /// The input shape of the main webview's windows: all of it, but for `through.pages` beside
+    /// `through.cards`.
+    fn shape_input(main: &WebView, through: Option<&super::PassThrough>) {
+        // Far more than any window, so a later resize needs no new shape.
+        let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, 1 << 20, 1 << 20));
+        if let Some(through) = through {
+            let rect = |b: &Bounds| {
+                let r = to_rect(*b);
+                gtk::cairo::RectangleInt::new(r.x(), r.y(), r.width(), r.height())
+            };
+            for page in &through.pages {
+                let _ = region.subtract_rectangle(&rect(page));
+            }
+            for card in &through.cards {
+                let _ = region.union_rectangle(&rect(card));
+            }
+        }
+        // The overlay gives each of its widgets a window around the widget's own.
+        for window in [main.window(), main.parent_window()].into_iter().flatten() {
+            window.input_shape_combine_region(&region, 0, 0);
+        }
+    }
+
+    pub fn cover(main: &WebView, covered: bool, through: Option<&super::PassThrough>) {
         COVERED.set(covered);
+        RAISED.with(|slot| *slot.borrow_mut() = Some((main.clone(), through.cloned())));
         OVERLAY.with(|slot| {
             let slot = slot.borrow();
             // Without a page there is nothing to swap.
             let Some(overlay) = slot.as_ref() else { return };
             overlay.reorder_overlay(main, if covered { -1 } else { 0 });
+            shape_input(main, through);
             overlay.queue_draw();
         });
     }

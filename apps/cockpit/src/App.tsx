@@ -33,12 +33,14 @@ import {
   type KeyboardOwner,
 } from "./lib/keyboardOwner";
 import { noteKey } from "./lib/motion";
+import { applyColorProfile, useColorProfile } from "./lib/colorProfiles";
 import { AGENT_BRAND } from "./components/BrandIcons";
 import { NewProject } from "./components/dialogs/NewProject";
 import { CloseQuestion, RemoveQuestion, SleepQuestion } from "./components/dialogs/Questions";
 import { Settings } from "./components/dialogs/Settings";
 import { EditMenu } from "./components/EditMenu";
 import { CatCorner } from "./components/cat/CatCorner";
+import { FileJobs } from "./components/FileJobs";
 import { tell } from "./lib/news";
 import { keepSessionMarks, startAgentStatus } from "./lib/agentStatus";
 import { changeTextSize, keepTextSizes } from "./lib/textSize";
@@ -145,6 +147,7 @@ export function App() {
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     localStorage.getItem("cockpit-theme") === "light" ? "light" : "dark"
   );
+  const colorProfile = useColorProfile();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -253,6 +256,10 @@ export function App() {
     }
     localStorage.setItem("cockpit-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    applyColorProfile(colorProfile);
+  }, [colorProfile]);
 
   // Tells Tony that the window drew, and later that it stayed up: this start with the graphics
   // card worked.
@@ -1579,7 +1586,7 @@ export function App() {
           onToggleFocus={handleToggleFocus}
           onClosePane={(pane) => void handleRequestClosePane(pane)}
           onOpenFile={(path) =>
-            void handleOpenPane({ type: "editor", file_path: path }, true)
+            void handleOpenPane({ type: "editor", file_path: path })
           }
           onUpdatePaneUrl={(paneId, url) => {
             if (!activeWs) return;
@@ -1591,6 +1598,7 @@ export function App() {
           onDirtyChange={handleDirtyChange}
         />
         </div>
+        <FileJobs />
       </div>
 
       <Search

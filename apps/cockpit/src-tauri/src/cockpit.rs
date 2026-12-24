@@ -196,6 +196,8 @@ pub struct DirEntryItem {
     pub path: PathBuf,
     pub is_dir: bool,
     pub size_bytes: u64,
+    pub modified_ms: Option<u64>,
+    pub is_hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1092,7 +1094,22 @@ pub fn detect_integrations(resolver: &dyn ToolResolver) -> Vec<IntegrationItem> 
         .collect()
 }
 
-pub fn list_directory(dir: &Path) -> anyhow::Result<Vec<DirEntryItem>> {
+fn is_hidden_entry(name: &str, _meta: &fs::Metadata) -> bool {
+    if name.starts_with('.') || name == "target" || name == "node_modules" {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if (_meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn list_directory(dir: &Path, include_hidden: bool) -> anyhow::Result<Vec<DirEntryItem>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir)? {
         let Ok(entry) = entry else {
@@ -1102,19 +1119,27 @@ pub fn list_directory(dir: &Path) -> anyhow::Result<Vec<DirEntryItem>> {
         let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
-        if name == ".git" || name == "target" || name == "node_modules" {
-            continue;
-        }
         // Follow symlinks with `fs::metadata` so symlinked directories open as directories;
         // fall back to `entry.metadata()` for broken symlinks, and skip vanished entries.
         let Ok(meta) = fs::metadata(&path).or_else(|_| entry.metadata()) else {
             continue;
         };
+        let is_hidden = is_hidden_entry(name, &meta);
+        if !include_hidden && is_hidden {
+            continue;
+        }
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         entries.push(DirEntryItem {
             name: name.to_string(),
             path,
             is_dir: meta.is_dir(),
             size_bytes: meta.len(),
+            modified_ms,
+            is_hidden,
         });
     }
     entries.sort_by(|a, b| {

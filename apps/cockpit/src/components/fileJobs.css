@@ -1,0 +1,11 @@
+/* Over the Panes, so they keep their size, and right of Tony's widest, which ends at 340px. */
+.file-jobs { position: absolute; z-index: 25; right: 16px; bottom: 16px; display: flex; width: min(360px, 100% - 364px); max-height: 232px; flex-direction: column; gap: 6px; overflow-y: auto; }
+/* In the frame's second row, where a web page would be drawn over them. */
+.file-jobs[data-docked] { position: static; grid-area: 2 / 2; justify-self: end; width: min(360px, 100%); }
+.file-jobs[data-docked]:has(.file-job) { padding: 0 8px 8px 0; }
+.file-job { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 8px 8px 8px 12px; border: 1px solid var(--color-pop-edge); border-radius: 12px; background: var(--color-pop); box-shadow: var(--shadow-pop); }
+.file-job-headline { grid-column: 1; font-weight: 600; }
+.file-job > .ui-button { grid-area: 1 / 2 / span 2; }
+.file-job-name { grid-column: 1; min-height: 1.4em; overflow: hidden; color: var(--color-soft); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.file-job > .ui-meter { grid-column: 1 / -1; margin-top: 6px; }
+.file-job-bytes { grid-column: 1 / -1; margin-top: 4px; color: var(--color-faint); font-size: 12px; font-variant-numeric: tabular-nums; }

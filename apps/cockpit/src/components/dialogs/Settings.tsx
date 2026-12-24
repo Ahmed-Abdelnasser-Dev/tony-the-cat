@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { Info, Keyboard, Palette, SlidersHorizontal } from "lucide-react";
 import pkg from "../../../package.json";
 import { setCopyOnSelect, useCopyOnSelect } from "../../lib/clipboardSettings";
+import { setColorProfile, useColorProfile } from "../../lib/colorProfiles";
 import {
   CATS,
   setAnimations,
@@ -16,6 +18,7 @@ import { api, type GraphicsState } from "../../types";
 import { Tony } from "../cat/Tony";
 import { ShortcutSettings } from "../ShortcutSettings";
 import { Dialog, Segmented, Switch } from "../ui";
+import { ThemePicker } from "./ThemePicker";
 
 export type Theme = "dark" | "light";
 
@@ -26,6 +29,15 @@ export interface SettingsProps {
   onClose: () => void;
   onFallbackFocus?: () => void;
 }
+
+type Section = "appearance" | "behavior" | "shortcuts" | "about";
+
+const SECTIONS: readonly { id: Section; label: string; icon: typeof Palette }[] = [
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "behavior", label: "Behavior", icon: SlidersHorizontal },
+  { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+  { id: "about", label: "About", icon: Info },
+];
 
 const CAT_NAMES: Record<Cat, string> = { brown: "Tony", gray: "Asteroid Destroyer", bw: "Black and white" };
 
@@ -128,7 +140,7 @@ function Version() {
 function CatSetting() {
   return (
     <>
-      <p className="mt-2">Cat</p>
+      <p className="settings-label">Cat</p>
       <Segmented
         label="Cat"
         className="cat-choice"
@@ -136,7 +148,7 @@ function CatSetting() {
         options={CATS.map((cat) => ({
           value: cat,
           label: CAT_NAMES[cat],
-          picture: <Tony mood="calm" width={84} cat={cat} />,
+          picture: <Tony mood="calm" width={64} cat={cat} />,
         }))}
         onChange={setCat}
       />
@@ -144,27 +156,97 @@ function CatSetting() {
   );
 }
 
+function SettingsContent({ theme, onTheme }: { theme: Theme; onTheme: (theme: Theme) => void }) {
+  const [section, setSection] = useState<Section>("appearance");
+  const profile = useColorProfile();
+  const baseId = useId();
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const delta = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    const at = SECTIONS.findIndex((s) => s.id === section);
+    const next = (at + delta + SECTIONS.length) % SECTIONS.length;
+    setSection(SECTIONS[next].id);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  };
+
+  return (
+    <div className="settings-shell">
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        aria-orientation="vertical"
+        className="settings-nav"
+        onKeyDown={onTabKeyDown}
+      >
+        {SECTIONS.map(({ id, label, icon: Icon }) => {
+          const active = section === id;
+          return (
+            <button
+              key={id}
+              id={`${baseId}-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`${baseId}-panel-${id}`}
+              tabIndex={active ? 0 : -1}
+              className="settings-tab"
+              onClick={() => setSection(id)}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        id={`${baseId}-panel-${section}`}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-${section}`}
+        className="settings-panel"
+      >
+        {section === "appearance" && (
+          <>
+            <Row name="Mode">
+              <Segmented
+                label="Appearance"
+                value={theme}
+                options={[
+                  { value: "dark", label: "Dark" },
+                  { value: "light", label: "Light" },
+                ]}
+                onChange={onTheme}
+              />
+            </Row>
+            <p className="settings-label">Color profile</p>
+            <ThemePicker mode={theme} value={profile} onChange={setColorProfile} />
+            <CatSetting />
+          </>
+        )}
+
+        {section === "behavior" && (
+          <>
+            <AnimationsSetting />
+            <CatSoundsSetting />
+            <CopySetting />
+            <GraphicsSetting />
+          </>
+        )}
+
+        {section === "shortcuts" && <ShortcutSettings />}
+
+        {section === "about" && <Version />}
+      </div>
+    </div>
+  );
+}
+
 export function Settings({ open, theme, onTheme, onClose, onFallbackFocus }: SettingsProps) {
   return (
-    <Dialog open={open} title="Settings" width={520} onClose={onClose} onFallbackFocus={onFallbackFocus}>
-      <Row name="Appearance">
-        <Segmented
-          label="Appearance"
-          value={theme}
-          options={[
-            { value: "dark", label: "Dark" },
-            { value: "light", label: "Light" },
-          ]}
-          onChange={onTheme}
-        />
-      </Row>
-      <CatSetting />
-      <AnimationsSetting />
-      <CatSoundsSetting />
-      <CopySetting />
-      <GraphicsSetting />
-      <ShortcutSettings />
-      <Version />
+    <Dialog open={open} title="Settings" width={620} onClose={onClose} onFallbackFocus={onFallbackFocus}>
+      <SettingsContent theme={theme} onTheme={onTheme} />
     </Dialog>
   );
 }

@@ -32,9 +32,9 @@ import { TerminalPane } from "./TerminalPane";
 import {
   FileExplorerView,
   SystemView,
-  TextEditorView,
   WebpageView,
 } from "./PaneViews";
+import { FileViewerPane } from "./FileViewerPane";
 
 export interface CockpitCanvasProps {
   workspace: DesktopWorkspace | null;
@@ -1086,6 +1086,7 @@ function PaneContainer({
         )}
         {pane.kind.type === "files" && (
           <FileExplorerView
+            paneId={pane.id}
             rootDir={pane.cwd ?? rootDir}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
@@ -1093,9 +1094,11 @@ function PaneContainer({
           />
         )}
         {pane.kind.type === "editor" && (
-          <TextEditorView
+          <FileViewerPane
+            paneId={pane.id}
             workspaceId={workspaceId}
             filePath={pane.kind.file_path}
+            onOpenFile={onOpenFile}
             focused={focused}
             focusRequestSeq={focusRequestSeq}
             onDirtyChange={onDirtyChange}

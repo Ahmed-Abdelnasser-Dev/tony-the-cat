@@ -29,6 +29,7 @@ describe("ShortcutSettings", () => {
     ({ unmount } = render(
       <Settings open theme="dark" onTheme={vi.fn()} onClose={onClose} />
     ));
+    fireEvent.click(screen.getByRole("tab", { name: "Shortcuts" }));
   });
   afterEach(() => act(() => resetAllShortcuts()));
 
@@ -164,6 +165,7 @@ describe("ShortcutSettings text size keys", () => {
   it("names the three and lets them be changed", () => {
     resetAllShortcuts();
     render(<Settings open theme="dark" onTheme={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Shortcuts" }));
     expect(button("Larger text: Ctrl++")).toBeEnabled();
     expect(button("Smaller text: Ctrl+-")).toBeEnabled();
     expect(button("Normal text size: Ctrl+0")).toBeEnabled();

@@ -57,3 +57,20 @@ export function relativePath(dir: string, path: string): string {
 export function basename(path: string): string {
   return path.split(SEP).filter(Boolean).pop() ?? "";
 }
+
+/** The file a relative link in the document `from` points at, without its `#part` or `?query`. */
+export function resolveLink(from: string, href: string): string {
+  let link = href.replace(/[?#].*$/, "");
+  try {
+    link = decodeURIComponent(link);
+  } catch {
+    // A lone "%" is part of the name.
+  }
+  if (rootLength(link) > 0) return link;
+  let at = parentDir(from) ?? from;
+  for (const part of link.split(SEP)) {
+    if (part === "..") at = parentDir(at) ?? at;
+    else if (part && part !== ".") at = joinPath(at, part);
+  }
+  return at;
+}

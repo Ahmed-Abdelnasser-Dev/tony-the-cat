@@ -1,212 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Folder, RefreshCw } from "lucide-react";
-import { writeClipboardText } from "../lib/clipboard";
-import { basename, isRoot, parentDir, relativePath } from "../lib/paths";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Activity, WrapText } from "lucide-react";
 import {
   api,
   type DesktopPane,
-  type DirEntryItem,
   type DraftLoad,
   type LineEnding,
   type TextFile,
-  type TonyUsage,
 } from "../types";
+import { isGone, settle, useWatchedPath } from "../lib/fileWatch";
 import { useTelemetry } from "../lib/telemetryStore";
-import { ContextMenu, type MenuItem } from "./ContextMenu";
-import { tell } from "../lib/news";
-import { ContainerList, formatBytes, PcStrip } from "./TonyUsage";
+import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
-import { PaneKindIcon } from "./PaneKindIcon";
 import { Button, IconButton } from "./ui";
+import { UnsupportedFileView } from "./viewers/UnsupportedFileView";
+export { FileExplorerView } from "./FileExplorerView";
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+type Doc = import("@codemirror/state").Text;
 
-/** Where a folder is, from the project down; the whole path when it is somewhere else. */
-function folderSteps(rootDir: string, dir: string): string[] {
-  const inside = relativePath(rootDir, dir);
-  if (inside === dir) return [dir];
-  return [basename(rootDir) || rootDir, ...(inside === "." ? [] : inside.split(/[\\/]/))];
-}
-
-export function FileExplorerView({
-  rootDir,
-  focused = false,
-  focusRequestSeq = 0,
-  onOpenFile,
-}: {
-  rootDir: string;
-  focused?: boolean;
-  focusRequestSeq?: number;
-  onOpenFile: (path: string) => void;
-}) {
-  const [currentDir, setCurrentDir] = useState(rootDir);
-  const [entries, setEntries] = useState<DirEntryItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; item: DirEntryItem | null } | null>(
-    null
-  );
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!focused || focusRequestSeq === 0) return;
-    const firstItem = listRef.current?.querySelector<HTMLButtonElement>("button");
-    if (firstItem) {
-      firstItem.focus();
-    } else {
-      rootRef.current?.focus();
-    }
-  }, [focused, focusRequestSeq]);
-
-  useEffect(() => {
-    setCurrentDir(rootDir);
-  }, [rootDir]);
-
-  // Only the latest listing may update the view: a slow folder can answer after a newer one.
-  const loadSeqRef = useRef(0);
-  const load = useCallback(async (dir: string) => {
-    const seq = ++loadSeqRef.current;
-    const isLatest = () => seq === loadSeqRef.current;
-    setLoading(true);
-    try {
-      const list = await api.listDirEntries(dir);
-      if (!isLatest()) return;
-      setEntries(list);
-      setError(null);
-    } catch (e) {
-      if (isLatest()) setError(String(e));
-    } finally {
-      if (isLatest()) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load(currentDir);
-  }, [currentDir, load]);
-
-  const atRoot = isRoot(currentDir);
-  const steps = folderSteps(rootDir, currentDir);
-
-  const goUp = () => {
-    const parent = parentDir(currentDir);
-    if (parent !== null) setCurrentDir(parent);
-  };
-
-  const openItem = (item: DirEntryItem) =>
-    item.is_dir ? setCurrentDir(item.path) : onOpenFile(item.path);
-
-  const openMenu = (ev: React.MouseEvent, item: DirEntryItem | null) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    setMenu({ x: ev.clientX, y: ev.clientY, item });
-  };
-
-  const menuItems = (item: DirEntryItem | null): MenuItem[] => {
-    const path = item?.path ?? currentDir;
-    const copy = (text: string) => () =>
-      void writeClipboardText(text).then(
-        () => tell("good", "Copied"),
-        () => tell("bad", "Copy failed")
-      );
-    const reveal: MenuItem = {
-      label: "Show in file manager",
-      separated: true,
-      onSelect: () => void api.revealPath(path).catch((e) => tell("bad", String(e))),
-    };
-    if (!item) {
-      return [
-        { label: "Copy folder path", onSelect: copy(path) },
-        reveal,
-        { label: "Refresh", onSelect: () => void load(currentDir) },
-      ];
-    }
-    return [
-      { label: "Open", onSelect: () => openItem(item) },
-      { label: "Copy path", separated: true, onSelect: copy(path) },
-      { label: "Copy relative path", onSelect: copy(relativePath(rootDir, path)) },
-      { label: "Copy name", onSelect: copy(item.name) },
-      reveal,
-    ];
-  };
-
-  return (
-    <div
-      ref={rootRef}
-      tabIndex={-1}
-      onContextMenu={(e) => openMenu(e, null)}
-      className="relative flex h-full flex-col overflow-hidden outline-none"
-    >
-      {menu && (
-        <ContextMenu
-          label={menu.item ? `Actions for ${menu.item.name}` : "Folder actions"}
-          at={menu}
-          bounds={rootRef.current}
-          items={menuItems(menu.item)}
-          onClose={() => setMenu(null)}
-        />
-      )}
-      <div className="pane-bar">
-        <IconButton small label="Parent folder" disabled={atRoot} onClick={goUp}>
-          <ArrowUp size={16} aria-hidden="true" />
-        </IconButton>
-        <span role="group" aria-label="Folder" title={currentDir} className="pane-path">
-          {steps.slice(0, -1).map((step) => `${step} / `).join("")}
-          <b>{steps[steps.length - 1]}</b>
-        </span>
-        <IconButton small label="Refresh folder" disabled={loading} onClick={() => void load(currentDir)}>
-          <RefreshCw size={15} aria-hidden="true" className={loading ? "animate-spin" : ""} />
-        </IconButton>
-      </div>
-      {error ? (
-        <div role="alert" className="pane-strip" data-bad="true">
-          <span className="min-w-0 flex-1">{error}</span>
-          <Button small onClick={() => void load(currentDir)}>
-            Try again
-          </Button>
-        </div>
-      ) : entries.length === 0 ? (
-        <p className="pane-empty">{loading ? "Opening the folder..." : "This folder is empty."}</p>
-      ) : (
-        <div
-          ref={listRef}
-          className="pane-list"
-          onKeyDown={(e) => {
-            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-            const buttons = Array.from(
-              e.currentTarget.querySelectorAll<HTMLButtonElement>("button")
-            );
-            if (buttons.length === 0) return;
-            const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
-            if (currentIdx < 0) return;
-            e.preventDefault();
-            const delta = e.key === "ArrowDown" ? 1 : -1;
-            buttons[(currentIdx + delta + buttons.length) % buttons.length]?.focus();
-          }}
-        >
-          {entries.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              onClick={() => openItem(item)}
-              onContextMenu={(e) => openMenu(e, item)}
-              title={item.path}
-              className="pane-row"
-            >
-              {item.is_dir ? <Folder size={16} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />}
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              {!item.is_dir && <span className="pane-faint">{formatSize(item.size_bytes)}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+const CodeMirrorEditor = lazy(() => import("./editor/CodeMirrorEditor"));
 
 const DRAFT_DEBOUNCE_MS = 500;
 const RESTORED = "Restored unsaved changes";
@@ -221,41 +33,54 @@ export function markDraftDiscarded(workspaceId: string, filePath: string, discar
   else discardedDrafts.delete(key);
 }
 
+export interface TextEditorViewProps {
+  workspaceId: string;
+  filePath: string | null;
+  focused?: boolean;
+  focusRequestSeq?: number;
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Optional button rendered in the header (e.g. Preview toggle for Markdown/SVG/CSV). */
+  headerExtra?: React.ReactNode;
+  /** Draws the text, unsaved changes included, instead of the editor. */
+  preview?: (text: string) => React.ReactNode;
+}
+
 export function TextEditorView({
   workspaceId,
   filePath,
   focused = false,
   focusRequestSeq = 0,
   onDirtyChange,
-}: {
-  workspaceId: string;
-  filePath: string | null;
-  focused?: boolean;
-  focusRequestSeq?: number;
-  onDirtyChange?: (dirty: boolean) => void;
-}) {
-  const [content, setContent] = useState("");
-  const [savedContent, setSavedContent] = useState("");
+  headerExtra,
+  preview,
+}: TextEditorViewProps) {
+  // The text as loaded. Edits live in `docRef`, so that typing copies nothing.
+  const [source, setSource] = useState({ text: "" });
+  const sourceRef = useRef(source);
+  const docRef = useRef<Doc | null>(null);
+  const [savedText, setSavedText] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [plainForSize, setPlainForSize] = useState(false);
   const emptyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!focused || focusRequestSeq === 0) return;
-    if (textareaRef.current) {
-      textareaRef.current.focus();
-    } else {
+    if (!filePath) {
       emptyRef.current?.focus();
     }
-  }, [focused, focusRequestSeq]);
+  }, [focused, focusRequestSeq, filePath]);
   // True once the file (and any draft) has been loaded; guards draft writes/clears before that.
   const [loaded, setLoaded] = useState(false);
+  const loadedRef = useRef(false);
   // A draft may exist on disk (restored, or editing started) and must be cleared when clean.
   const draftMayExistRef = useRef(false);
-  const latestRef = useRef({ content: "", dirty: false });
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const openRef = useRef(false);
   // Version of the file this text was edited from; null for a draft from an older version.
   const baseVersionRef = useRef<string | null>(null);
   const [lineEnding, setLineEnding] = useState<LineEnding>("lf");
@@ -263,24 +88,71 @@ export function TextEditorView({
   // The file on disk is not the one this text came from, so saving needs a decision.
   const [conflict, setConflict] = useState(false);
   const savingRef = useRef(false);
+  /** The file was taken away: the text is only here, so it counts as unsaved. */
+  const goneRef = useRef(false);
+  /** A change on disk came during a save, to look at once that is done. */
+  const lookAgainRef = useRef(false);
+  /** The file would not open; a change on disk tries again. */
+  const failedRef = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const currentText = () => docRef.current?.toString() ?? sourceRef.current.text;
+
+  const markDirty = (next: boolean) => {
+    dirtyRef.current = next;
+    setDirty(next);
+  };
+
+  // Writes the draft once typing pauses; clears it once the text matches the file again.
+  const syncDraft = () => {
+    clearTimeout(draftTimerRef.current);
+    if (!filePath || !openRef.current || !loadedRef.current) return;
+    if (dirtyRef.current) {
+      draftMayExistRef.current = true;
+      draftTimerRef.current = setTimeout(() => {
+        void api.draftSave(workspaceId, filePath, currentText(), baseVersionRef.current).catch(() => {});
+      }, DRAFT_DEBOUNCE_MS);
+    } else if (draftMayExistRef.current) {
+      draftMayExistRef.current = false;
+      void api.draftClear(workspaceId, filePath).catch(() => {});
+    }
+  };
+
+  /** The file on disk cannot be read: why, or null when it was moved or deleted. */
+  const [lost, setLost] = useState<{ reason: string | null } | null>(null);
 
   const applyFile = useCallback((file: TextFile, draft: DraftLoad | null) => {
     const changed = draft?.file_changed ?? false;
     baseVersionRef.current = changed ? null : file.version;
     setLineEnding(file.line_ending);
     setMixedEndings(file.mixed_endings);
-    setSavedContent(file.content);
-    setContent(draft?.content ?? file.content);
+    sourceRef.current = { text: draft?.content ?? file.content };
+    docRef.current = null;
+    setSource(sourceRef.current);
+    setSavedText(file.content);
+    dirtyRef.current = sourceRef.current.text !== file.content;
+    setDirty(dirtyRef.current);
     setConflict(changed);
     setError(null);
+    setLost(null);
+    goneRef.current = false;
+    loadedRef.current = true;
     setLoaded(true);
   }, []);
 
   useEffect(() => {
     if (!filePath) return;
     let cancelled = false;
+    loadedRef.current = false;
+    failedRef.current = false;
+    lookAgainRef.current = false;
+    goneRef.current = false;
     setLoaded(false);
+    setError(null);
+    setLost(null);
     setConflict(false);
+    docRef.current = null;
+    markDirty(false);
     draftMayExistRef.current = false;
     api
       .readTextFile(filePath)
@@ -317,47 +189,40 @@ export function TextEditorView({
             { content: "", version: "", line_ending: "lf", mixed_endings: false },
             { ...draft, file_changed: true }
           );
+          // The draft is the only copy of this text.
+          goneRef.current = true;
+          setLost({ reason: isGone(String(e)) ? null : String(e) });
         }
-        setError(String(e));
+        failedRef.current = !draft;
+        if (!draft) setError(String(e));
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspaceId, applyFile]);
-
-  const dirty = Boolean(filePath) && content !== savedContent;
-  latestRef.current = { content, dirty: dirty && loaded };
-
-  // Debounced draft persistence while dirty; clear once content matches the file again.
-  useEffect(() => {
-    if (!filePath || !loaded) return;
-    if (dirty) {
-      draftMayExistRef.current = true;
-      const timer = setTimeout(() => {
-        void api.draftSave(workspaceId, filePath, content, baseVersionRef.current).catch(() => {});
-      }, DRAFT_DEBOUNCE_MS);
-      return () => clearTimeout(timer);
-    }
-    if (draftMayExistRef.current) {
-      draftMayExistRef.current = false;
-      void api.draftClear(workspaceId, filePath).catch(() => {});
-    }
-  }, [dirty, content, loaded, filePath, workspaceId]);
+  }, [filePath, workspaceId, applyFile, attempt]);
 
   // Flush on unmount (e.g. Workspace switch) so unsaved text survives.
   useEffect(() => {
     if (!filePath) return;
+    openRef.current = true;
     return () => {
+      openRef.current = false;
+      clearTimeout(draftTimerRef.current);
       const key = draftKey(workspaceId, filePath);
       if (discardedDrafts.delete(key)) return;
-      const { content: latest, dirty: isDirty } = latestRef.current;
-      if (isDirty) {
+      if (loadedRef.current && dirtyRef.current) {
         void api
-          .draftSave(workspaceId, filePath, latest, baseVersionRef.current)
+          .draftSave(workspaceId, filePath, currentText(), baseVersionRef.current)
           .catch(() => {});
       }
     };
   }, [filePath, workspaceId]);
+
+  // A loaded draft, or a load that found none.
+  useEffect(() => {
+    syncDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, loaded]);
 
   const onDirtyChangeRef = useRef(onDirtyChange);
   onDirtyChangeRef.current = onDirtyChange;
@@ -377,14 +242,16 @@ export function TextEditorView({
   }, []);
 
   const save = async (overwrite = false) => {
-    if (!filePath || !loaded || savingRef.current || (conflict && !overwrite)) return;
+    if (!filePath || !loaded || savingRef.current || ((conflict || lost) && !overwrite)) return;
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    const doc = docRef.current;
+    const text = currentText();
     try {
       const outcome = await api.writeTextFile(
         filePath,
-        content,
+        text,
         lineEnding,
         overwrite ? null : baseVersionRef.current
       );
@@ -393,9 +260,15 @@ export function TextEditorView({
         return;
       }
       baseVersionRef.current = outcome.version;
+      goneRef.current = false;
+      setLost(null);
       setConflict(false);
       setMixedEndings(false);
-      setSavedContent(content);
+      setSavedText(text);
+      // Typing during the write may have been undone again, so compare the text, not the object.
+      const now = docRef.current;
+      markDirty(now !== null && now !== doc && (doc ? !now.eq(doc) : now.toString() !== text));
+      syncDraft();
       setStatus("Changes saved");
       if (saveTimerRef.current !== null) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => setStatus(null), 1800);
@@ -404,7 +277,87 @@ export function TextEditorView({
     } finally {
       savingRef.current = false;
       setSaving(false);
+      if (lookAgainRef.current) void lookAtDisk();
     }
+  };
+
+  // The file or its folder changed: by another program, or by the save just made. `settled`:
+  // it was given a moment already, in case it was being written.
+  const lookAtDisk = async (settled = false): Promise<void> => {
+    lookAgainRef.current = savingRef.current;
+    if (!filePath || savingRef.current) return;
+    if (!loadedRef.current) {
+      // Still loading: look once that is done.
+      if (!failedRef.current) lookAgainRef.current = true;
+      else if (await api.readTextFile(filePath).then(() => true, () => false)) setAttempt((n) => n + 1);
+      return;
+    }
+    const base = baseVersionRef.current;
+    let reason = "";
+    const file = await api.readTextFile(filePath).catch((e) => {
+      reason = String(e);
+      return null;
+    });
+    // The Pane moved on, or a save started or ended meanwhile: the answer is about an older file.
+    if (!openRef.current || !loadedRef.current) return;
+    if (savingRef.current || base !== baseVersionRef.current) {
+      lookAgainRef.current = true;
+      if (!savingRef.current) return lookAtDisk();
+      return;
+    }
+    // Gone, or much shorter with nothing typed: it may be half written.
+    const shorter = file && !dirtyRef.current && file.content.length < currentText().length / 2;
+    if (!settled && (!file || shorter)) {
+      await settle();
+      return lookAtDisk(true);
+    }
+    if (!file) {
+      if (isGone(reason)) {
+        // The text here is the only copy now.
+        goneRef.current = true;
+        setLost({ reason: null });
+        setConflict(true);
+        markDirty(true);
+        syncDraft();
+      } else {
+        // There, but unreadable: a clean editor stays clean, and nothing is written.
+        setLost({ reason });
+        setConflict(false);
+      }
+      return;
+    }
+    setLost(null);
+    const back = goneRef.current;
+    goneRef.current = false;
+    // What the screen says about the missing file is over.
+    if (back) setError(null);
+    const unsaved = back ? currentText() !== savedText : dirtyRef.current;
+    if (file.version === base) {
+      setConflict(false);
+      markDirty(unsaved);
+    } else if (unsaved && file.content !== currentText()) {
+      setConflict(true);
+      markDirty(true);
+    } else {
+      // In one step: a key pressed before the editor has the new text would be lost.
+      flushSync(() => {
+        applyFile(file, null);
+        setStatus(null);
+      });
+    }
+    syncDraft();
+  };
+  useWatchedPath(filePath, () => lookAtDisk(), { catchUp: true });
+
+  // What was asked while the file was loading.
+  useEffect(() => {
+    if (lookAgainRef.current && (loadedRef.current || failedRef.current)) void lookAtDisk();
+  }, [loaded, error]);
+
+  /** What had the keyboard before the banner over a changed file was used. */
+  const beforeBannerRef = useRef<Element | null>(null);
+  const holdFocus = (from: EventTarget | null, banner: Element) => {
+    if (from instanceof Element && !banner.contains(from)) beforeBannerRef.current = from;
   };
 
   // Replaces the text with the file on disk. The text stays if the file cannot be read.
@@ -414,6 +367,13 @@ export function TextEditorView({
       const file = await api.readTextFile(filePath);
       applyFile(file, null);
       setStatus(null);
+      // Back to the editor, unless the keyboard went somewhere else meanwhile.
+      const from = beforeBannerRef.current;
+      const active = document.activeElement;
+      if (from instanceof HTMLElement && from.closest(".cm-editor") && (active === document.body || active?.closest('[role="alert"]'))) {
+        from.focus({ preventScroll: true });
+      }
+      beforeBannerRef.current = null;
       draftMayExistRef.current = false;
       void api.draftClear(workspaceId, filePath).catch(() => {});
     } catch (e) {
@@ -433,7 +393,9 @@ export function TextEditorView({
     );
   }
 
-  const lines = content.split("\n").length;
+  if (error && !loaded) return <UnsupportedFileView filePath={filePath} reason={error} />;
+
+  const shownStatus = dirty ? (status === RESTORED ? status : "Unsaved") : status;
 
   return (
     <div
@@ -446,8 +408,31 @@ export function TextEditorView({
       }}
     >
       <InHeader>
-        <span aria-live="polite" className="pane-faint pane-status">
-          {dirty ? (status === RESTORED ? status : "Unsaved") : status}
+        {headerExtra}
+        {!preview && (
+          <IconButton
+            small
+            className="pane-wrap-toggle"
+            label="Toggle word wrap"
+            pressed={wordWrap}
+            onClick={() => setWordWrap((v) => !v)}
+          >
+            <WrapText size={14} aria-hidden="true" />
+          </IconButton>
+        )}
+        {plainForSize && !preview && (
+          <span className="pane-faint pane-status" data-long="true" title="Large file: plain text">
+            <span className="pane-status-text">Large file: plain text</span>
+          </span>
+        )}
+        <span
+          aria-live="polite"
+          className="pane-faint pane-status"
+          data-unsaved={dirty || undefined}
+          data-long={status === RESTORED || undefined}
+          title={shownStatus ?? undefined}
+        >
+          <span className="pane-status-text">{shownStatus}</span>
         </span>
         {dirty && (
             <Button
@@ -455,7 +440,7 @@ export function TextEditorView({
               small
               data-tip="Save the file"
               data-tip-key="Ctrl+S"
-              disabled={saving || !loaded || conflict}
+              disabled={saving || !loaded || conflict || lost !== null}
               onClick={() => void save()}
             >
               Save
@@ -467,8 +452,32 @@ export function TextEditorView({
           {error}
         </div>
       )}
-      {conflict && (
-        <div role="alert" className="pane-strip">
+      {lost ? (
+        <div
+          role="alert"
+          className="pane-strip"
+          onPointerDownCapture={(e) => holdFocus(document.activeElement, e.currentTarget)}
+          onFocus={(e) => holdFocus(e.relatedTarget, e.currentTarget)}
+        >
+          <span className="min-w-[180px] flex-1">
+            {lost.reason === null
+              ? "This file was moved or deleted."
+              : `The file on disk can no longer be read: ${lost.reason}.${dirty ? " Saving replaces it with your text." : ""}`}
+          </span>
+          {(lost.reason === null || dirty) && (
+            <Button small disabled={saving} data-tip="Writes your text to this path" onClick={() => void save(true)}>
+              {lost.reason === null ? "Save it again" : "Replace it"}
+            </Button>
+          )}
+        </div>
+      ) : (
+        conflict && (
+        <div
+          role="alert"
+          className="pane-strip"
+          onPointerDownCapture={(e) => holdFocus(document.activeElement, e.currentTarget)}
+          onFocus={(e) => holdFocus(e.relatedTarget, e.currentTarget)}
+        >
           <span className="min-w-[180px] flex-1">This file changed or was deleted on disk since you opened it.</span>
           <Button small disabled={saving} data-tip="Your changes here are lost" onClick={() => void reload()}>
             Load the new file
@@ -477,63 +486,58 @@ export function TextEditorView({
             Keep mine
           </Button>
         </div>
+      )
       )}
       {mixedEndings && (
         <p className="pane-strip">
           Mixed line endings. Saving will use {lineEnding === "crlf" ? "CRLF" : "LF"} throughout.
         </p>
       )}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          ref={gutterRef}
-          aria-hidden="true"
-          className="font-mono-code select-none overflow-hidden py-3 pl-3 pr-2 text-right text-[12.5px] leading-[1.55] tabular-nums"
-          style={{ color: "var(--color-faint)" }}
-        >
-          {Array.from({ length: lines }, (_, i) => (
-            <div key={i}>{i + 1}</div>
-          ))}
+      {preview ? (
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={<div className="pane-empty">Loading preview...</div>}>
+            {loaded && preview(currentText())}
+          </Suspense>
         </div>
-        <textarea
-          ref={textareaRef}
-          aria-label="File editor"
-          value={content}
-          readOnly={!loaded}
-          onChange={(e) => setContent(e.target.value)}
-          onScroll={(e) => {
-            if (gutterRef.current) {
-              gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-            }
-          }}
-          spellCheck={false}
-          wrap="off"
-          className="font-mono-code flex-1 resize-none overflow-auto whitespace-pre border-none bg-transparent py-3 pr-4 pl-2 text-[12.5px] leading-[1.55] outline-none select-text"
-          style={{ color: "var(--color-ink)" }}
-        />
-      </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <Suspense fallback={<div className="pane-empty">Loading editor...</div>}>
+            <CodeMirrorEditor
+              source={source}
+              resume={docRef.current}
+              savedText={savedText}
+              filePath={filePath}
+              readOnly={!loaded}
+              wordWrap={wordWrap}
+              onEdit={(doc, changed) => {
+                docRef.current = doc;
+                markDirty(changed || goneRef.current);
+                syncDraft();
+              }}
+              onSave={() => void save()}
+              focusSeq={focused ? focusRequestSeq : 0}
+              onPlainForSize={setPlainForSize}
+            />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }
 
-const SYSTEM_POLL_MS = 3000;
-
 export function SystemView({
-  workspaceId,
-  panes = [],
   focused = false,
   focusRequestSeq = 0,
   onOpenUsage,
 }: {
-  workspaceId: string;
-  /** The sessions of the project, for their icons. */
+  workspaceId?: string;
+  /** The sessions of the project, kept for call-site compatibility. */
   panes?: DesktopPane[];
   focused?: boolean;
   focusRequestSeq?: number;
   onOpenUsage: () => void;
 }) {
   const telemetry = useTelemetry(true);
-  const [usage, setUsage] = useState<TonyUsage | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -541,67 +545,18 @@ export function SystemView({
     rootRef.current?.focus();
   }, [focused, focusRequestSeq]);
 
-  // Chained timeout (never overlapping requests); `cancelled` drops late responses.
-  useEffect(() => {
-    const run = { cancelled: false };
-    let timer: number | undefined;
-    const tick = async (refresh: boolean) => {
-      try {
-        const next = await api.getTonyUsage(refresh);
-        if (!run.cancelled) {
-          setUsage(next);
-          setError(null);
-        }
-      } catch (e) {
-        if (!run.cancelled) setError(String(e));
-      }
-      if (!run.cancelled) timer = window.setTimeout(() => void tick(false), SYSTEM_POLL_MS);
-    };
-    void tick(true);
-    return () => {
-      run.cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [workspaceId]);
-
-  const mine = usage?.workspaces.find((w) => w.id === workspaceId)?.panes ?? [];
-
   return (
     <div ref={rootRef} tabIndex={-1} className="system-pane">
-      <PcStrip telemetry={telemetry} />
-      {error && (
-        <div role="alert" className="pane-strip" data-bad="true">
-          {error}
-        </div>
-      )}
-      <section aria-label="This project">
-        <p className="pane-heading">This project</p>
-        {usage ? (
-          mine.map((session) => {
-            const pane = panes.find((p) => p.id === session.id);
-            return (
-              <div key={session.id} className="pane-row">
-                {pane && <PaneKindIcon kind={pane.kind} />}
-                <span className="min-w-0 flex-1 truncate">{session.title}</span>
-                {(session.state === "asleep" || session.bytes > 0) && (
-                  <span className="pane-faint">{session.state === "asleep" ? "Asleep" : formatBytes(session.bytes)}</span>
-                )}
-              </div>
-            );
-          })
-        ) : (
-          <p className="pane-heading">Measuring...</p>
-        )}
-      </section>
-      <section aria-label="Docker containers">
-        <p className="pane-heading">Docker containers</p>
-        <ContainerList telemetry={telemetry} />
-      </section>
-      <div>
+      <div className="system-pane-head">
+        <span className="system-pane-title">
+          <Activity size={15} aria-hidden="true" />
+          <span>System</span>
+        </span>
         <Button small onClick={onOpenUsage}>
-          Open Tony usage
+          Full monitor
         </Button>
       </div>
+      <PcStrip telemetry={telemetry} />
     </div>
   );
 }

@@ -1,5 +1,5 @@
-import { api } from "../types";
-import { OVERLAY_SELECTOR } from "./keyboardOwner";
+import { api, type PassThrough } from "../types";
+import { OVERLAY_SELECTOR, PAGE_CARD_SELECTOR } from "./keyboardOwner";
 import { detectTerminalPlatform } from "./terminalShortcuts";
 
 /**
@@ -48,7 +48,8 @@ function forget(key: string) {
 }
 
 let covered = false;
-let under = false;
+/** What the native side was last told. */
+let told = JSON.stringify([false, null]);
 let shownPath = "";
 /** Layer changes, one after the other. */
 let changes: Promise<unknown> = Promise.resolve();
@@ -86,21 +87,53 @@ function outline(b: Box, whole: Box, origin: Box): string {
   );
 }
 
+/** A box, or a part of the box `whole`, whose corners alone are round. */
+type Part = Box & { whole?: Box };
+
+/** What of `a` lies outside `b`. */
+function without(a: Part, b: Box): Part[] {
+  const cut = common(a, b);
+  if (!cut) return [a];
+  const whole = a.whole ?? a;
+  return [
+    { x: a.x, y: a.y, width: a.width, height: cut.y - a.y },
+    { x: a.x, y: bottom(cut), width: a.width, height: bottom(a) - bottom(cut) },
+    { x: a.x, y: cut.y, width: cut.x - a.x, height: cut.height },
+    { x: right(cut), y: cut.y, width: right(a) - right(cut), height: cut.height },
+  ]
+    // A sliver from boxes that do not meet exactly would only show as a hairline.
+    .filter((part) => part.width > 0.5 && part.height > 0.5)
+    .map((part) => ({ ...part, radius: whole.radius, whole }));
+}
+
 /** Everything of `frame` but the pages; what lies over a page inside the frame stays. */
-export function holePath(frame: Box, holes: Box[], over: Box[]): string {
+export function holePath(frame: Box, holes: Box[], over: Part[]): string {
   const lines = [frame, ...holes].map((b) => outline(b, b, frame));
   for (const hole of holes) {
     for (const o of over) {
       const part = common(hole, o);
-      if (part) lines.push(outline(part, o, frame));
+      if (part) lines.push(outline(part, o.whole ?? o, frame));
     }
   }
   return `path(evenodd, "${lines.join("")}")`;
 }
 
+const boxOf = (e: Element): Box => {
+  const { x, y, width, height } = e.getBoundingClientRect();
+  return { x, y, width, height, radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0 };
+};
+
 function apply() {
   const frame = document.querySelector<HTMLElement>(".frame");
   if (!frame) return;
+  const overlays = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map(boxOf);
+  // Where an overlay lies on a card it is cut out already, and a second cut would open it again.
+  const cards = [...frame.querySelectorAll(PAGE_CARD_SELECTOR)].flatMap((card) =>
+    overlays.reduce<Part[]>((parts, o) => parts.flatMap((part) => without(part, o)), [boxOf(card)]),
+  );
+  const lifted = cards.some((card) => [...pages.values()].some((p) => common(p.box, card)));
+  const raised = covered || lifted;
+  // Only a card does not show an undrawn tab: its hole would open on the window behind.
   if (covered) {
     for (const p of pages.values()) if (p.tab && !p.closed) hasDrawn(p.tab);
   }
@@ -108,21 +141,30 @@ function apply() {
   // behind both.
   const holes = [...pages.values()].filter((p) => covered || !p.tab || drawn.has(p.tab)).map((p) => p.box);
   if (holes.length > 0) {
-    const over = [...frame.querySelectorAll(OVERLAY_SELECTOR)].map((e) => {
-      const { x, y, width, height } = e.getBoundingClientRect();
-      return { x, y, width, height, radius: parseFloat(getComputedStyle(e).borderTopLeftRadius) || 0 };
-    });
-    const path = holePath(frame.getBoundingClientRect(), holes, over);
+    const path = holePath(frame.getBoundingClientRect(), holes, [...overlays, ...cards]);
     if (path !== shownPath) frame.style.clipPath = shownPath = path;
     document.documentElement.dataset.pagesUnder = "true";
   } else if (shownPath) {
     frame.style.clipPath = shownPath = "";
     delete document.documentElement.dataset.pagesUnder;
   }
-  const wanted = covered && pages.size > 0;
-  if (wanted === under) return;
-  under = wanted;
-  changes = changes.then(() => api.browserCover(wanted)).catch(() => {});
+  const wanted = raised && pages.size > 0;
+  // Raised only for cards, the pages keep the pointer beside them, and the keyboard.
+  const through: PassThrough | null =
+    wanted && !covered
+      ? { pages: holes, cards: cards.map(({ x, y, width, height }) => ({ x, y, width, height })) }
+      : null;
+  const next = JSON.stringify([wanted, through]);
+  if (next === told) return;
+  told = next;
+  changes = changes
+    .then(() => (through ? api.browserCover(wanted, through) : api.browserCover(wanted)))
+    .catch(() => {});
+}
+
+/** Looks again at what lies over the pages. */
+export function layPages() {
+  apply();
 }
 
 let hearsLoads = false;

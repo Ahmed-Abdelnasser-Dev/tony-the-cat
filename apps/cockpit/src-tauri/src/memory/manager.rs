@@ -173,6 +173,37 @@ impl MemoryManager {
         }
     }
 
+    /// An editor Pane plays an audio or video file. It is tracked only while it plays.
+    pub fn note_media_playing(&self, id: ResourceId) {
+        self.lock().insert(
+            id,
+            Tracked {
+                kind: ResourceKind::Editor,
+                state: LifecycleState::Awake,
+                supports_freeze: false,
+                visible: true,
+                hidden_since: None,
+                woken_at: None,
+                audio: true,
+                unsaved: false,
+                agent_active: false,
+                pinned: false,
+                last_output: None,
+                last_interaction: None,
+                measured_bytes: None,
+            },
+        );
+    }
+
+    pub fn note_media_stopped(&self, pane_id: &str) {
+        self.lock().retain(|id, t| id.pane_id != pane_id || t.kind != ResourceKind::Editor);
+    }
+
+    /// A window that loads again plays nothing, whatever was playing before.
+    pub fn forget_media(&self) {
+        self.lock().retain(|_, t| t.kind != ResourceKind::Editor);
+    }
+
     pub fn note_unsaved(&self, id: &ResourceId, unsaved: bool) {
         if let Some(t) = self.lock().get_mut(id) {
             // An answer that comes after the tab is shown again is out of date.
@@ -630,6 +661,40 @@ mod tests {
         let s = m.snapshot(None, t);
         assert!(!s[0].signals.visible);
         assert_eq!(s[0].signals.hidden_since, Some(t));
+    }
+
+    #[test]
+    fn media_that_plays_is_never_auto_and_is_forgotten_when_it_stops() {
+        let m = MemoryManager::new();
+        let id = pid("w", "p1");
+        m.note_media_playing(id.clone());
+        m.note_media_playing(id.clone());
+        let snaps = m.snapshot(None, Instant::now());
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(crate::memory::loss_class(snaps[0].kind, &snaps[0].signals), crate::memory::LossClass::NeverAuto);
+        m.note_media_stopped("p1");
+        assert!(m.snapshot(None, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_reload_forgets_all_that_played_and_nothing_else() {
+        let m = MemoryManager::new();
+        let now = Instant::now();
+        start(&m, &pid("w", "shell"), ResourceKind::Shell, false, now);
+        m.note_media_playing(pid("w", "p1"));
+        m.note_media_playing(pid("x", "p2"));
+        m.forget_media();
+        let left: Vec<_> = m.snapshot(None, now).into_iter().map(|s| s.kind).collect();
+        assert_eq!(left, vec![ResourceKind::Shell]);
+    }
+
+    #[test]
+    fn media_stopping_leaves_the_panes_other_resources() {
+        let m = MemoryManager::new();
+        let now = Instant::now();
+        start(&m, &pid("w", "p1"), ResourceKind::Shell, false, now);
+        m.note_media_stopped("p1");
+        assert_eq!(m.snapshot(None, now).len(), 1);
     }
 
     #[test]

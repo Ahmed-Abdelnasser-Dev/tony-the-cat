@@ -12,7 +12,13 @@ export type KeyboardOwner = "pane" | "cockpit";
 export const OVERLAY_SELECTOR =
   '[aria-modal="true"], [role="menu"], [data-cockpit-overlay="true"]';
 
-const NEUTRAL_SELECTOR = `${OVERLAY_SELECTOR}, [role="separator"], [data-resize-direction], [data-cat-button]`;
+/**
+ * Cards that float over the Panes while they are used. They lie over web pages like an overlay,
+ * but take no keyboard (lib/pageLayer.ts).
+ */
+export const PAGE_CARD_SELECTOR = "[data-page-card]";
+
+const NEUTRAL_SELECTOR = `${OVERLAY_SELECTOR}, ${PAGE_CARD_SELECTOR}, [role="separator"], [data-resize-direction], [data-cat-button]`;
 const TEXT_FIELD_SELECTOR = 'input, textarea, select, [contenteditable="true"]';
 
 /** Who a mouse press on `target` gives the keyboard to, or null when it changes nothing. */

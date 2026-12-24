@@ -9,6 +9,7 @@ import { api, type DesktopPane, type DesktopWorkspace } from "../types";
 import { getNews } from "../lib/news";
 import { endedCode, noteEnded } from "../lib/agentStatus";
 import { changeTextSize, keepTextSizes } from "../lib/textSize";
+import { setColorProfile } from "../lib/colorProfiles";
 
 interface MockTerminalRecord {
   options: Record<string, unknown>;
@@ -687,6 +688,23 @@ describe("TerminalPane clipboard, shortcuts, OSC 52, and context menu", () => {
     expect(background()).toBe("#0d0d0d");
     expect(terminalInstances).toHaveLength(1);
     expect(inst.disposed).toBe(false);
+  });
+
+  it("updates terminal theme live when the color profile changes without remounting", () => {
+    try {
+      render(<TerminalPane paneId="profile-live" focused theme="dark" />);
+      const inst = terminalInstances[0];
+      const themeOpts = () => inst.options.theme as { background: string; cursor: string };
+      expect(themeOpts().background).toBe("#1c1c1c");
+
+      act(() => setColorProfile("cheeseburger"));
+      expect(themeOpts().background).toBe("#241b12");
+      expect(themeOpts().cursor).toBe("#f58231");
+      expect(terminalInstances).toHaveLength(1);
+      expect(inst.disposed).toBe(false);
+    } finally {
+      act(() => setColorProfile("tony"));
+    }
   });
 
   it("says so when there is nothing to paste, and never pastes escape characters", async () => {
