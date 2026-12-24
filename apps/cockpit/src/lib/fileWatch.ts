@@ -10,6 +10,9 @@ const SETTLE_MS = 400;
 const listeners = new Map<string, Set<() => void>>();
 let listening: Promise<unknown> | null = null;
 
+/** The system's "not found", which the commands pass on: the file was moved or removed. */
+export const isGone = (reason: string) => /\(os error [23]\)/.test(reason);
+
 /** Time spent waiting in `settle`, which is no work and needs no rest after it. */
 let settling = 0;
 export const settle = () =>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import { readingAgain } from "../../lib/fileWatch";
+import { isGone, readingAgain } from "../../lib/fileWatch";
 import { tell } from "../../lib/news";
 import { api, type SpreadsheetData } from "../../types";
 import { IconButton } from "../ui";
@@ -32,13 +32,15 @@ function Workbook({ filePath, version, onRead }: Props & { version: number }) {
 
   useEffect(() => {
     let cancelled = false;
-    setFailed(null);
+    // A file that is gone stays said to be gone until a read succeeds.
+    setFailed((last) => (last && isGone(last.reason) ? last : null));
     readingAgain(version > 0, () => api.readSpreadsheet(filePath, chosen, MAX_SHEET_ROWS))
       .then((res) => {
         if (cancelled) return;
         // The chosen sheet is gone from the file: the first one is shown, which reads again.
         if (chosen !== null && !res.sheets.includes(chosen)) setChosen(null);
         else {
+          setFailed(null);
           setData(res);
           onRead?.(version);
         }
@@ -56,8 +58,8 @@ function Workbook({ filePath, version, onRead }: Props & { version: number }) {
   const sheet = data && (chosen === null || data.sheet === chosen) ? data : null;
   const body = useMemo(() => sheet?.rows.slice(1) ?? [], [sheet]);
 
-  // Nothing was read yet: the file itself cannot be shown.
-  if (failed && !data) {
+  // Nothing was read yet, or the file has gone since: the file itself cannot be shown.
+  if (failed && (!data || isGone(failed.reason))) {
     return <UnsupportedFileView filePath={filePath} reason={failed.reason} />;
   }
 

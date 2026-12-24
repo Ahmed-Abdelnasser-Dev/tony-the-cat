@@ -8,7 +8,7 @@ import {
 import { ExternalLink, Grid2x2, ZoomIn, ZoomOut } from "lucide-react";
 import { imageMime } from "../../lib/fileKind";
 import { readingAgain } from "../../lib/fileWatch";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatSize } from "../../lib/formatSize";
 import { tell } from "../../lib/news";
 import { basename } from "../../lib/paths";
 import { api } from "../../types";
@@ -174,7 +174,7 @@ export default function ImageViewer({
         <span className="pane-faint viewer-meta">
           {dims ? `${dims.w} × ${dims.h}` : ""}
           {dims && sizeBytes !== null ? " · " : ""}
-          {sizeBytes !== null ? formatBytes(sizeBytes) : ""}
+          {sizeBytes !== null ? formatSize(sizeBytes) : ""}
         </span>
         <IconButton
           small

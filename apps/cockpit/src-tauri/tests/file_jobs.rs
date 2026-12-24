@@ -391,3 +391,34 @@ fn a_trash_job_that_cannot_find_an_item_fails() {
     assert_eq!(last.state, JobState::Failed);
     assert!(last.error.as_ref().unwrap().contains("gone.txt"), "{:?}", last.error);
 }
+
+#[test]
+fn only_the_temporary_copies_of_running_jobs_are_left_out_of_listings() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("a.txt");
+    fs::write(&source, "x").unwrap();
+    let dest = dir.path().join("out");
+    fs::create_dir(&dest).unwrap();
+    let jobs = Jobs::default();
+    let (seen, first) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let id = jobs
+        .start(JobKind::Copy, vec![source], Some(dest), move |_| {
+            let _ = seen.send(());
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        })
+        .unwrap();
+    first.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    assert!(jobs.is_temporary_copy(&format!(".a.txt.tony-{id}.tmp")));
+    // A user's own files, and what a crash left behind.
+    for name in [
+        format!("a.txt.tony-{id}.tmp"),
+        format!(".a.txt.tony-{id}.tmp.bak"),
+        ".a.txt.tony-0123456789abcdef0123456789abcdef.tmp".to_string(),
+        ".notes.tony-mine.tmp".to_string(),
+    ] {
+        assert!(!jobs.is_temporary_copy(&name), "{name}");
+    }
+    drop(release);
+}

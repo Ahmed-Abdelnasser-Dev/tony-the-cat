@@ -35,7 +35,22 @@
 .pane-place { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; gap: 10px; }
 .pane-place[data-end] { flex: 0 1 auto; margin-left: auto; }
 .pane-faint.pane-status { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-status { position: relative; }
 .pane-place[data-end]:not(:empty) + .pane-actions { margin-left: 0; }
+/* A narrow header: the title gives way, and what has no room is read out but not drawn. */
+@container (max-width: 439.98px) {
+  .pane-place[data-end] { flex-shrink: 0; }
+  .pane-status[data-long] .pane-status-text, .pane-preview-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pane-faint.pane-status[data-long][data-unsaved]::before { content: ""; display: block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+}
+@container (max-width: 339.98px) {
+  .pane-status .pane-status-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pane-faint.pane-status[data-unsaved]::before { content: ""; display: block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .pane-place[data-end] { gap: 6px; }
+}
+/* With the Preview button there too, the wrap toggle goes first. */
+@container (max-width: 279.98px) { .pane-place[data-end]:has(.pane-preview-button) .pane-wrap-toggle { display: none; } }
+@container (max-width: 219.98px) { .pane-place[data-end] .pane-wrap-toggle { display: none; } }
 
 /* Shared by files, editor, system and browser. */
 .pane-strip { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 10px; padding: 6px 8px 6px 12px; border-radius: 9px; background: var(--color-selected); color: var(--color-ink); overflow-wrap: anywhere; }

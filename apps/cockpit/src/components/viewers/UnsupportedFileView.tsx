@@ -1,11 +1,10 @@
 import { ExternalLink, FileWarning } from "lucide-react";
+import { isGone } from "../../lib/fileWatch";
+import { formatSize } from "../../lib/formatSize";
 import { basename } from "../../lib/paths";
 import { tell } from "../../lib/news";
 import { api } from "../../types";
 import { Button } from "../ui";
-
-/** The system's "not found", which the commands pass on. */
-const GONE = /\(os error [23]\)/;
 
 export function UnsupportedFileView({
   filePath,
@@ -17,15 +16,8 @@ export function UnsupportedFileView({
   sizeBytes?: number | null;
 }) {
   const name = basename(filePath) || filePath;
-  const gone = GONE.test(reason ?? "");
-  const sizeLabel =
-    sizeBytes != null
-      ? sizeBytes < 1024
-        ? `${sizeBytes} B`
-        : sizeBytes < 1024 * 1024
-          ? `${(sizeBytes / 1024).toFixed(1)} KB`
-          : `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-      : null;
+  const gone = isGone(reason ?? "");
+  const sizeLabel = sizeBytes != null ? formatSize(sizeBytes) : null;
 
   return (
     <div className="viewer-fallback">

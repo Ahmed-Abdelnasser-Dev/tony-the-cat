@@ -336,6 +336,29 @@ describe("FileExplorerView", () => {
     expect(document.activeElement).toBe(root);
   });
 
+  for (const begin of ["{F2}", "new"]) {
+    it(`lists again after a job only once a name is typed (${begin})`, async () => {
+      const user = userEvent.setup();
+      let files = [entry("a.ts"), entry("b.ts")];
+      vi.mocked(api.listDirEntries).mockImplementation(async () => files);
+      render(<FileExplorerView rootDir="/proj" onOpenFile={vi.fn()} />);
+      await user.click(await screen.findByRole("option", { name: /a\.ts/ }));
+      await act(() => startJob("copy", ["/proj/b.ts"], "/proj"));
+      if (begin === "new") await user.click(screen.getByRole("button", { name: "New file" }));
+      else await user.keyboard(begin);
+      const field = screen.getByRole("textbox", { name: /Rename|New file/ });
+      vi.mocked(api.listDirEntries).mockClear();
+
+      files = [entry("0.ts"), ...files];
+      await act(async () => emit(ended({ results: ["/proj/0.ts"] })));
+      expect(api.listDirEntries).not.toHaveBeenCalled();
+      expect(field).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(await screen.findByRole("option", { name: /0\.ts/ })).toHaveAttribute("data-selected", "true");
+    });
+  }
+
   it("lets go of what it moved to Trash, also when a new file takes the name", async () => {
     const user = userEvent.setup();
     let files = [entry("a.ts"), entry("b.ts")];

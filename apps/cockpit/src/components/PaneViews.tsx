@@ -8,7 +8,7 @@ import {
   type LineEnding,
   type TextFile,
 } from "../types";
-import { settle, useWatchedPath } from "../lib/fileWatch";
+import { isGone, settle, useWatchedPath } from "../lib/fileWatch";
 import { useTelemetry } from "../lib/telemetryStore";
 import { PcStrip } from "./TonyUsage";
 import { InHeader } from "./InHeader";
@@ -118,6 +118,9 @@ export function TextEditorView({
     }
   };
 
+  /** The file on disk cannot be read: why, or null when it was moved or deleted. */
+  const [lost, setLost] = useState<{ reason: string | null } | null>(null);
+
   const applyFile = useCallback((file: TextFile, draft: DraftLoad | null) => {
     const changed = draft?.file_changed ?? false;
     baseVersionRef.current = changed ? null : file.version;
@@ -131,6 +134,7 @@ export function TextEditorView({
     setDirty(dirtyRef.current);
     setConflict(changed);
     setError(null);
+    setLost(null);
     goneRef.current = false;
     loadedRef.current = true;
     setLoaded(true);
@@ -145,6 +149,7 @@ export function TextEditorView({
     goneRef.current = false;
     setLoaded(false);
     setError(null);
+    setLost(null);
     setConflict(false);
     docRef.current = null;
     markDirty(false);
@@ -184,10 +189,12 @@ export function TextEditorView({
             { content: "", version: "", line_ending: "lf", mixed_endings: false },
             { ...draft, file_changed: true }
           );
+          // The draft is the only copy of this text.
           goneRef.current = true;
+          setLost({ reason: isGone(String(e)) ? null : String(e) });
         }
         failedRef.current = !draft;
-        setError(String(e));
+        if (!draft) setError(String(e));
       });
     return () => {
       cancelled = true;
@@ -235,7 +242,7 @@ export function TextEditorView({
   }, []);
 
   const save = async (overwrite = false) => {
-    if (!filePath || !loaded || savingRef.current || (conflict && !overwrite)) return;
+    if (!filePath || !loaded || savingRef.current || ((conflict || lost) && !overwrite)) return;
     savingRef.current = true;
     setSaving(true);
     setError(null);
@@ -254,6 +261,7 @@ export function TextEditorView({
       }
       baseVersionRef.current = outcome.version;
       goneRef.current = false;
+      setLost(null);
       setConflict(false);
       setMixedEndings(false);
       setSavedText(text);
@@ -285,7 +293,11 @@ export function TextEditorView({
       return;
     }
     const base = baseVersionRef.current;
-    const file = await api.readTextFile(filePath).catch(() => null);
+    let reason = "";
+    const file = await api.readTextFile(filePath).catch((e) => {
+      reason = String(e);
+      return null;
+    });
     // The Pane moved on, or a save started or ended meanwhile: the answer is about an older file.
     if (!openRef.current || !loadedRef.current) return;
     if (savingRef.current || base !== baseVersionRef.current) {
@@ -300,12 +312,21 @@ export function TextEditorView({
       return lookAtDisk(true);
     }
     if (!file) {
-      goneRef.current = true;
-      setConflict(true);
-      markDirty(true);
-      syncDraft();
+      if (isGone(reason)) {
+        // The text here is the only copy now.
+        goneRef.current = true;
+        setLost({ reason: null });
+        setConflict(true);
+        markDirty(true);
+        syncDraft();
+      } else {
+        // There, but unreadable: a clean editor stays clean, and nothing is written.
+        setLost({ reason });
+        setConflict(false);
+      }
       return;
     }
+    setLost(null);
     const back = goneRef.current;
     goneRef.current = false;
     // What the screen says about the missing file is over.
@@ -374,6 +395,8 @@ export function TextEditorView({
 
   if (error && !loaded) return <UnsupportedFileView filePath={filePath} reason={error} />;
 
+  const shownStatus = dirty ? (status === RESTORED ? status : "Unsaved") : status;
+
   return (
     <div
       className="flex h-full flex-col overflow-hidden"
@@ -389,6 +412,7 @@ export function TextEditorView({
         {!preview && (
           <IconButton
             small
+            className="pane-wrap-toggle"
             label="Toggle word wrap"
             pressed={wordWrap}
             onClick={() => setWordWrap((v) => !v)}
@@ -396,9 +420,19 @@ export function TextEditorView({
             <WrapText size={14} aria-hidden="true" />
           </IconButton>
         )}
-        {plainForSize && !preview && <span className="pane-faint pane-status">Large file: plain text</span>}
-        <span aria-live="polite" className="pane-faint pane-status">
-          {dirty ? (status === RESTORED ? status : "Unsaved") : status}
+        {plainForSize && !preview && (
+          <span className="pane-faint pane-status" data-long="true" title="Large file: plain text">
+            <span className="pane-status-text">Large file: plain text</span>
+          </span>
+        )}
+        <span
+          aria-live="polite"
+          className="pane-faint pane-status"
+          data-unsaved={dirty || undefined}
+          data-long={status === RESTORED || undefined}
+          title={shownStatus ?? undefined}
+        >
+          <span className="pane-status-text">{shownStatus}</span>
         </span>
         {dirty && (
             <Button
@@ -406,7 +440,7 @@ export function TextEditorView({
               small
               data-tip="Save the file"
               data-tip-key="Ctrl+S"
-              disabled={saving || !loaded || conflict}
+              disabled={saving || !loaded || conflict || lost !== null}
               onClick={() => void save()}
             >
               Save
@@ -418,7 +452,26 @@ export function TextEditorView({
           {error}
         </div>
       )}
-      {conflict && (
+      {lost ? (
+        <div
+          role="alert"
+          className="pane-strip"
+          onPointerDownCapture={(e) => holdFocus(document.activeElement, e.currentTarget)}
+          onFocus={(e) => holdFocus(e.relatedTarget, e.currentTarget)}
+        >
+          <span className="min-w-[180px] flex-1">
+            {lost.reason === null
+              ? "This file was moved or deleted."
+              : `The file on disk can no longer be read: ${lost.reason}.${dirty ? " Saving replaces it with your text." : ""}`}
+          </span>
+          {(lost.reason === null || dirty) && (
+            <Button small disabled={saving} data-tip="Writes your text to this path" onClick={() => void save(true)}>
+              {lost.reason === null ? "Save it again" : "Replace it"}
+            </Button>
+          )}
+        </div>
+      ) : (
+        conflict && (
         <div
           role="alert"
           className="pane-strip"
@@ -433,6 +486,7 @@ export function TextEditorView({
             Keep mine
           </Button>
         </div>
+      )
       )}
       {mixedEndings && (
         <p className="pane-strip">

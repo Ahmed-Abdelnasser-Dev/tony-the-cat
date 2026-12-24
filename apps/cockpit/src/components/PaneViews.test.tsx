@@ -317,17 +317,19 @@ describe("PaneViews", () => {
 
     it("restores the draft of a deleted file and can recreate it", async () => {
       const user = userEvent.setup();
-      vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file");
+      vi.mocked(api.readTextFile).mockRejectedValueOnce("No such file or directory (os error 2)");
       vi.mocked(api.draftLoad).mockResolvedValueOnce({ content: "mine", file_changed: true });
       const editor = await openEditor();
       await waitFor(() => expect(editor).toHaveTextContent("mine"));
-      expect(screen.getByText("No such file")).toBeInTheDocument();
+      expect(screen.getByText("This file was moved or deleted.")).toBeInTheDocument();
+      expect(screen.queryByText(/os error/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Load the new file" })).toBeNull();
       expect(screen.getByText("Restored unsaved changes")).toBeInTheDocument();
 
       vi.mocked(api.writeTextFile).mockResolvedValueOnce({ status: "saved", version: "v2" });
-      await user.click(screen.getByRole("button", { name: "Keep mine" }));
+      await user.click(screen.getByRole("button", { name: "Save it again" }));
       expect(api.writeTextFile).toHaveBeenCalledWith("/tmp/n.md", "mine", "lf", null);
-      await waitFor(() => expect(screen.queryByText("No such file")).toBeNull());
+      await waitFor(() => expect(screen.queryByText("This file was moved or deleted.")).toBeNull());
     });
 
     it("stays read-only when the file cannot be read and has no draft", async () => {

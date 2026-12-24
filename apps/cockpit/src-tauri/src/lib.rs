@@ -589,9 +589,12 @@ async fn stop_container(id_or_name: String, state: State<'_, AppState>) -> Resul
 fn list_dir_entries(
     path: String,
     include_hidden: Option<bool>,
+    jobs: tauri::State<'_, file_jobs::Jobs>,
 ) -> Result<Vec<DirEntryItem>, String> {
-    list_directory(&PathBuf::from(path), include_hidden.unwrap_or(false))
-        .map_err(|e| e.to_string())
+    let mut entries = list_directory(&PathBuf::from(path), include_hidden.unwrap_or(false))
+        .map_err(|e| e.to_string())?;
+    entries.retain(|entry| !jobs.is_temporary_copy(&entry.name));
+    Ok(entries)
 }
 
 #[tauri::command(async)]

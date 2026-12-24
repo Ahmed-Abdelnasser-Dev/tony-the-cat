@@ -170,22 +170,22 @@ export function FileExplorerView({
     void load(currentDir, hidden);
   }, [currentDir, hidden, load]);
 
-  // A name being typed over a row would lose the keyboard if the row moved, so this waits for it.
+  // A name being typed would lose the keyboard if the rows moved, so listing again waits for it.
   const staleRef = useRef(false);
-  const renaming = inlineAction?.kind === "rename";
+  const typing = inlineAction !== null;
   useWatchedPath(
     currentDir,
     () => {
-      if (!renaming) return load(currentDir, hidden, true);
+      if (!typing) return load(currentDir, hidden, true);
       staleRef.current = true;
     },
     { catchUp: true },
   );
   useEffect(() => {
-    if (renaming || !staleRef.current) return;
+    if (typing || !staleRef.current) return;
     staleRef.current = false;
     void load(currentDir, hidden, true);
-  }, [renaming]);
+  }, [typing]);
 
   useLayoutEffect(() => {
     const held = heldRowRef.current;
@@ -226,9 +226,10 @@ export function FileExplorerView({
         }
         drop(new Set(removed));
         if (pasted) only(...results);
-        void load(currentDir, hidden);
+        if (typing) staleRef.current = true;
+        else void load(currentDir, hidden);
       }),
-    [currentDir, hidden, load, drop, only]
+    [currentDir, hidden, typing, load, drop, only]
   );
 
   /** What another folder leaves behind. */

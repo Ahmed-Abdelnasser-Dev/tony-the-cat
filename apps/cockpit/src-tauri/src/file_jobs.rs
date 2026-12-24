@@ -168,6 +168,15 @@ impl Jobs {
         Ok(id)
     }
 
+    /// Whether this file name is the unfinished copy of a job that is running. What a crash
+    /// left behind is listed, so that it can be found and removed.
+    pub fn is_temporary_copy(&self, name: &str) -> bool {
+        name.strip_prefix('.')
+            .and_then(|n| n.strip_suffix(".tmp"))
+            .and_then(|n| n.rsplit_once(".tony-"))
+            .is_some_and(|(_, id)| self.running().contains_key(id))
+    }
+
     /// Asks a job to stop. False when there is none with this id.
     pub fn cancel(&self, id: &str) -> bool {
         let running = self.running();

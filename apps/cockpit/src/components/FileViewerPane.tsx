@@ -57,9 +57,9 @@ function FileView({ paneId, onOpenFile, ...props }: Props) {
         headerExtra={
           preview &&
           editMode && (
-            <Button small onClick={() => setEditMode(false)}>
+            <Button small className="pane-preview-button" data-tip="Preview" onClick={() => setEditMode(false)}>
               <Eye size={14} aria-hidden="true" />
-              Preview
+              <span className="pane-preview-label">Preview</span>
             </Button>
           )
         }

@@ -197,6 +197,7 @@ const shown = async (text: string) => {
 const type = (view: EditorView, at: number, insert: string) =>
   act(() => view.dispatch({ changes: { from: at, insert } }));
 const banner = () => screen.queryByText(/changed or was deleted on disk/);
+const goneBanner = () => screen.queryByText("This file was moved or deleted.");
 
 describe("live refresh in the editor", () => {
   const open = async (content: string) => {
@@ -261,13 +262,15 @@ describe("live refresh in the editor", () => {
 
     disk.delete("/proj/a.txt");
     await changed("/proj/a.txt");
-    await waitFor(() => expect(banner()).toBeInTheDocument());
+    await waitFor(() => expect(goneBanner()).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Load the new file" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save it again" })).toBeInTheDocument();
     expect(view.state.doc.toString()).toBe("keep me");
     expect(screen.getByText("Unsaved")).toBeInTheDocument();
 
     disk.set("/proj/a.txt", "keep me");
     await changed("/proj/a.txt");
-    await waitFor(() => expect(banner()).toBeNull());
+    await waitFor(() => expect(goneBanner()).toBeNull());
     expect(screen.queryByText("Unsaved")).toBeNull();
   });
 
@@ -509,6 +512,59 @@ describe("live refresh in the editor", () => {
     });
   }
 
+  const TOO_BIG = "file exceeds 16 MiB editor limit";
+  const unreadable = async () => {
+    vi.mocked(api.readTextFile).mockRejectedValue(TOO_BIG);
+    await changed("/proj/a.txt");
+    await screen.findByText(new RegExp(TOO_BIG), undefined, { timeout: 3000 });
+  };
+
+  it("says why a changed file cannot be read, and leaves a clean editor clean", async () => {
+    const view = await open("one");
+    await settled();
+
+    await unreadable();
+
+    expect(screen.queryByText("Unsaved")).toBeNull();
+    expect(goneBanner()).toBeNull();
+    expect(banner()).toBeNull();
+    expect(screen.queryByRole("button", { name: /Save|Replace|Load|Keep/ })).toBeNull();
+    fireEvent.keyDown(view.contentDOM, { key: "s", ctrlKey: true });
+    await act(() => new Promise<void>((done) => setTimeout(done, 700)));
+    expect(api.writeTextFile).not.toHaveBeenCalled();
+    expect(api.draftSave).not.toHaveBeenCalled();
+    expect(view.state.doc.toString()).toBe("one");
+
+    vi.mocked(api.readTextFile).mockResolvedValue(textFile("two"));
+    await changed("/proj/a.txt");
+    await shown("two");
+    expect(screen.queryByText(new RegExp(TOO_BIG))).toBeNull();
+  });
+
+  it("warns that saving replaces a newer file that cannot be read", async () => {
+    vi.mocked(api.writeTextFile).mockResolvedValue({ status: "saved", version: "v2" });
+    const view = await open("one");
+    type(view, 3, " mine");
+
+    await unreadable();
+
+    expect(screen.getByText(/Saving replaces it with your text/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load the new file" })).toBeNull();
+    fireEvent.keyDown(view.contentDOM, { key: "s", ctrlKey: true });
+    expect(api.writeTextFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
+    expect(api.writeTextFile).toHaveBeenCalledWith("/proj/a.txt", "one mine", "lf", null);
+  });
+
+  it("marks the unsaved state so that a narrow header can show it as a dot", async () => {
+    const view = await open("one");
+    type(view, 3, " mine");
+
+    const status = screen.getByText("Unsaved").closest(".pane-status")!;
+    expect(status).toHaveAttribute("data-unsaved", "true");
+    expect(status).toHaveAttribute("title", "Unsaved");
+  });
+
   it("opens a file that was not there once it is", async () => {
     render(pane("/proj/a.txt"));
     await screen.findByText("File moved or removed");
@@ -606,6 +662,28 @@ describe("live refresh in the viewers", () => {
       expect(screen.getByRole("button", { name: "Wrap long text" })).toHaveAttribute("aria-pressed", "true");
     });
   }
+
+  it("says that a removed workbook is gone, and shows it again when it is back", async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(280);
+    let there = true;
+    let cell = "old";
+    vi.mocked(api.readSpreadsheet).mockImplementation(async () => {
+      if (!there) throw GONE;
+      return workbook(["One"], "One", cell);
+    });
+    render(pane("/proj/a.xlsx"));
+    await screen.findByText("One old");
+
+    there = false;
+    await changed("/proj/a.xlsx");
+    await screen.findByText("File moved or removed", undefined, { timeout: 3000 });
+    expect(screen.queryByText(GONE)).toBeNull();
+
+    there = true;
+    cell = "new";
+    await changed("/proj/a.xlsx");
+    await screen.findByText("One new", undefined, { timeout: 4000 });
+  });
 
   const deck = (word: string) =>
     zipSync(

@@ -90,6 +90,7 @@ const KIND_LABELS: Partial<Record<FileViewerKind, string>> = {
   image: "Image",
   svg: "Image",
   video: "Video",
+  audio: "Audio",
   csv: "Table",
   markdown: "Markdown",
   pdf: "PDF",

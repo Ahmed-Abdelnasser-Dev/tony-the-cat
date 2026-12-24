@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyFile } from "./fileKind";
+import { classifyFile, typeLabel } from "./fileKind";
 
 describe("classifyFile", () => {
   it("classifies images, svg, video, csv, markdown, pdf, office, text, and binary files", () => {
@@ -38,4 +38,8 @@ describe("audio files", () => {
       expect(classifyFile(`/m/song.${ext}`)).toBe("audio");
     }
   });
+});
+
+it("names a sound file in the Type column", () => {
+  expect(typeLabel("song.mp3", false)).toBe("Audio");
 });
