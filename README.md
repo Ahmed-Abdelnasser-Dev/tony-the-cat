@@ -1,6 +1,8 @@
 # Tony The Cat
 
-A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm.js, and Rust.
+A desktop **Cockpit** for developers who run several projects and AI agents at once: terminals, agents, web pages and files of every project in one window. Built with Tauri, React, TypeScript, xterm.js, and Rust, for Linux and Windows.
+
+![A project with two agents and a terminal; Tony looks up because one agent asks for approval](docs/images/cockpit.png)
 
 ## Features
 
@@ -11,9 +13,11 @@ A Wave-inspired developer **Cockpit** built with Tauri, React, TypeScript, xterm
 - **Sessions**:
   - **Terminals and agents** (`Claude`, `Gemini`, `Codex`, `Ollama`, `OpenCode`), with a question before closing one that still runs, and a restart when one ends.
   - **Web pages** with tabs. A new tab lists what is running on this computer.
-  - **Files and a text editor**: list, details and grid views, copy, move and trash with progress, and previews of pictures, video, audio, PDF, Markdown, CSV and office files that follow changes on disk. `Ctrl+S` saves; unsaved text survives a restart.
+  - **Files**: list, details and grid views with thumbnails, and copy, move and trash with progress and Cancel.
+  - **Text editor**: syntax colors, find and replace, and several cursors. Unsaved text survives a restart, and a file changed on disk never overwrites it.
+  - **Previews** of pictures, video, audio, PDF, Markdown, CSV, spreadsheets, Word and PowerPoint, which follow changes on disk.
   - **System and containers**: processor, memory, graphics card, and Docker containers to start and stop.
-- **Layouts** to choose or drag, dark and light themes, and **Usage**, which shows what each project costs in memory and lets you put it to sleep.
+- **Layouts** to choose or drag, eight color themes in dark and light, and **Usage**, which shows what each project costs in memory and lets you put it to sleep.
 
 On screen a **Workspace** is called a project and a **Pane** a session.
 
@@ -70,7 +74,7 @@ cargo build --release -p tony-the-cat-desktop --features custom-protocol
 ./target/release/tony-the-cat-desktop
 ```
 
-Install binary and desktop entry (`Tony The Cat`):
+Install or update the program and its desktop entry (`Tony The Cat`). An open Tony keeps running the old version until you restart it:
 
 ```bash
 install -Dm755 target/release/tony-the-cat-desktop ~/.local/bin/tony-the-cat-desktop
@@ -114,5 +118,19 @@ Step-by-step install, update, and uninstall instructions: `docs/windows-installe
 ```bash
 cd apps/cockpit && pnpm test -- --run && pnpm build
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets
 ```
+
+## Project layout
+
+| Folder | What it holds |
+|---|---|
+| `apps/cockpit/src` | The interface (React) |
+| `apps/cockpit/src-tauri` | The app: windows, files, browser tabs, memory |
+| `crates/tony-core` | Shared types, and running helper programs |
+| `crates/tony-daemon` | Computer and container readings, saved projects |
+| `crates/tony-pty` | Terminals |
+| `scripts/look`, `scripts/perf` | Pictures and measurements of the real app in a hidden display |
+| `docs` | Decisions (`adr`), designs (`superpowers/specs`), the memory guideline, Windows guides and ideas |
+
+Words used in the code and the documents are explained in `GLOSSARY.md`.

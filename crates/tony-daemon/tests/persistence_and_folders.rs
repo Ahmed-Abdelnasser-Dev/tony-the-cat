@@ -24,7 +24,6 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             id: "ws-1".into(),
             name: "tony-the-cat".into(),
             root_dir: PathBuf::from("/home/user/Programming/tony-the-cat"),
-            kitty_tab_id: Some(42),
             layout: LayoutPreset::Split70_30,
             layout_tree: None,
             keep_awake: false,
@@ -35,7 +34,6 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                     id: "pane-1".into(),
                     title: "Shell".into(),
                     role: PaneRole::Shell,
-                    kitty_window_id: Some(100),
                     agent_session_id: None,
                     target: None,
                     cwd: Some(PathBuf::from("/home/user/Programming/tony-the-cat")),
@@ -44,7 +42,6 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                     id: "pane-2".into(),
                     title: "Claude".into(),
                     role: PaneRole::Claude,
-                    kitty_window_id: Some(101),
                     agent_session_id: None,
                     target: None,
                     cwd: Some(PathBuf::from("/home/user/Programming/tony-the-cat")),
@@ -55,7 +52,6 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
             id: "ws-2".into(),
             name: "Fake MC Studio".into(),
             root_dir: PathBuf::from("/home/user/Projects/Fake MC Studio"),
-            kitty_tab_id: Some(43),
             layout: LayoutPreset::Focus,
             layout_tree: None,
             keep_awake: false,
@@ -65,7 +61,6 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
                 id: "pane-3".into(),
                 title: "Shell".into(),
                 role: PaneRole::Shell,
-                kitty_window_id: Some(102),
                 agent_session_id: None,
                 target: None,
                 cwd: Some(PathBuf::from("/home/user/Projects/Fake MC Studio")),
@@ -78,20 +73,13 @@ fn workspaces_toml_round_trips_workspaces_panes_and_active_id() {
         .expect("save workspaces.toml");
     assert!(config_path.exists());
 
-    // Runtime Kitty tab/window IDs should not pollute persisted TOML.
-    let raw_toml = fs::read_to_string(&config_path).expect("read raw toml");
-    assert!(!raw_toml.contains("kitty_tab_id"));
-    assert!(!raw_toml.contains("kitty_window_id"));
-
     let loaded = store.load().expect("reload workspaces.toml");
     assert_eq!(loaded.active_workspace_id.as_deref(), Some("ws-2"));
     assert_eq!(loaded.workspaces.len(), 2);
     assert_eq!(loaded.workspaces[0].name, "tony-the-cat");
     assert_eq!(loaded.workspaces[0].layout, LayoutPreset::Split70_30);
-    assert_eq!(loaded.workspaces[0].kitty_tab_id, None);
     assert_eq!(loaded.workspaces[0].panes.len(), 2);
     assert_eq!(loaded.workspaces[0].panes[1].role, PaneRole::Claude);
-    assert_eq!(loaded.workspaces[0].panes[1].kitty_window_id, None);
     assert_eq!(loaded.workspaces[1].name, "Fake MC Studio");
     assert_eq!(loaded.workspaces[1].layout, LayoutPreset::Focus);
 }
@@ -195,7 +183,6 @@ role = "shell"
         id: "ws-1".into(),
         name: "nested".into(),
         root_dir: PathBuf::from("/tmp/nested"),
-        kitty_tab_id: None,
         layout: LayoutPreset::Split50_50,
         layout_tree: Some(tree.clone()),
         keep_awake: false,
@@ -206,7 +193,6 @@ role = "shell"
                 id: "pane-1".into(),
                 title: "Shell".into(),
                 role: PaneRole::Shell,
-                kitty_window_id: None,
                 agent_session_id: None,
                 target: None,
                 cwd: None,
@@ -215,7 +201,6 @@ role = "shell"
                 id: "pane-2".into(),
                 title: "Files".into(),
                 role: PaneRole::Custom("files".into()),
-                kitty_window_id: None,
                 agent_session_id: None,
                 target: None,
                 cwd: None,
@@ -224,7 +209,6 @@ role = "shell"
                 id: "pane-3".into(),
                 title: "System".into(),
                 role: PaneRole::Resources,
-                kitty_window_id: None,
                 agent_session_id: None,
                 target: None,
                 cwd: None,

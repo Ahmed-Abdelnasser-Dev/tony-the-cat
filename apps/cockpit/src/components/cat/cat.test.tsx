@@ -2,7 +2,6 @@ import catCss from "./cat.css?raw";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { CATS, setCat } from "../../lib/lookSettings";
-import { CatMark } from "./CatMark";
 import { CatScene } from "./CatScene";
 import { Tony, type Mood } from "./Tony";
 
@@ -41,13 +40,11 @@ it("two drawings on one page do not share clips or masks", () => {
     <>
       <Tony mood="calm" width={76} />
       <Tony mood="calm" width={76} />
-      <CatMark size={20} />
-      <CatMark size={20} />
     </>
   );
   const ids = [...container.querySelectorAll("[id]")].map((el) => el.id);
-  expect(ids).toHaveLength(4);
-  expect(new Set(ids).size).toBe(4);
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
   for (const id of ids) expect(container.innerHTML).toContain(`url(#${id})`);
 });
 
