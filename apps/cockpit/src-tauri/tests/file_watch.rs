@@ -29,6 +29,13 @@ fn quiet(rx: &Receiver<Vec<String>>) {
     }
 }
 
+/// Makes `out` go away without its watch being told. Linux says nothing about a renamed parent.
+/// Windows says nothing about the folder itself, and refuses to rename the parent of a watched one.
+fn move_away_unheard(out: &Path, to: &Path) {
+    let renamed = if cfg!(windows) { out } else { out.parent().unwrap() };
+    fs::rename(renamed, to).unwrap();
+}
+
 #[test]
 fn changes_in_a_watched_folder_are_collected_into_one_report() {
     let dir = tempfile::tempdir().unwrap();
@@ -160,6 +167,9 @@ fn a_renamed_folder_is_reported_and_no_longer_followed() {
     watches.watch(&text(&out)).unwrap();
 
     fs::rename(&out, dir.path().join("moved")).unwrap();
+    // Windows does not tell: it is found out on the next check.
+    #[cfg(windows)]
+    watches.check();
     assert_eq!(next(&rx), vec![text(&out)]);
     fs::write(dir.path().join("moved/a"), "x").unwrap();
     quiet(&rx);
@@ -195,15 +205,14 @@ fn clearing_stops_every_watch() {
 }
 
 #[test]
-fn a_folder_whose_parent_was_renamed_is_found_out_on_a_check() {
+fn a_folder_that_went_unheard_is_found_out_on_a_check() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = dir.path().join("parent");
-    let out = parent.join("out");
+    let out = dir.path().join("parent").join("out");
     fs::create_dir_all(&out).unwrap();
     let (watches, rx) = watches();
     watches.watch(&text(&out)).unwrap();
 
-    fs::rename(&parent, dir.path().join("moved")).unwrap();
+    move_away_unheard(&out, &dir.path().join("moved"));
     quiet(&rx);
     watches.check();
     assert_eq!(next(&rx), vec![text(&out)]);
@@ -218,8 +227,7 @@ fn a_folder_whose_parent_was_renamed_is_found_out_on_a_check() {
 #[test]
 fn any_change_also_finds_out_a_folder_that_is_gone() {
     let dir = tempfile::tempdir().unwrap();
-    let parent = dir.path().join("parent");
-    let out = parent.join("out");
+    let out = dir.path().join("parent").join("out");
     let other = dir.path().join("other");
     fs::create_dir_all(&out).unwrap();
     fs::create_dir(&other).unwrap();
@@ -227,7 +235,7 @@ fn any_change_also_finds_out_a_folder_that_is_gone() {
     watches.watch(&text(&out)).unwrap();
     watches.watch(&text(&other)).unwrap();
 
-    fs::rename(&parent, dir.path().join("moved")).unwrap();
+    move_away_unheard(&out, &dir.path().join("moved"));
     fs::write(other.join("a"), "x").unwrap();
 
     let mut seen = next(&rx);

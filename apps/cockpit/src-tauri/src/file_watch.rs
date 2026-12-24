@@ -90,7 +90,8 @@ impl Shared {
     }
 
     /// Gives up the folders that are no longer where they were watched. Renaming or removing a
-    /// parent folder says nothing to the watch of a folder inside it.
+    /// parent folder says nothing to the watch of a folder inside it. On Windows, renaming the
+    /// watched folder itself says nothing either, and its parent cannot be renamed meanwhile.
     fn verify(&self) {
         let live: Vec<(PathBuf, Option<Identity>)> = {
             let state = self.state();
