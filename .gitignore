@@ -29,3 +29,6 @@ dist-windows/
 
 # Git worktrees
 .worktrees/
+
+# Linux packaging output
+dist-linux/

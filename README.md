@@ -63,6 +63,15 @@ These are fixed, and work in the **Pane** that has the keyboard.
 
 In a terminal or agent **Pane**, keys in the last column go to the agent. Click anything outside the **Panes** (top bar, projects, list) to give the keyboard to the **Cockpit**; press Esc or click a **Pane** to go back.
 
+## Install on Linux
+
+Download from [Releases](https://github.com/Ahmed-Abdelnasser-Dev/tony-the-cat/releases/latest). Both need a 64-bit Intel or AMD computer and a system from 2024 or later (glibc 2.39: Ubuntu 24.04, Debian 13, Fedora 40, Arch).
+
+- **Ubuntu and Debian:** `sudo apt install ./TonyTheCat_<version>_amd64.deb`
+- **Others:** unpack `TonyTheCat_<version>_linux_x86_64.tar.gz` and run `./install.sh`. It installs for you only, in `~/.local`, and names what is missing: WebKitGTK 4.1 (Arch: `webkit2gtk-4.1`, Fedora: `webkit2gtk4.1`) and GTK 3. Run it again to update, or with `--remove` to take it out.
+
+Some video and audio files also need the GStreamer "good" and "libav" plugins.
+
 ## Build & Run
 
 Prerequisites: Node.js + `pnpm`, Rust toolchain, and Tauri system dependencies (`webkit2gtk-4.1`, `gtk3`).
@@ -104,12 +113,12 @@ The binaries are not code signed, so Windows SmartScreen warns on first run. Cli
 
 New terminal **Panes** open PowerShell 7 if installed, else Windows PowerShell, else `cmd`. **Workspaces** are stored in `%APPDATA%\tony-the-cat\workspaces.toml`.
 
-### Building the Windows artifacts
+### Building the downloads
 
-Builds run in GitHub Actions (`.github/workflows/release.yml`, which runs `scripts/package-windows.ps1` on `windows-latest`):
+Builds run in GitHub Actions (`.github/workflows/release.yml`, which runs `scripts/package-windows.ps1` on Windows and `scripts/package-linux.sh` on Ubuntu 24.04):
 
-- Manually: Actions > release > Run workflow, or `gh workflow run release.yml`. The `tony-the-cat-windows` artifact on the run holds the installer and portable zip.
-- Release: push a tag such as `git tag v0.1.0 && git push origin v0.1.0`. The workflow also creates a draft GitHub Release with both files attached; review and publish it by hand.
+- Manually: Actions > release > Run workflow, or `gh workflow run release.yml`. The run holds the files as `tony-the-cat-windows` and `tony-the-cat-linux`.
+- Release: push a tag such as `git tag v0.1.0 && git push origin v0.1.0`. The workflow also creates a draft GitHub Release with all files attached; review and publish it by hand.
 
 Step-by-step install, update, and uninstall instructions: `docs/windows-installer.md`. To test a build by hand, follow `docs/windows-test-checklist.md`.
 
