@@ -19,6 +19,7 @@ cat > "$work/linux.json" <<JSON
   "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
   "linux": {"deb": {
     "desktopTemplate": "$work/deb.desktop",
+    "depends": ["libc6 (>= 2.39)"],
     "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"]
   }}
 }}
